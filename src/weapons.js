@@ -1,0 +1,707 @@
+// ===== 武器挙動・弾・爆発・斬撃・破壊判定・オプション =====
+import * as THREE from 'three';
+import { WEAPONS, OPTIONS, BODY } from './config.js';
+import { audio } from './audio.js';
+
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
+const _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+const _c = new THREE.Color();
+
+// ---------- パーティクル（Points + シェーダー） ----------
+class Particles {
+  constructor(scene, cap = 2500) {
+    this.cap = cap; this.n = 0;
+    this.pos = new Float32Array(cap * 3); this.col = new Float32Array(cap * 3);
+    this.size = new Float32Array(cap); this.alpha = new Float32Array(cap);
+    this.vel = new Float32Array(cap * 3); this.life = new Float32Array(cap); this.max = new Float32Array(cap);
+    this.grav = new Float32Array(cap); this.drag = new Float32Array(cap); this.s0 = new Float32Array(cap); this.grow = new Float32Array(cap);
+    const g = new THREE.BufferGeometry();
+    this.aPos = new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
+    this.aCol = new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage);
+    this.aSize = new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage);
+    this.aAlpha = new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('position', this.aPos); g.setAttribute('pcolor', this.aCol); g.setAttribute('size', this.aSize); g.setAttribute('alpha', this.aAlpha);
+    g.setDrawRange(0, 0);
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: { uScale: { value: 400 } },
+      vertexShader: `attribute float size; attribute vec3 pcolor; attribute float alpha; varying vec3 vC; varying float vA; uniform float uScale;
+        void main(){ vC=pcolor; vA=alpha; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_PointSize=min(256.0, size*uScale/max(0.1,-mv.z)); gl_Position=projectionMatrix*mv; }`,
+      fragmentShader: `varying vec3 vC; varying float vA; void main(){ vec2 d=gl_PointCoord-0.5; float r=dot(d,d)*4.0; if(r>1.0) discard; gl_FragColor=vec4(vC*(1.2-r*0.7), vA*(1.0-r)); }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    this.points = new THREE.Points(g, this.mat);
+    this.points.frustumCulled = false; this.points.renderOrder = 5;
+    scene.add(this.points);
+  }
+  emit(x, y, z, vx, vy, vz, color, life, size, grav = 0, drag = 0, grow = 0) {
+    let i = this.n;
+    if (i >= this.cap) i = (Math.random() * this.cap) | 0; else this.n++;
+    this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
+    this.vel[i * 3] = vx; this.vel[i * 3 + 1] = vy; this.vel[i * 3 + 2] = vz;
+    this.col[i * 3] = color.r; this.col[i * 3 + 1] = color.g; this.col[i * 3 + 2] = color.b;
+    this.life[i] = life; this.max[i] = life; this.s0[i] = size; this.size[i] = size; this.alpha[i] = 1;
+    this.grav[i] = grav; this.drag[i] = drag; this.grow[i] = grow;
+  }
+  burst(p, n, color, speed, life, size, grav = 0, up = 0) {
+    for (let k = 0; k < n; k++) {
+      const a = Math.random() * Math.PI * 2, b = Math.acos(2 * Math.random() - 1), sp = speed * (0.3 + Math.random() * 0.7);
+      this.emit(p.x, p.y, p.z, Math.sin(b) * Math.cos(a) * sp, Math.cos(b) * sp + up, Math.sin(b) * Math.sin(a) * sp, color, life * (0.6 + Math.random() * 0.6), size * (0.6 + Math.random() * 0.8), grav, 1.5);
+    }
+  }
+  update(dt) {
+    let i = 0;
+    while (i < this.n) {
+      this.life[i] -= dt;
+      if (this.life[i] <= 0) {
+        const j = --this.n;
+        if (i !== j) {
+          for (let k = 0; k < 3; k++) { this.pos[i * 3 + k] = this.pos[j * 3 + k]; this.vel[i * 3 + k] = this.vel[j * 3 + k]; this.col[i * 3 + k] = this.col[j * 3 + k]; }
+          this.life[i] = this.life[j]; this.max[i] = this.max[j]; this.s0[i] = this.s0[j]; this.grav[i] = this.grav[j]; this.drag[i] = this.drag[j]; this.grow[i] = this.grow[j];
+        }
+        continue;
+      }
+      const dr = Math.max(0, 1 - this.drag[i] * dt);
+      this.vel[i * 3] *= dr; this.vel[i * 3 + 1] = this.vel[i * 3 + 1] * dr - this.grav[i] * dt; this.vel[i * 3 + 2] *= dr;
+      this.pos[i * 3] += this.vel[i * 3] * dt; this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt; this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
+      const t = this.life[i] / this.max[i];
+      this.alpha[i] = Math.min(1, t * 1.5);
+      this.size[i] = this.s0[i] * (1 + (1 - t) * this.grow[i]);
+      i++;
+    }
+    this.points.geometry.setDrawRange(0, this.n);
+    this.aPos.needsUpdate = true; this.aCol.needsUpdate = true; this.aSize.needsUpdate = true; this.aAlpha.needsUpdate = true;
+  }
+}
+
+export class WeaponSystem {
+  constructor(game) {
+    this.game = game;
+    const scene = game.scene;
+    this.scene = scene;
+    this.particles = new Particles(scene);
+    this.pending = [];
+    // 弾
+    this.projCap = 320;
+    this.projs = [];
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    this.coreMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), coreMat, this.projCap);
+    const trailMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    this.trailMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.05, 1, 6).translate(0, 0.5, 0), trailMat, this.projCap);
+    for (const m of [this.coreMesh, this.trailMesh]) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.count = 0;
+      m.setColorAt(0, _c.set(1, 1, 1));
+      scene.add(m);
+    }
+    this.trailMesh.renderOrder = 4;
+    // ビーム
+    this.beams = [];
+    for (let i = 0; i < 14; i++) {
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 10, 1, true).translate(0, 0.5, 0),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+      mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 4; scene.add(mesh);
+      this.beams.push({ mesh, t: 0, dur: 0.3, w: 0.05 });
+    }
+    // 斬撃
+    this.slashGeos = {};
+    this.slashes = [];
+    for (let i = 0; i < 10; i++) {
+      const mesh = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+      mesh.rotation.order = 'YXZ'; mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 4; scene.add(mesh);
+      this.slashes.push({ mesh, t: 0, dur: 0.22 });
+    }
+    // 爆発
+    this.blasts = [];
+    for (let i = 0; i < 6; i++) {
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.0, 0.3), transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+      mesh.visible = false; scene.add(mesh);
+      this.blasts.push({ mesh, t: 0, dur: 0.45, r: 5 });
+    }
+    this.flashes = [];
+    for (let i = 0; i < 2; i++) { const l = new THREE.PointLight(0xffa040, 0, 26, 1.5); scene.add(l); this.flashes.push({ l, t: 0 }); }
+    // グラスホッパー踏み台
+    this.pads = [];
+    for (let i = 0; i < 8; i++) {
+      const g = new THREE.Group();
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.06, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 1.8, 0.5), transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.04, 4, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 2.5, 0.8) }));
+      ring.rotation.x = Math.PI / 2;
+      g.add(plate, ring); g.visible = false; scene.add(g);
+      this.pads.push({ g, t: 0 });
+    }
+    // スパイダーのワイヤー
+    this.wireCap = 240;
+    this.wires = [];
+    this.wirePos = new Float32Array(this.wireCap * 6);
+    const wg = new THREE.BufferGeometry();
+    this.wireAttr = new THREE.BufferAttribute(this.wirePos, 3).setUsage(THREE.DynamicDrawUsage);
+    wg.setAttribute('position', this.wireAttr); wg.setDrawRange(0, 0);
+    this.wireLines = new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: new THREE.Color(1.6, 1.8, 2.0), transparent: true, opacity: 0.9 }));
+    this.wireLines.frustumCulled = false; scene.add(this.wireLines);
+  }
+
+  get actors() { return this.game.actors; }
+  get city() { return this.game.city; }
+
+  reset() {
+    this.projs.length = 0; this.pending.length = 0; this.wires.length = 0;
+    this.beams.forEach(b => { b.t = 0; b.mesh.visible = false; });
+    this.slashes.forEach(s => { s.t = 0; s.mesh.visible = false; });
+    this.blasts.forEach(b => { b.t = 0; b.mesh.visible = false; });
+    this.pads.forEach(p => { p.t = 0; p.g.visible = false; });
+    this.particles.n = 0;
+  }
+
+  // ---------- 攻撃 ----------
+  muzzle(a, out = new THREE.Vector3()) {
+    const f = a.aimForward(_v3);
+    return out.set(a.pos.x + Math.cos(a.aimYaw) * 0.28 + f.x * 0.45, a.pos.y + 1.38, a.pos.z - Math.sin(a.aimYaw) * 0.28 + f.z * 0.45);
+  }
+
+  tryAttack(a, force = false) {
+    if (a.dead) return false;
+    const w = a.weapon;
+    if (a.bagworm) { this.game.toggleBagworm(a, false); }
+    return w.kind === 'melee' ? this.melee(a, w, force) : this.shoot(a, w, force);
+  }
+
+  shoot(a, w, force = false) {
+    if (!force && a.cooldown > 0) return false;
+    if (a.trion < w.cost) { if (a.isPlayer) this.game.ui.flash('トリオン不足'); a.cooldown = 0.3; return false; }
+    a.cooldown = 1 / w.rate;
+    a.trion -= w.cost;
+    a.anim.shootT = w.kind === 'sniper' ? 0.25 : 0.1; a.anim.aimT = 1.2;
+    const o = this.muzzle(a, new THREE.Vector3());
+    const dir = new THREE.Vector3().subVectors(a.aimPoint, o);
+    if (dir.lengthSq() < 0.01) a.aimForward(dir);
+    dir.normalize();
+    if (w.spread) {
+      dir.x += (Math.random() - 0.5) * w.spread * 2; dir.y += (Math.random() - 0.5) * w.spread * 2; dir.z += (Math.random() - 0.5) * w.spread * 2;
+      dir.normalize();
+    }
+    audio.play(w.sound, o);
+    // マズルフラッシュ
+    this.particles.burst(o, 4, _c.set(w.color).multiplyScalar(1.5), 2, 0.12, 0.25);
+    if (w.beam) this._beamShot(a, w, o, dir);
+    else if (w.hitscan) this._hitscan(a, w, o, dir);
+    else this._spawnProj(a, w, o, dir);
+    return true;
+  }
+
+  _spawnProj(a, w, o, dir, lead = false) {
+    if (this.projs.length >= this.projCap) this.projs.shift();
+    const p = {
+      w, owner: a, pos: o.clone(), vel: dir.clone().multiplyScalar(lead ? 55 : w.speed), life: lead ? 2.5 : w.range / w.speed, age: 0,
+      color: lead ? new THREE.Color(0.05, 0.05, 0.05) : new THREE.Color(w.color).multiplyScalar(1.8), size: lead ? 0.2 : w.size, lead,
+      target: null, curve: null, gravity: lead ? 4 : (w.gravity || 0),
+    };
+    if (!lead && w.homing) {
+      p.target = a.lockTarget && !a.lockTarget.dead ? a.lockTarget : this._coneTarget(a, dir, 0.75, 95);
+      // 打ち上げて弧を描く
+      p.vel.addScaledVector(UP, w.speed * (0.25 + Math.random() * 0.25));
+      const r = _v1.crossVectors(dir, UP).normalize();
+      p.vel.addScaledVector(r, (Math.random() - 0.5) * w.speed * 0.7);
+      p.vel.setLength(w.speed);
+    }
+    if (!lead && w.curve) {
+      // 二次ベジェ。遮蔽物の陰に回り込む側を選ぶ
+      const tgt = a.lockTarget && !a.lockTarget.dead ? a.lockTarget.center(new THREE.Vector3()) : a.aimPoint.clone();
+      const dist = o.distanceTo(tgt);
+      const mid = new THREE.Vector3().addVectors(o, tgt).multiplyScalar(0.5);
+      const side = new THREE.Vector3().crossVectors(dir, UP).normalize();
+      const off = Math.min(14, Math.max(4, dist * 0.38));
+      a._viperSide = -(a._viperSide || 1);
+      let chosen = null;
+      for (const sgn of [a._viperSide, -a._viperSide]) {
+        const c = mid.clone().addScaledVector(side, off * sgn); c.y += 1.5;
+        if (this.city.lineOfSight(o, c) && this.city.lineOfSight(c, tgt)) { chosen = c; break; }
+      }
+      if (!chosen) { chosen = mid.clone().addScaledVector(side, off * a._viperSide); chosen.y += 1.5; }
+      const len = dist * 1.25;
+      p.curve = { s: o.clone(), c: chosen, e: tgt, t: 0, dt: w.speed / Math.max(1, len) };
+    }
+    this.projs.push(p);
+  }
+
+  _coneTarget(a, dir, cosMin, maxD) {
+    let best = null, bs = -1;
+    for (const e of this.actors) {
+      if (e.dead || e.team === a.team) continue;
+      e.center(_v1).sub(a.pos); _v1.y -= 1.0;
+      const d = _v1.length(); if (d > maxD) continue;
+      const dot = _v1.dot(dir) / d;
+      if (dot > cosMin && dot > bs) { bs = dot; best = e; }
+    }
+    return best;
+  }
+
+  // レイ vs キャラ（縦カプセル近似）
+  rayActors(o, d, maxT, owner, rad = 0.45) {
+    let best = null, bt = maxT;
+    for (const a of this.actors) {
+      if (a.dead || a === owner || (owner && a.team === owner.team)) continue;
+      const t = this._rayOne(o, d, bt, a, rad);
+      if (t !== null && t < bt) { bt = t; best = a; }
+    }
+    return best ? { actor: best, t: bt } : null;
+  }
+
+  // 1体との交差距離（なければ null）
+  _rayOne(o, d, maxT, a, rad) {
+    const px = a.pos.x, pz = a.pos.z, y0 = a.pos.y + 0.1, y1 = a.pos.y + 1.8;
+    const wx = o.x - px, wz = o.z - pz;
+    const dd = d.x * d.x + d.z * d.z;
+    let res = null;
+    const test = (t) => {
+      t = Math.max(0, Math.min(maxT, t));
+      const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
+      const cy = Math.max(y0, Math.min(y1, y));
+      const dist2 = (x - px) ** 2 + (y - cy) ** 2 + (z - pz) ** 2;
+      if (dist2 < rad * rad) {
+        const th = Math.max(0, t - Math.sqrt(Math.max(0, rad * rad - dist2)));
+        if (res === null || th < res) res = th;
+      }
+    };
+    test(dd > 1e-8 ? -(wx * d.x + wz * d.z) / dd : 0);
+    if (Math.abs(d.y) > 1e-6) { test((y0 - o.y) / d.y); test((y1 - o.y) / d.y); }
+    return res;
+  }
+
+  _hitscan(a, w, o, dir) {
+    let origin = o.clone(), remain = w.range, end = null;
+    for (let iter = 0; iter < 4 && remain > 0; iter++) {
+      const wh = this.city.raycast(origin, dir, remain);
+      const ah = this.rayActors(origin, dir, wh ? wh.t : remain, a);
+      if (ah) {
+        end = origin.clone().addScaledVector(dir, ah.t);
+        this.hitActor(ah.actor, w.dmg, a, dir, { pierce: w.shieldPierce || 0, point: end });
+        break;
+      }
+      if (!wh) { end = origin.clone().addScaledVector(dir, remain); break; }
+      end = wh.point;
+      this._impactFx(wh.point, w.color, dir);
+      if (wh.tile) {
+        const broke = this.city.damageTile(wh.tile, w.wallDmg, wh.point);
+        // ガラスや軽い物は貫通して進む
+        if (broke && (wh.tile.type === 'glass' || wh.tile.type === 'door' || wh.tile.type === 'partition' || wh.tile.type === 'lamp')) {
+          remain -= wh.t + 0.05; origin = wh.point.clone().addScaledVector(dir, 0.05); continue;
+        }
+      }
+      break;
+    }
+    this._beamFx(o, end, w.color, 0.045, 0.28);
+  }
+
+  _beamShot(a, w, o, dir) {
+    const hits = this.city.raycastAll(o, dir, w.range);
+    let pierced = 0, endT = w.range;
+    for (const h of hits) {
+      if (h.ground || (h.col && h.col.kind === 'bound')) { endT = h.t; break; }
+      if (!h.tile) continue; // 床スラブ・階段は貫通
+      if (!h.tile.alive) continue;
+      const pt = o.clone().addScaledVector(dir, h.t);
+      this.city.damageTile(h.tile, w.wallDmg, pt);
+      this._impactFx(pt, w.color, dir, 10);
+      pierced++;
+      if (pierced >= w.pierceWalls) { endT = h.t; break; }
+    }
+    // 経路上のキャラすべてを貫通
+    for (const e of this.actors) {
+      if (e.dead || e.team === a.team) continue;
+      const h = this._rayOne(o, dir, endT, e, 0.7);
+      if (h === null) continue;
+      this.hitActor(e, w.dmg, a, dir, { pierce: w.shieldPierce, point: o.clone().addScaledVector(dir, h) });
+    }
+    const end = o.clone().addScaledVector(dir, endT);
+    this._beamFx(o, end, w.color, 0.32, 0.55);
+    this._beamFx(o, end, 0xffffff, 0.1, 0.4);
+    for (let k = 0; k < 30; k++) {
+      const t = Math.random();
+      _v1.lerpVectors(o, end, t);
+      this.particles.emit(_v1.x, _v1.y, _v1.z, (Math.random() - 0.5) * 2, Math.random() * 2, (Math.random() - 0.5) * 2, _c.setRGB(2, 0.6, 0.4), 0.6, 0.35, -1, 1);
+    }
+    this.game.shake(0.25, o);
+  }
+
+  melee(a, w, force = false) {
+    if (!force && a.meleeCd > 0) return false;
+    const now = this.game.time;
+    a.combo = (now - a.lastMeleeT < w.comboWindow) ? (a.combo + 1) % 3 : 0;
+    a.lastMeleeT = now;
+    a.meleeCd = w.interval;
+    const step = a.combo;
+    a.anim.slashT = a.anim.slashDur = Math.min(0.3, w.interval * 0.9 + 0.04);
+    a.anim.slashStep = step;
+    // 踏み込み
+    const tgt = (a.lockTarget && !a.lockTarget.dead) ? a.lockTarget : this._coneTarget(a, a.aimForward(_v2), 0.5, w.lunge);
+    if (tgt) {
+      const d = _v1.subVectors(tgt.pos, a.pos); d.y = 0;
+      const dist = d.length();
+      if (dist < w.lunge && dist > w.range * 0.6) {
+        a.lungeT = 0.16; a.lungeDir.copy(d.normalize()).multiplyScalar(Math.min(26, (dist - w.range * 0.5) / 0.16));
+      }
+      a.yaw = a.aimYaw = Math.atan2(-(tgt.pos.x - a.pos.x), -(tgt.pos.z - a.pos.z));
+    }
+    audio.play(step === 2 || w.key === 'raygust' ? 'slashHeavy' : 'slash', a.pos);
+    this.pending.push({ t: 0.08, fn: () => this._meleeHit(a, w, step) });
+    return true;
+  }
+
+  _meleeHit(a, w, step) {
+    if (a.dead) return;
+    const o = a.center(new THREE.Vector3()); o.y += 0.2;
+    const f = new THREE.Vector3(-Math.sin(a.yaw), 0, -Math.cos(a.yaw));
+    const cosHalf = Math.cos(THREE.MathUtils.degToRad(w.arc / 2));
+    const dmg = w.dmg[step];
+    let hit = false;
+    for (const e of this.actors) {
+      if (e.dead || e.team === a.team) continue;
+      _v1.subVectors(e.pos, a.pos); const dy = _v1.y; _v1.y = 0;
+      const d = _v1.length();
+      if (d > w.range + 0.5 || Math.abs(dy) > 2.2) continue;
+      if (d > 0.5 && _v1.dot(f) / d < cosHalf) continue;
+      if (!this.city.lineOfSight(o, e.center(_v2))) continue;
+      this.hitActor(e, dmg, a, _v1.normalize(), { melee: true, point: e.center(new THREE.Vector3()) });
+      hit = true;
+    }
+    const broke = this.city.damageArc(o, f, w.range + 0.4, cosHalf, w.wallDmg * (step === 2 ? 1.6 : 1));
+    this._slashFx(a, w, step);
+    if (hit || broke) this.game.shake(0.12, a.pos);
+  }
+
+  // ---------- ダメージ ----------
+  hitActor(t, dmg, attacker, dir, opts = {}) {
+    if (!t || t.dead) return;
+    const game = this.game;
+    let blocked = false;
+    const point = opts.point || t.center(new THREE.Vector3());
+    if (!opts.ignoreShield && t.shieldOn && dir) {
+      const f = t.aimForward(_v3);
+      const facing = -(f.x * dir.x + f.z * dir.z) / Math.max(1e-6, Math.hypot(dir.x, dir.z));
+      if (facing > 0.25) {
+        const pierce = opts.pierce || 0;
+        const rg = t.weapon.key === 'raygust';
+        const absorbed = dmg * (1 - pierce);
+        const shieldDmg = absorbed * (rg ? 0.45 : 1) * (opts.melee ? 1.3 : 1);
+        t.shieldHP -= shieldDmg;
+        t.trion = Math.max(0, t.trion - shieldDmg * BODY.shieldCostRatio);
+        dmg = dmg * pierce;
+        if (rg) dmg *= (1 - t.weapon.shieldGuard);
+        blocked = true;
+        audio.play('shieldHit', point);
+        this.particles.burst(point, 8, _c.setRGB(0.6, 1.4, 2.0), 4, 0.25, 0.2);
+        if (t.shieldHP <= 0) {
+          t.shieldHP = 0; t.shieldOn = false; t.shieldOffT = -1.5; // 破壊後クールダウン
+          audio.play('shieldBreak', point);
+          this.particles.burst(point, 30, _c.setRGB(0.6, 1.4, 2.0), 7, 0.5, 0.25);
+        }
+      }
+    }
+    if (t.weapon.key === 'raygust' && !blocked) dmg *= (1 - t.weapon.guard);
+    if (opts.weight) { t.weightT = 6; }
+    if (dmg <= 0.01) { game.onDamage(t, 0, attacker, true); return; }
+    t.hp -= dmg;
+    t.lastHitT = game.time; t.lastAttacker = attacker;
+    if (dir) t.lastHitDir.copy(dir);
+    t.anim.hitT = Math.min(0.3, 0.1 + dmg / 200);
+    if (attacker) attacker.stats.dmg += Math.min(dmg, dmg + t.hp);
+    // トリオン漏出
+    this.particles.burst(point, Math.min(20, 4 + dmg / 4 | 0), _c.setRGB(0.5, 1.6, 2.2), 3.5, 0.5, 0.18, 1);
+    game.onDamage(t, dmg, attacker, blocked);
+    if (t.hp <= 0) { t.hp = 0; game.bailout(t, attacker); }
+  }
+
+  explode(p, w, owner) {
+    const radius = w.radius;
+    const broke = this.city.explode(p, radius, w.wallDmg);
+    for (const e of this.actors) {
+      if (e.dead || (owner && e.team === owner.team && e !== owner)) continue;
+      const c = e.center(_v1);
+      const d = c.distanceTo(p);
+      if (d > radius) continue;
+      let dmg = w.dmg * (1 - 0.65 * d / radius);
+      if (e === owner) dmg *= 0.25;
+      if (!this.city.lineOfSight(p, c)) dmg *= 0.35;
+      const dir = new THREE.Vector3().subVectors(c, p).normalize();
+      this.hitActor(e, dmg, e === owner ? null : owner, dir, { point: c.clone() });
+      e.vel.addScaledVector(dir, 6 * (1 - d / radius)); e.vel.y += 3 * (1 - d / radius);
+    }
+    this._blastFx(p, radius);
+    audio.play('explosion', p);
+    this.game.shake(Math.max(0, 0.6 - this.game.camera.position.distanceTo(p) / 60), p);
+    return broke;
+  }
+
+  // ---------- オプション ----------
+  useOption(a) {
+    if (a.dead) return false;
+    const o = OPTIONS[a.loadout.opt];
+    if (!o) return false;
+    if (a.optCd > 0) return false;
+    if (o.key === 'bagworm') { this.game.toggleBagworm(a, !a.bagworm); a.optCd = o.cooldown; return true; }
+    if (a.trion < o.cost) { if (a.isPlayer) this.game.ui.flash('トリオン不足'); return false; }
+    a.trion -= o.cost; a.optCd = o.cooldown;
+    if (o.key === 'grasshopper') {
+      const pad = this.pads.find(p => p.t <= 0) || this.pads[0];
+      pad.t = 1.4; pad.g.visible = true;
+      pad.g.position.set(a.pos.x, a.pos.y + 0.03, a.pos.z);
+      pad.g.rotation.set(0, a.yaw, 0);
+      let dx = a.input.mx, dz = a.input.mz;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.1) { const f = a.aimForward(_v1); dx = f.x; dz = f.z; } else { dx /= len; dz /= len; }
+      a.vel.y = 19;
+      a.vel.x = dx * 11; a.vel.z = dz * 11;
+      a.ghT = 0.9; a.onGround = false;
+      audio.play('jumpPad', a.pos);
+      this.particles.burst(pad.g.position, 18, _c.setRGB(0.4, 2.0, 0.6), 5, 0.4, 0.25, 0, 2);
+      return true;
+    }
+    if (o.key === 'spider') { this._placeWeb(a); return true; }
+    if (o.key === 'lead') {
+      const m = this.muzzle(a, new THREE.Vector3());
+      const dir = new THREE.Vector3().subVectors(a.aimPoint, m).normalize();
+      this._spawnProj(a, WEAPONS.asteroid, m, dir, true);
+      a.anim.shootT = 0.2; a.anim.aimT = 1;
+      audio.play('lead', m);
+      return true;
+    }
+    return false;
+  }
+
+  _placeWeb(a) {
+    const f = a.aimForward(new THREE.Vector3());
+    const c = new THREE.Vector3(a.pos.x + f.x * 1.6, a.pos.y + 0.5, a.pos.z + f.z * 1.6);
+    const anchors = [];
+    for (let i = 0; i < 8; i++) {
+      const ang = a.aimYaw + i / 8 * Math.PI * 2;
+      const d = new THREE.Vector3(-Math.sin(ang), (i % 2 ? 0.08 : -0.02), -Math.cos(ang)).normalize();
+      for (const hy of [0.35, 1.25]) {
+        const o = c.clone(); o.y = a.pos.y + hy;
+        const h = this.city.raycast(o, d, 9);
+        anchors.push(h ? h.point : o.clone().addScaledVector(d, 6 + Math.random() * 3));
+      }
+    }
+    const segs = [];
+    // 中心から放射状に張る
+    const c1 = c.clone(); c1.y = a.pos.y + 0.35; const c2 = c.clone(); c2.y = a.pos.y + 1.2;
+    anchors.forEach((p, i) => segs.push([i % 2 ? c2 : c1, p]));
+    for (let i = 0; i < anchors.length; i++) {
+      const j = (i + 2) % anchors.length, k = (i + 5) % anchors.length;
+      segs.push([anchors[i], anchors[j]]);
+      if (i % 4 === 0) segs.push([anchors[i], anchors[k]]);
+    }
+    for (const [p, q] of segs) {
+      if (this.wires.length >= this.wireCap) this.wires.shift();
+      this.wires.push({ a: p, b: q, team: a.team, life: 30, owner: a });
+    }
+    audio.play('wire', c);
+  }
+
+  // ---------- 演出 ----------
+  _impactFx(p, color, dir, n = 6) {
+    _c.set(color).multiplyScalar(1.6);
+    for (let k = 0; k < n; k++) {
+      this.particles.emit(p.x, p.y, p.z, -dir.x * 3 + (Math.random() - 0.5) * 5, Math.random() * 4, -dir.z * 3 + (Math.random() - 0.5) * 5, _c, 0.3 + Math.random() * 0.2, 0.15, 9, 1);
+    }
+    this.particles.emit(p.x, p.y, p.z, 0, 0.5, 0, _c.setRGB(0.5, 0.5, 0.55), 0.6, 0.6, -0.5, 1, 2);
+    audio.play('impact', p);
+  }
+
+  _beamFx(a, b, color, width, dur) {
+    const bm = this.beams.find(x => x.t <= 0) || this.beams[0];
+    bm.t = dur; bm.dur = dur; bm.w = width;
+    const len = a.distanceTo(b);
+    bm.mesh.position.copy(a);
+    _v1.subVectors(b, a).normalize();
+    bm.mesh.quaternion.setFromUnitVectors(UP, _v1);
+    bm.mesh.scale.set(width, len, width);
+    bm.mesh.material.color.set(color).multiplyScalar(2);
+    bm.mesh.material.opacity = 1;
+    bm.mesh.visible = true;
+  }
+
+  _slashFx(a, w, step) {
+    const s = this.slashes.find(x => x.t <= 0) || this.slashes[0];
+    if (!this.slashGeos[w.key]) {
+      const arc = THREE.MathUtils.degToRad(w.arc);
+      this.slashGeos[w.key] = new THREE.RingGeometry(w.range * 0.35, w.range + 0.2, 28, 1, Math.PI / 2 - arc / 2, arc).rotateX(-Math.PI / 2);
+    }
+    s.mesh.geometry = this.slashGeos[w.key];
+    s.t = s.dur = w.key === 'scorpion' ? 0.14 : 0.24;
+    s.mesh.position.set(a.pos.x, a.pos.y + 1.15, a.pos.z);
+    s.mesh.rotation.set(0, a.yaw, 0);
+    s.mesh.rotation.z = step === 2 ? 1.35 : step === 0 ? 0.25 : -0.25;
+    s.mesh.material.color.set(w.color).multiplyScalar(w.key === 'kogetsu' ? 2.2 : 1.6);
+    s.mesh.visible = true;
+    // 刀身の残光
+    const f = a.forward(_v1);
+    for (let k = 0; k < (w.key === 'kogetsu' ? 14 : 8); k++) {
+      const ang = a.yaw + (Math.random() - 0.5) * THREE.MathUtils.degToRad(w.arc);
+      const r = w.range * (0.6 + Math.random() * 0.4);
+      this.particles.emit(a.pos.x - Math.sin(ang) * r, a.pos.y + 1.0 + Math.random() * 0.4, a.pos.z - Math.cos(ang) * r, f.x, 0.5, f.z, _c.set(w.color).multiplyScalar(1.5), 0.3, 0.2, 0, 2);
+    }
+  }
+
+  _blastFx(p, radius) {
+    const b = this.blasts.find(x => x.t <= 0) || this.blasts[0];
+    b.t = b.dur; b.r = radius; b.mesh.position.copy(p); b.mesh.visible = true;
+    const fl = this.flashes.find(f => f.t <= 0) || this.flashes[0];
+    fl.t = 0.4; fl.l.position.copy(p); fl.l.position.y += 1; fl.l.intensity = 60;
+    this.particles.burst(p, 50, _c.setRGB(2.4, 1.0, 0.3), 14, 0.7, 0.4, 6);
+    this.particles.burst(p, 25, _c.setRGB(1.4, 1.2, 1.0), 6, 1.2, 0.8, -1);
+  }
+
+  bailoutFx(a) {
+    const p = a.center(new THREE.Vector3());
+    for (let k = 0; k < 120; k++) {
+      const ang = Math.random() * Math.PI * 2, r = Math.random() * 0.5;
+      this.particles.emit(p.x + Math.cos(ang) * r, a.pos.y + Math.random() * 1.8, p.z + Math.sin(ang) * r,
+        Math.cos(ang) * 1.5, 2 + Math.random() * 8, Math.sin(ang) * 1.5, _c.setRGB(0.8, 1.6, 2.4), 1.2 + Math.random(), 0.25, -2, 0.5);
+    }
+    this._beamFx(new THREE.Vector3(a.pos.x, a.pos.y, a.pos.z), new THREE.Vector3(a.pos.x, a.pos.y + 60, a.pos.z), 0x9fd8ff, 0.5, 1.2);
+  }
+
+  // ---------- 毎フレーム ----------
+  update(dt) {
+    // 遅延処理
+    for (let i = this.pending.length - 1; i >= 0; i--) {
+      const p = this.pending[i]; p.t -= dt;
+      if (p.t <= 0) { this.pending.splice(i, 1); p.fn(); }
+    }
+    this._updateProjs(dt);
+    for (const b of this.beams) if (b.t > 0) {
+      b.t -= dt; const k = Math.max(0, b.t / b.dur);
+      b.mesh.material.opacity = k; b.mesh.scale.x = b.mesh.scale.z = b.w * (0.4 + 0.6 * k);
+      if (b.t <= 0) b.mesh.visible = false;
+    }
+    for (const s of this.slashes) if (s.t > 0) {
+      s.t -= dt; const k = Math.max(0, s.t / s.dur);
+      s.mesh.material.opacity = k; s.mesh.scale.setScalar(0.85 + (1 - k) * 0.25);
+      if (s.t <= 0) s.mesh.visible = false;
+    }
+    for (const b of this.blasts) if (b.t > 0) {
+      b.t -= dt; const k = 1 - Math.max(0, b.t / b.dur);
+      b.mesh.scale.setScalar(0.3 + b.r * Math.sqrt(k)); b.mesh.material.opacity = (1 - k) * 0.9;
+      if (b.t <= 0) b.mesh.visible = false;
+    }
+    for (const f of this.flashes) if (f.t > 0) { f.t -= dt; f.l.intensity = Math.max(0, f.t / 0.4) * 60; }
+    for (const p of this.pads) if (p.t > 0) {
+      p.t -= dt; p.g.children[0].material.opacity = Math.max(0, p.t / 1.4) * 0.7; p.g.rotation.y += dt * 2;
+      if (p.t <= 0) p.g.visible = false;
+    }
+    // ワイヤー
+    let wi = 0;
+    for (let i = this.wires.length - 1; i >= 0; i--) { this.wires[i].life -= dt; if (this.wires[i].life <= 0) this.wires.splice(i, 1); }
+    for (const w of this.wires) {
+      this.wirePos[wi++] = w.a.x; this.wirePos[wi++] = w.a.y; this.wirePos[wi++] = w.a.z;
+      this.wirePos[wi++] = w.b.x; this.wirePos[wi++] = w.b.y; this.wirePos[wi++] = w.b.z;
+    }
+    this.wireLines.geometry.setDrawRange(0, this.wires.length * 2);
+    this.wireAttr.needsUpdate = true;
+    // ワイヤーに掛かった敵を減速
+    if (this.wires.length) for (const a of this.actors) {
+      if (a.dead) continue;
+      for (const w of this.wires) {
+        if (w.team === a.team) continue;
+        if (segDist(a.pos, w.a, w.b) < 0.55) {
+          if (a.slowT <= 0) { audio.play('wire', a.pos, 0.6); this.particles.burst(a.center(_v1), 8, _c.setRGB(1.5, 1.7, 2), 2, 0.4, 0.15); }
+          a.slowT = 2.2; break;
+        }
+      }
+    }
+    this.particles.update(dt);
+  }
+
+  _updateProjs(dt) {
+    const city = this.city;
+    let n = 0;
+    for (let i = this.projs.length - 1; i >= 0; i--) {
+      const p = this.projs[i];
+      p.age += dt; p.life -= dt;
+      const prev = _v2.copy(p.pos);
+      if (p.curve) {
+        const cv = p.curve;
+        if (cv.t < 1) {
+          cv.t = Math.min(1, cv.t + cv.dt * dt);
+          const t = cv.t, it = 1 - t;
+          p.pos.set(it * it * cv.s.x + 2 * it * t * cv.c.x + t * t * cv.e.x, it * it * cv.s.y + 2 * it * t * cv.c.y + t * t * cv.e.y, it * it * cv.s.z + 2 * it * t * cv.c.z + t * t * cv.e.z);
+          // 接線
+          p.vel.set(2 * it * (cv.c.x - cv.s.x) + 2 * t * (cv.e.x - cv.c.x), 2 * it * (cv.c.y - cv.s.y) + 2 * t * (cv.e.y - cv.c.y), 2 * it * (cv.c.z - cv.s.z) + 2 * t * (cv.e.z - cv.c.z)).setLength(p.w.speed);
+        } else p.pos.addScaledVector(p.vel, dt);
+      } else {
+        if (p.target && !p.target.dead && p.age > 0.1) {
+          const desired = p.target.center(_v1).sub(p.pos).normalize();
+          const cur = _v3.copy(p.vel).normalize();
+          const ang = cur.angleTo(desired);
+          const maxA = p.w.turn * dt * (p.age > 0.5 ? 1.4 : 1);
+          if (ang > 1e-4) { const k = Math.min(1, maxA / ang); cur.lerp(desired, k).normalize(); }
+          p.vel.copy(cur).multiplyScalar(p.w.speed);
+        }
+        if (p.gravity) p.vel.y -= p.gravity * dt;
+        p.pos.addScaledVector(p.vel, dt);
+      }
+      const seg = _v1.subVectors(p.pos, prev);
+      const segLen = seg.length();
+      let removed = false;
+      if (segLen > 1e-5) {
+        const dir = seg.clone().divideScalar(segLen);
+        const wh = city.raycast(prev, dir, segLen);
+        const ah = this.rayActors(prev, dir, wh ? wh.t : segLen, p.owner, 0.42 + p.size);
+        if (ah) {
+          const pt = prev.clone().addScaledVector(dir, ah.t);
+          if (p.w.explosive && !p.lead) this.explode(pt, p.w, p.owner);
+          else if (p.lead) { this.hitActor(ah.actor, 3, p.owner, dir, { ignoreShield: true, weight: true, point: pt }); this.particles.burst(pt, 14, _c.setRGB(0.15, 0.15, 0.15), 3, 0.6, 0.3); }
+          else { this.hitActor(ah.actor, p.w.dmg, p.owner, dir, { pierce: p.w.shieldPierce || 0, point: pt }); this._impactFx(pt, p.w.color, dir, 4); }
+          removed = true;
+        } else if (wh) {
+          const pt = wh.point;
+          if (p.w.explosive && !p.lead) { this.explode(pt.addScaledVector(dir, -0.2), p.w, p.owner); removed = true; }
+          else {
+            this._impactFx(pt, p.lead ? 0x333333 : p.w.color, dir, 5);
+            const broke = wh.tile ? city.damageTile(wh.tile, p.lead ? 4 : p.w.wallDmg, pt) : false;
+            if (broke && wh.tile && (wh.tile.type === 'glass' || wh.tile.type === 'door')) {
+              p.pos.copy(pt).addScaledVector(dir, 0.1); // ガラスを割って貫通
+            } else removed = true;
+          }
+        }
+      }
+      if (!removed && p.life <= 0) {
+        if (p.w.explosive && !p.lead) this.explode(p.pos.clone(), p.w, p.owner);
+        removed = true;
+      }
+      if (removed) { this.projs.splice(i, 1); continue; }
+      // ハウンドの軌跡
+      if (p.w.homing && Math.random() < 0.6) this.particles.emit(p.pos.x, p.pos.y, p.pos.z, 0, 0, 0, p.color, 0.35, 0.18, 0, 0, 1);
+      if (p.w.explosive && !p.lead) this.particles.emit(p.pos.x, p.pos.y, p.pos.z, (Math.random() - 0.5), (Math.random() - 0.5), (Math.random() - 0.5), _c.setRGB(2, 0.8, 0.2), 0.3, 0.35, 0, 0, 1.5);
+      if (n < this.projCap) {
+        _m.makeScale(p.size, p.size, p.size).setPosition(p.pos);
+        this.coreMesh.setMatrixAt(n, _m); this.coreMesh.setColorAt(n, p.color);
+        const sp = p.vel.length();
+        const tl = Math.min(p.lead ? 1 : 6, sp * 0.035) + 0.2;
+        _v3.copy(p.vel).negate().normalize();
+        _q.setFromUnitVectors(UP, _v3);
+        _m.compose(p.pos, _q, _s.set(p.size * 1.6, tl, p.size * 1.6));
+        this.trailMesh.setMatrixAt(n, _m); this.trailMesh.setColorAt(n, p.color);
+        n++;
+      }
+    }
+    this.coreMesh.count = n; this.trailMesh.count = n;
+    if (n) {
+      this.coreMesh.instanceMatrix.needsUpdate = true; this.trailMesh.instanceMatrix.needsUpdate = true;
+      this.coreMesh.instanceColor.needsUpdate = true; this.trailMesh.instanceColor.needsUpdate = true;
+    }
+  }
+}
+
+function segDist(p, a, b) {
+  // キャラ（足元〜胸）と線分の距離
+  let best = 1e9;
+  for (const hy of [0.3, 1.0]) {
+    const px = p.x, py = p.y + hy, pz = p.z;
+    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+    const t = Math.max(0, Math.min(1, ((px - a.x) * abx + (py - a.y) * aby + (pz - a.z) * abz) / (abx * abx + aby * aby + abz * abz || 1)));
+    const dx = a.x + abx * t - px, dy = a.y + aby * t - py, dz = a.z + abz * t - pz;
+    best = Math.min(best, Math.sqrt(dx * dx + dy * dy + dz * dz));
+  }
+  return best;
+}

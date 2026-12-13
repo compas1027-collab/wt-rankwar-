@@ -1,0 +1,1368 @@
+// ===== 市街地・ビル内部・物理・破壊システム =====
+import * as THREE from 'three';
+
+export const FLOOR_H = 4;
+const WALL_T = 0.3;
+const SLAB_T = 0.3;
+const STEP_UP = 0.5;
+export const WORLD_HALF = 108;
+const ROADS = [-100, -60, -20, 20, 60, 100];
+const MIDS = [-80, -40, 0, 40, 80];
+
+// 決定的な乱数
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// ---------- 手続きテクスチャ ----------
+function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+function noiseFill(ctx, w, h, base, amp, rnd) {
+  const img = ctx.createImageData(w, h); const d = img.data;
+  for (let i = 0; i < w * h; i++) {
+    const n = (rnd() - 0.5) * amp;
+    d[i * 4] = base[0] + n; d[i * 4 + 1] = base[1] + n; d[i * 4 + 2] = base[2] + n; d[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function drawCracks(ctx, w, h, count, rnd, width = 1.5, color = 'rgba(20,18,16,0.85)') {
+  ctx.strokeStyle = color; ctx.lineCap = 'round';
+  for (let c = 0; c < count; c++) {
+    let x = rnd() * w, y = rnd() * h;
+    let ang = rnd() * Math.PI * 2;
+    ctx.lineWidth = width * (0.6 + rnd());
+    ctx.beginPath(); ctx.moveTo(x, y);
+    const segs = 6 + (rnd() * 10 | 0);
+    for (let s = 0; s < segs; s++) {
+      ang += (rnd() - 0.5) * 1.3;
+      x += Math.cos(ang) * (8 + rnd() * 18); y += Math.sin(ang) * (8 + rnd() * 18);
+      ctx.lineTo(x, y);
+      if (rnd() < 0.2) { // 枝分かれ
+        ctx.moveTo(x, y);
+        const a2 = ang + (rnd() - 0.5) * 2.5;
+        ctx.lineTo(x + Math.cos(a2) * 15, y + Math.sin(a2) * 15); ctx.moveTo(x, y);
+      }
+    }
+    ctx.stroke();
+  }
+}
+
+function concreteTextures() {
+  const out = [];
+  for (let stage = 0; stage < 3; stage++) {
+    const rnd = mulberry32(77);
+    const c = makeCanvas(256, 512), g = c.getContext('2d');
+    noiseFill(g, 256, 512, [200, 198, 192], 26, rnd);
+    // パネル目地
+    g.fillStyle = 'rgba(0,0,0,0.25)';
+    g.fillRect(0, 0, 256, 4); g.fillRect(0, 508, 256, 4); g.fillRect(0, 0, 4, 512); g.fillRect(252, 0, 4, 512);
+    g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(0, 254, 256, 3);
+    // 雨だれ
+    for (let i = 0; i < 18; i++) {
+      const x = rnd() * 256; const grd = g.createLinearGradient(0, 0, 0, 512);
+      grd.addColorStop(0, 'rgba(60,55,50,0.18)'); grd.addColorStop(1, 'rgba(60,55,50,0)');
+      g.fillStyle = grd; g.fillRect(x, 0, 2 + rnd() * 6, 200 + rnd() * 300);
+    }
+    // ボルト穴
+    g.fillStyle = 'rgba(40,40,40,0.5)';
+    [[24, 24], [232, 24], [24, 488], [232, 488]].forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); });
+    if (stage >= 1) drawCracks(g, 256, 512, 7, mulberry32(5), 1.6);
+    if (stage >= 2) {
+      drawCracks(g, 256, 512, 22, mulberry32(9), 2.4, 'rgba(10,8,6,0.9)');
+      // 欠け
+      for (let i = 0; i < 9; i++) {
+        const r2 = mulberry32(100 + i);
+        g.fillStyle = 'rgba(70,64,58,0.9)';
+        g.beginPath(); const cx = r2() * 256, cy = r2() * 512;
+        for (let k = 0; k < 7; k++) { const a = k / 7 * 6.28, rr = 8 + r2() * 18; g.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+        g.fill();
+        g.fillStyle = 'rgba(120,70,40,0.6)'; g.fillRect(cx - 1, cy - 14, 2, 28); // 鉄筋
+      }
+    }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    out.push(t);
+  }
+  return out;
+}
+
+function glassTextures() {
+  const out = [];
+  for (let stage = 0; stage < 2; stage++) {
+    const c = makeCanvas(128, 256), g = c.getContext('2d');
+    const grd = g.createLinearGradient(0, 0, 128, 256);
+    grd.addColorStop(0, '#d8e6f5'); grd.addColorStop(0.5, '#8aa0b8'); grd.addColorStop(1, '#c9d6e6');
+    g.fillStyle = grd; g.fillRect(0, 0, 128, 256);
+    g.fillStyle = 'rgba(255,255,255,0.35)';
+    g.beginPath(); g.moveTo(20, 0); g.lineTo(60, 0); g.lineTo(0, 120); g.lineTo(0, 60); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.18)';
+    g.beginPath(); g.moveTo(90, 0); g.lineTo(105, 0); g.lineTo(30, 256); g.lineTo(15, 256); g.fill();
+    // 窓枠
+    g.fillStyle = '#3a3f46'; g.fillRect(0, 0, 128, 6); g.fillRect(0, 250, 128, 6); g.fillRect(0, 0, 6, 256); g.fillRect(122, 0, 6, 256);
+    g.fillRect(61, 0, 6, 256);
+    if (stage >= 1) {
+      const rnd = mulberry32(31);
+      g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = 1.4;
+      for (let k = 0; k < 3; k++) {
+        const cx = 20 + rnd() * 90, cy = 40 + rnd() * 180;
+        for (let i = 0; i < 12; i++) {
+          const a = i / 12 * 6.28 + rnd() * 0.3; g.beginPath(); g.moveTo(cx, cy);
+          g.lineTo(cx + Math.cos(a) * (30 + rnd() * 70), cy + Math.sin(a) * (30 + rnd() * 70)); g.stroke();
+        }
+        for (let r = 10; r < 60; r += 14) { g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke(); }
+      }
+    }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    out.push(t);
+  }
+  return out;
+}
+
+function floorTexture() {
+  const c = makeCanvas(256, 256), g = c.getContext('2d');
+  noiseFill(g, 256, 256, [178, 176, 170], 14, mulberry32(3));
+  g.strokeStyle = 'rgba(60,60,60,0.35)'; g.lineWidth = 2;
+  for (let i = 0; i <= 256; i += 64) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+
+function skylineTexture() {
+  const c = makeCanvas(128, 128), g = c.getContext('2d');
+  const rnd = mulberry32(11);
+  g.fillStyle = '#000'; g.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    if (rnd() < 0.42) {
+      const warm = rnd() < 0.7;
+      g.fillStyle = warm ? `rgba(255,${190 + rnd() * 50 | 0},120,${0.5 + rnd() * 0.5})` : `rgba(160,210,255,${0.4 + rnd() * 0.5})`;
+      g.fillRect(x * 16 + 3, y * 16 + 4, 10, 9);
+    }
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function shutterTexture() {
+  const c = makeCanvas(64, 128), g = c.getContext('2d');
+  for (let y = 0; y < 128; y += 8) { g.fillStyle = '#8d939a'; g.fillRect(0, y, 64, 6); g.fillStyle = '#5b6066'; g.fillRect(0, y + 6, 64, 2); }
+  g.fillStyle = 'rgba(200,60,40,0.7)'; g.font = 'bold 14px sans-serif'; g.fillText('営業中', 8, 70);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+function groundTexture() {
+  const S = 2048, scale = S / 260; // 260m を 2048px
+  const c = makeCanvas(S, S), g = c.getContext('2d');
+  const rnd = mulberry32(42);
+  noiseFill(g, S, S, [52, 54, 58], 18, rnd);
+  const P = (v) => (v + 130) * scale;
+  // 歩道（ブロック）
+  for (const cx of MIDS) for (const cz of MIDS) {
+    g.fillStyle = '#7d7b76';
+    g.fillRect(P(cx - 15), P(cz - 15), 30 * scale, 30 * scale);
+    g.strokeStyle = 'rgba(40,40,40,0.35)'; g.lineWidth = 1;
+    for (let k = -15; k <= 15; k += 1.5) {
+      g.beginPath(); g.moveTo(P(cx + k), P(cz - 15)); g.lineTo(P(cx + k), P(cz + 15)); g.stroke();
+      g.beginPath(); g.moveTo(P(cx - 15), P(cz + k)); g.lineTo(P(cx + 15), P(cz + k)); g.stroke();
+    }
+    g.fillStyle = '#9a9790'; // 縁石
+    g.fillRect(P(cx - 15), P(cz - 15), 30 * scale, 0.3 * scale); g.fillRect(P(cx - 15), P(cz + 14.7), 30 * scale, 0.3 * scale);
+    g.fillRect(P(cx - 15), P(cz - 15), 0.3 * scale, 30 * scale); g.fillRect(P(cx + 14.7), P(cz - 15), 0.3 * scale, 30 * scale);
+  }
+  // 車線
+  g.setLineDash([3 * scale, 3 * scale]); g.lineWidth = 0.18 * scale; g.strokeStyle = 'rgba(235,235,220,0.75)';
+  for (const r of ROADS) {
+    g.beginPath(); g.moveTo(P(-108), P(r)); g.lineTo(P(108), P(r)); g.stroke();
+    g.beginPath(); g.moveTo(P(r), P(-108)); g.lineTo(P(r), P(108)); g.stroke();
+  }
+  g.setLineDash([]);
+  // 横断歩道
+  g.fillStyle = 'rgba(235,235,225,0.8)';
+  for (const rx of ROADS) for (const rz of ROADS) {
+    for (let k = -4; k <= 4; k += 1) {
+      g.fillRect(P(rx + k - 0.25), P(rz - 7.5), 0.5 * scale, 2 * scale);
+      g.fillRect(P(rx + k - 0.25), P(rz + 5.5), 0.5 * scale, 2 * scale);
+      g.fillRect(P(rx - 7.5), P(rz + k - 0.25), 2 * scale, 0.5 * scale);
+      g.fillRect(P(rx + 5.5), P(rz + k - 0.25), 2 * scale, 0.5 * scale);
+    }
+  }
+  // 広場
+  g.fillStyle = '#8f8a80'; g.beginPath(); g.arc(P(0), P(0), 11 * scale, 0, 7); g.fill();
+  g.strokeStyle = 'rgba(60,50,40,0.4)'; g.lineWidth = 3;
+  for (let r = 3; r < 11; r += 2) { g.beginPath(); g.arc(P(0), P(0), r * scale, 0, 7); g.stroke(); }
+  // 汚れ
+  for (let i = 0; i < 300; i++) {
+    g.fillStyle = `rgba(20,20,20,${rnd() * 0.15})`;
+    g.beginPath(); g.arc(rnd() * S, rnd() * S, rnd() * 30, 0, 7); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
+function signTexture(text, color, vertical) {
+  const w = vertical ? 64 : 256, h = vertical ? 256 : 64;
+  const c = makeCanvas(w, h), g = c.getContext('2d');
+  g.fillStyle = 'rgba(10,10,20,0.85)'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = color; g.lineWidth = 4; g.strokeRect(4, 4, w - 8, h - 8);
+  g.fillStyle = color; g.shadowColor = color; g.shadowBlur = 12;
+  g.font = 'bold 40px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  if (vertical) { [...text].forEach((ch, i, arr) => g.fillText(ch, w / 2, h / 2 + (i - (arr.length - 1) / 2) * 46)); }
+  else g.fillText(text, w / 2, h / 2 + 2);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// ---------- インスタンスプール（段階テクスチャ切替用） ----------
+const ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0).setPosition(0, -999, 0);
+class InstPool {
+  constructor(scene, geo, mats, caps, { cast = true, receive = true } = {}) {
+    this.meshes = mats.map((m, i) => {
+      const im = new THREE.InstancedMesh(geo, m, caps[i]);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      for (let k = 0; k < caps[i]; k++) im.setMatrixAt(k, ZERO_M);
+      im.setColorAt(0, new THREE.Color(1, 1, 1));
+      for (let k = 1; k < caps[i]; k++) im.setColorAt(k, new THREE.Color(1, 1, 1));
+      im.frustumCulled = false; im.castShadow = cast; im.receiveShadow = receive;
+      scene.add(im); return im;
+    });
+    this.free = caps.map(c => { const a = []; for (let k = c - 1; k >= 0; k--) a.push(k); return a; });
+    this.dirty = new Set();
+  }
+  add(m, color, stage = 0) {
+    let s = Math.min(stage, this.meshes.length - 1);
+    while (s >= 0 && !this.free[s].length) s--;
+    if (s < 0) return null;
+    const idx = this.free[s].pop();
+    const mesh = this.meshes[s];
+    mesh.setMatrixAt(idx, m); if (color) mesh.setColorAt(idx, color);
+    this.dirty.add(s);
+    return { s, idx, m, c: color };
+  }
+  remove(h) {
+    if (!h || h.idx < 0) return;
+    this.meshes[h.s].setMatrixAt(h.idx, ZERO_M);
+    this.free[h.s].push(h.idx); this.dirty.add(h.s); h.idx = -1;
+  }
+  setStage(h, s) {
+    if (!h || h.idx < 0) return;
+    s = Math.min(s, this.meshes.length - 1);
+    if (h.s === s || !this.free[s].length) return;
+    this.meshes[h.s].setMatrixAt(h.idx, ZERO_M); this.free[h.s].push(h.idx); this.dirty.add(h.s);
+    const idx = this.free[s].pop();
+    this.meshes[s].setMatrixAt(idx, h.m); if (h.c) this.meshes[s].setColorAt(idx, h.c);
+    this.dirty.add(s); h.s = s; h.idx = idx;
+  }
+  setColor(h, c) {
+    if (!h || h.idx < 0) return; h.c = c; this.meshes[h.s].setColorAt(h.idx, c); this.dirty.add(h.s);
+  }
+  flush() {
+    for (const s of this.dirty) {
+      this.meshes[s].instanceMatrix.needsUpdate = true;
+      if (this.meshes[s].instanceColor) this.meshes[s].instanceColor.needsUpdate = true;
+    }
+    this.dirty.clear();
+  }
+}
+
+// ---------- 静的ジオメトリ（ワールドUVの箱を結合） ----------
+class BoxBatch {
+  constructor() { this.pos = []; this.nor = []; this.uv = []; this.idx = []; }
+  quad(a, b, c, d, n, uvs) {
+    const i0 = this.pos.length / 3;
+    for (const p of [a, b, c, d]) this.pos.push(p[0], p[1], p[2]);
+    for (let k = 0; k < 4; k++) this.nor.push(n[0], n[1], n[2]);
+    for (const u of uvs) this.uv.push(u[0], u[1]);
+    this.idx.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
+  }
+  box(x0, y0, z0, x1, y1, z1, s = 0.5) {
+    // +Y
+    this.quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], [[x0 * s, z1 * s], [x1 * s, z1 * s], [x1 * s, z0 * s], [x0 * s, z0 * s]]);
+    // -Y
+    this.quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0], [[x0 * s, z0 * s], [x1 * s, z0 * s], [x1 * s, z1 * s], [x0 * s, z1 * s]]);
+    // +Z
+    this.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], [[x0 * s, y0 * s], [x1 * s, y0 * s], [x1 * s, y1 * s], [x0 * s, y1 * s]]);
+    // -Z
+    this.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], [[x1 * s, y0 * s], [x0 * s, y0 * s], [x0 * s, y1 * s], [x1 * s, y1 * s]]);
+    // +X
+    this.quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], [[z1 * s, y0 * s], [z0 * s, y0 * s], [z0 * s, y1 * s], [z1 * s, y1 * s]]);
+    // -X
+    this.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], [[z0 * s, y0 * s], [z1 * s, y0 * s], [z1 * s, y1 * s], [z0 * s, y1 * s]]);
+  }
+  build() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.setIndex(this.idx); g.computeBoundingSphere();
+    return g;
+  }
+}
+
+const TILE_DEF = {
+  wall: { hp: 170, debris: 'concrete' },
+  frame: { hp: 170, debris: 'concrete' },
+  pillar: { hp: 420, debris: 'concrete' },
+  parapet: { hp: 110, debris: 'concrete' },
+  cover: { hp: 140, debris: 'concrete' },
+  partition: { hp: 70, debris: 'concrete' },
+  ac: { hp: 90, debris: 'metal' },
+  glass: { hp: 14, debris: 'glass' },
+  door: { hp: 30, debris: 'glass' },
+  shutter: { hp: 140, debris: 'metal' },
+  car: { hp: 230, debris: 'metal' },
+  lamp: { hp: 60, debris: 'metal' },
+};
+
+const _v = new THREE.Vector3();
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _c = new THREE.Color();
+
+export class City {
+  constructor(scene) {
+    this.scene = scene;
+    this.rnd = mulberry32(20240607);
+    this.cell = 6; this.gmin = -132; this.gn = 44;
+    this.grid = new Array(this.gn * this.gn); for (let i = 0; i < this.grid.length; i++) this.grid[i] = [];
+    this.colliders = [];
+    this.tiles = [];
+    this.buildings = [];
+    this.doors = [];
+    this.nodes = [];
+    this.lightSpots = [];
+    this.lamps = [];
+    this._stamp = 1;
+    this.onTileBreak = null; // (tile, point) => {}
+    this.stats = { broken: 0 };
+  }
+
+  // ====== 構築 ======
+  build() {
+    const s = this.scene;
+    this.texConcrete = concreteTextures();
+    this.texGlass = glassTextures();
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.boxGeo = boxGeo;
+    const cMats = this.texConcrete.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.88, metalness: 0.04 }));
+    this.pConcrete = new InstPool(s, boxGeo, cMats, [6500, 1800, 1200]);
+    const gMats = this.texGlass.map(t => new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide }));
+    this.pGlass = new InstPool(s, boxGeo, gMats, [2600, 700], { cast: false, receive: false });
+    this.pGlass.meshes.forEach(m => m.renderOrder = 2);
+    this.pCar = new InstPool(s, boxGeo, [new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.6 })], [80]);
+    this.pCarTop = new InstPool(s, boxGeo, [new THREE.MeshStandardMaterial({ color: 0x1a2028, roughness: 0.1, metalness: 0.8 })], [80]);
+    this.pWheel = new InstPool(s, new THREE.CylinderGeometry(0.38, 0.38, 0.3, 10).rotateZ(Math.PI / 2), [new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 })], [320]);
+    this.pLight = new InstPool(s, boxGeo, [new THREE.MeshBasicMaterial({ color: 0xffffff })], [400], { cast: false, receive: false });
+    this.pPole = new InstPool(s, new THREE.CylinderGeometry(0.5, 0.5, 1, 8), [new THREE.MeshStandardMaterial({ color: 0x3c4148, roughness: 0.6, metalness: 0.5 })], [120]);
+    const poolTex = (() => { const c = makeCanvas(64, 64), g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,200,120,0.55)'); gr.addColorStop(1, 'rgba(255,180,100,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+    this.pGlow = new InstPool(s, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), [new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })], [120], { cast: false, receive: false });
+
+    this.batch = new BoxBatch();
+    this.lightBatch = new BoxBatch();
+
+    // 地面
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ map: groundTexture(), roughness: 0.92, metalness: 0.05 }));
+    ground.receiveShadow = true; s.add(ground);
+    this.ground = ground;
+
+    // 街区
+    const split = new Set(['0,1', '4,3', '1,4', '3,0']);
+    const entTypes = ['auto', 'glass', 'shutter', 'atrium'];
+    let bi = 0;
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
+      const cx = MIDS[i], cz = MIDS[j];
+      if (i === 2 && j === 2) { this._buildPlaza(); continue; }
+      const r = this.rnd;
+      if (split.has(i + ',' + j)) {
+        for (let k = 0; k < 2; k++) {
+          const w = 12.5, d = 15 + r() * 9;
+          const x0 = k === 0 ? cx - 13.5 : cx + 1;
+          const z0 = cz - d / 2 + (r() - 0.5) * (27 - d);
+          this._addBuilding({ x0, z0, w, d, allowed: k === 0 ? ['S', 'N'] : ['S', 'N', 'E'], ent: entTypes[bi % 4], bi: bi++ });
+        }
+      } else {
+        const w = 16 + r() * 10, d = 14 + r() * 12;
+        const x0 = cx - w / 2 + (r() - 0.5) * (27 - w);
+        const z0 = cz - d / 2 + (r() - 0.5) * (27 - d);
+        this._addBuilding({ x0, z0, w, d, allowed: ['S', 'N', 'E'], ent: entTypes[bi % 4], bi: bi++ });
+      }
+    }
+    this._buildStreetProps();
+    this._buildSkyline();
+    this._buildStreetNodes();
+    for (const b of this.buildings) this._linkBuildingNodes(b);
+
+    const floorMat = new THREE.MeshStandardMaterial({ map: floorTexture(), roughness: 0.8, metalness: 0.02 });
+    const stat = new THREE.Mesh(this.batch.build(), floorMat);
+    stat.castShadow = true; stat.receiveShadow = true; s.add(stat);
+    const lights = new THREE.Mesh(this.lightBatch.build(), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.5, 1.3) }));
+    s.add(lights);
+
+    this._initDebris();
+    this.flush();
+  }
+
+  flush() {
+    this.pConcrete.flush(); this.pGlass.flush(); this.pCar.flush(); this.pCarTop.flush(); this.pWheel.flush();
+    this.pLight.flush(); this.pPole.flush(); this.pGlow.flush();
+  }
+
+  // ---- コライダー ----
+  _addCollider(x0, y0, z0, x1, y1, z1, tile = null, kind = 'static') {
+    const c = { minX: Math.min(x0, x1), minY: Math.min(y0, y1), minZ: Math.min(z0, z1), maxX: Math.max(x0, x1), maxY: Math.max(y0, y1), maxZ: Math.max(z0, z1), active: true, tile, kind, _s: 0 };
+    this.colliders.push(c);
+    const cs = this.cell, g0 = this.gmin;
+    const ix0 = Math.max(0, Math.floor((c.minX - g0) / cs)), ix1 = Math.min(this.gn - 1, Math.floor((c.maxX - g0) / cs));
+    const iz0 = Math.max(0, Math.floor((c.minZ - g0) / cs)), iz1 = Math.min(this.gn - 1, Math.floor((c.maxZ - g0) / cs));
+    for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) this.grid[ix * this.gn + iz].push(c);
+    if (tile) tile.colliders.push(c);
+    return c;
+  }
+
+  _query(x0, z0, x1, z1, cb) {
+    const st = ++this._stamp;
+    const cs = this.cell, g0 = this.gmin;
+    const ix0 = Math.max(0, Math.floor((x0 - g0) / cs)), ix1 = Math.min(this.gn - 1, Math.floor((x1 - g0) / cs));
+    const iz0 = Math.max(0, Math.floor((z0 - g0) / cs)), iz1 = Math.min(this.gn - 1, Math.floor((z1 - g0) / cs));
+    for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
+      const arr = this.grid[ix * this.gn + iz];
+      for (let k = 0; k < arr.length; k++) {
+        const c = arr[k];
+        if (c._s === st || !c.active) continue;
+        c._s = st; cb(c);
+      }
+    }
+  }
+
+  // ---- タイル ----
+  _newTile(type, building = null) {
+    const def = TILE_DEF[type];
+    const t = { id: this.tiles.length, type, hp: def.hp, maxHp: def.hp, stage: 0, alive: true, parts: [], colliders: [], children: [], building,
+      min: new THREE.Vector3(1e9, 1e9, 1e9), max: new THREE.Vector3(-1e9, -1e9, -1e9), center: new THREE.Vector3(), color: null };
+    this.tiles.push(t);
+    return t;
+  }
+  _tilePart(tile, pool, x0, y0, z0, x1, y1, z1, color, collide = true) {
+    const m = new THREE.Matrix4().makeScale(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0));
+    m.setPosition((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    const h = pool.add(m, color ? color.clone() : null, 0);
+    this._pushPart(tile, pool, h);
+    if (collide) this._addCollider(x0, y0, z0, x1, y1, z1, tile, 'tile');
+    tile.min.min(_v.set(Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1)));
+    tile.max.max(_v.set(Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1)));
+    tile.center.addVectors(tile.min, tile.max).multiplyScalar(0.5);
+    if (color && !tile.color) tile.color = color.clone();
+  }
+
+  _pushPart(tile, pool, h) {
+    tile.parts.push({ pool, h, m0: h ? h.m : null, c0: h && h.c ? h.c.clone() : null });
+  }
+
+  // 試合ごとに街を元に戻す
+  reset() {
+    for (const t of this.tiles) {
+      if (t.alive && t.stage === 0 && t.hp === t.maxHp) continue;
+      t.alive = true; t.hp = t.maxHp; t.stage = 0;
+      for (const c of t.colliders) c.active = true;
+      for (const p of t.parts) {
+        if (p.pool) {
+          if (p.h && p.h.idx >= 0) p.pool.remove(p.h);
+          if (p.m0) p.h = p.pool.add(p.m0, p.c0 ? p.c0.clone() : null, 0);
+        } else if (p.mesh) {
+          p.mesh.visible = true;
+          if (p.col0 && p.mesh.material) p.mesh.material.color.copy(p.col0);
+        }
+      }
+    }
+    for (const d of this.doors) { d.open = 0; d.broken = false; d._init = false; }
+    for (let i = 0; i < this.debris.length; i++) { this.debris[i].on = false; this.debrisMesh.setMatrixAt(i, ZERO_M); }
+    this.debrisMesh.instanceMatrix.needsUpdate = true;
+    this.stats.broken = 0;
+    this.flush();
+  }
+
+  // 外壁の側面に沿った箱を作るヘルパー
+  _sideBox(b, side, a0, a1, y0, y1, d0, d1) {
+    switch (side) {
+      case 'S': return [a0, y0, b.z0 + d0, a1, y1, b.z0 + d1];
+      case 'N': return [a0, y0, b.z1 - d1, a1, y1, b.z1 - d0];
+      case 'W': return [b.x0 + d0, y0, a0, b.x0 + d1, y1, a1];
+      case 'E': return [b.x1 - d1, y0, a0, b.x1 - d0, y1, a1];
+    }
+  }
+
+  _addBuilding(opt) {
+    const r = this.rnd;
+    const b = {
+      id: this.buildings.length, x0: opt.x0, z0: opt.z0, w: opt.w, d: opt.d,
+      x1: opt.x0 + opt.w, z1: opt.z0 + opt.d,
+      floors: (() => { const v = r(); return v < 0.5 ? 2 : v < 0.85 ? 3 : 4; })(),
+      style: ['office', 'concrete', 'shop'][(r() * 3) | 0],
+      entrance: opt.allowed[(r() * opt.allowed.length) | 0],
+      entType: opt.ent,
+      tint: new THREE.Color([0xbdb8ae, 0xa9b1ba, 0xcfc5b4, 0x9097a0, 0xb9aa98, 0xa2aaa4, 0xc4c8cc][(r() * 7) | 0]),
+      nodes: [],
+    };
+    b.cx = (b.x0 + b.x1) / 2; b.cz = (b.z0 + b.z1) / 2;
+    b.height = b.floors * FLOOR_H;
+    b.stairX = [[b.x0 + 0.4, b.x0 + 2.2], [b.x0 + 2.4, b.x0 + 4.2]];
+    b.stairZ0 = b.z0 + 1.6; b.stairLen = 5.5;
+    this.buildings.push(b);
+    this._buildShell(b);
+    this._buildInterior(b);
+    this._buildBuildingNodes(b);
+    return b;
+  }
+
+  _buildShell(b) {
+    const r = this.rnd, H = FLOOR_H, T = WALL_T;
+    const sides = [
+      { key: 'S', from: b.x0 + 0.35, to: b.x1 - 0.35 },
+      { key: 'N', from: b.x0 + 0.35, to: b.x1 - 0.35 },
+      { key: 'W', from: b.z0 + 0.35, to: b.z1 - 0.35 },
+      { key: 'E', from: b.z0 + 0.35, to: b.z1 - 0.35 },
+    ];
+    const winProb = b.style === 'office' ? 0.85 : b.style === 'shop' ? 0.6 : 0.35;
+    const litProb = 0.35 + r() * 0.4;
+    const darkGlass = new THREE.Color(0.22, 0.29, 0.4);
+    const pillarColor = b.tint.clone().multiplyScalar(0.8);
+    for (let f = 0; f < b.floors; f++) {
+      const y0 = f * H;
+      // 角柱
+      for (const [px, pz] of [[b.x0, b.z0], [b.x1, b.z0], [b.x0, b.z1], [b.x1, b.z1]]) {
+        const t = this._newTile('pillar', b);
+        this._tilePart(t, this.pConcrete, px - 0.4, y0, pz - 0.4, px + 0.4, y0 + H, pz + 0.4, pillarColor);
+      }
+      for (const sd of sides) {
+        const span = sd.to - sd.from;
+        const n = Math.max(1, Math.round(span / 2.2));
+        const tw = span / n;
+        const mid = Math.floor(n / 2);
+        const isEnt = f === 0 && sd.key === b.entrance;
+        for (let i = 0; i < n; i++) {
+          const a0 = sd.from + i * tw, a1 = a0 + tw;
+          if (isEnt && (i === mid || (b.entType === 'atrium' && i === mid - 1 && n > 2))) {
+            if (b.entType === 'atrium' && i === mid - 1) continue;
+            this._buildEntrance(b, sd.key, b.entType === 'atrium' && n > 2 ? sd.from + (mid - 1) * tw : a0, a1, n > 2);
+            continue;
+          }
+          const color = b.tint;
+          const isWin = (f === 0 ? r() < winProb * 0.8 : r() < winProb) && !(sd.key === 'W' && f === 0 && i < 3);
+          if (isWin) {
+            const shop = f === 0 && b.style === 'shop';
+            const sill = shop ? 0.35 : 1.0, head = shop ? 3.3 : 3.1;
+            const frame = this._newTile('frame', b);
+            this._tilePart(frame, this.pConcrete, ...this._sideBox(b, sd.key, a0, a1, y0, y0 + sill, 0, T), color);
+            this._tilePart(frame, this.pConcrete, ...this._sideBox(b, sd.key, a0, a1, y0 + head, y0 + H, 0, T), color);
+            const glass = this._newTile('glass', b);
+            const lit = r() < litProb;
+            const gc = lit ? new THREE.Color(1.9 + r() * 0.4, 1.45 + r() * 0.3, 0.8 + r() * 0.3) : darkGlass;
+            this._tilePart(glass, this.pGlass, ...this._sideBox(b, sd.key, a0 + 0.02, a1 - 0.02, y0 + sill, y0 + head, T * 0.35, T * 0.65), gc);
+            frame.children.push(glass);
+          } else {
+            const t = this._newTile('wall', b);
+            this._tilePart(t, this.pConcrete, ...this._sideBox(b, sd.key, a0, a1, y0, y0 + H, 0, T), color);
+          }
+        }
+      }
+    }
+    // パラペット
+    const top = b.height;
+    const pc = b.tint.clone().multiplyScalar(0.9);
+    for (const sd of sides) {
+      const from = sd.key === 'S' || sd.key === 'N' ? b.x0 - 0.4 : b.z0 + T;
+      const to = sd.key === 'S' || sd.key === 'N' ? b.x1 + 0.4 : b.z1 - T;
+      const n = Math.max(1, Math.round((to - from) / 2.6)), tw = (to - from) / n;
+      for (let i = 0; i < n; i++) {
+        const t = this._newTile('parapet', b);
+        this._tilePart(t, this.pConcrete, ...this._sideBox(b, sd.key, from + i * tw, from + (i + 1) * tw, top, top + 1.1, 0, T), pc);
+      }
+    }
+    // ネオン看板
+    if (b.style !== 'concrete' || r() < 0.3) {
+      const words = ['居酒屋', 'BAR', '24H', 'カフェ', '書店', 'HOTEL', 'ゲーム', 'ラーメン', '薬局', 'KARAOKE'];
+      const colors = ['#ff3d7f', '#36e0ff', '#ffd23d', '#7dff6a', '#c56bff', '#ff7a2d'];
+      const word = words[(r() * words.length) | 0];
+      const col = colors[(r() * colors.length) | 0];
+      const vertical = r() < 0.6 && b.floors >= 2;
+      const tex = signTexture(word, col, vertical);
+      const mat = new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.6, 1.6, 1.6) });
+      const geo = vertical ? new THREE.BoxGeometry(0.25, 4.5, 1.1) : new THREE.BoxGeometry(5, 1.2, 0.2);
+      const sign = new THREE.Mesh(geo, mat);
+      if (vertical) sign.position.set(b.x1 + 0.6, 6.2, b.z0 + 2 + r() * (b.d - 4));
+      else {
+        const sx = b.cx, sz = b.entrance === 'N' ? b.z1 + 0.2 : b.z0 - 0.2;
+        sign.position.set(b.entrance === 'E' ? b.x1 + 0.2 : sx, 4.6, b.entrance === 'E' ? b.cz : sz);
+        if (b.entrance === 'E') sign.rotation.y = Math.PI / 2;
+      }
+      this.scene.add(sign);
+    }
+  }
+
+  _buildEntrance(b, side, a0, a1, wide) {
+    const T = WALL_T, H = FLOOR_H, type = b.entType;
+    const color = b.tint;
+    const headY = type === 'atrium' ? 3.3 : type === 'shutter' ? 2.5 : 2.7;
+    const frame = this._newTile('frame', b);
+    this._tilePart(frame, this.pConcrete, ...this._sideBox(b, side, a0, a1, headY, H, 0, T), color);
+    const am = (a0 + a1) / 2;
+    b.door = { side, a: am, type };
+    if (type === 'atrium') {
+      // 吹き抜け：庇と照明
+      const bx = this._sideBox(b, side, a0, a1, 3.3, 3.45, -1.6, 0);
+      this.batch.box(...bx);
+      return;
+    }
+    if (type === 'shutter') {
+      const t = this._newTile('shutter', b);
+      const bx = this._sideBox(b, side, a0 + 0.05, a1 - 0.05, 2.2, 2.5, T * 0.2, T * 0.8);
+      this._addCollider(...bx, t, 'tile');
+      const mesh = new THREE.Mesh(this.boxGeo, new THREE.MeshStandardMaterial({ map: shutterTexture(), roughness: 0.5, metalness: 0.6 }));
+      mesh.scale.set(Math.abs(bx[3] - bx[0]), 0.3, Math.abs(bx[5] - bx[2]));
+      mesh.position.set((bx[0] + bx[3]) / 2, 2.35, (bx[2] + bx[5]) / 2);
+      mesh.castShadow = true; this.scene.add(mesh);
+      t.parts.push({ mesh, col0: mesh.material.color.clone() });
+      t.min.set(bx[0], 2.2, bx[2]); t.max.set(bx[3], 2.5, bx[5]); t.center.addVectors(t.min, t.max).multiplyScalar(0.5);
+      // 巻き上げボックス
+      const box2 = this._sideBox(b, side, a0, a1, 2.5, 2.7, -0.35, 0);
+      this.batch.box(...box2);
+      return;
+    }
+    // 自動ドア / ガラス扉
+    const door = { b, side, type, open: 0, panels: [], broken: false, tiles: [] };
+    const half = (a1 - a0) / 2;
+    const glassMat = new THREE.MeshBasicMaterial({ map: this.texGlass[0], color: new THREE.Color(0.7, 0.85, 1.0), transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
+    for (let k = 0; k < 2; k++) {
+      const p0 = k === 0 ? a0 : am, p1 = k === 0 ? am : a1;
+      const bx = this._sideBox(b, side, p0 + 0.02, p1 - 0.02, 0, headY, T * 0.4, T * 0.6);
+      const t = this._newTile('door', b);
+      const col = this._addCollider(...bx, t, 'door');
+      const pivot = new THREE.Group();
+      const mesh = new THREE.Mesh(this.boxGeo, glassMat);
+      mesh.renderOrder = 2;
+      const sx = Math.abs(bx[3] - bx[0]), sz = Math.abs(bx[5] - bx[2]);
+      mesh.scale.set(sx, headY, sz);
+      const cx = (bx[0] + bx[3]) / 2, cz = (bx[2] + bx[5]) / 2;
+      // ヒンジ位置（外側の端）
+      const alongX = side === 'S' || side === 'N';
+      const hingeA = k === 0 ? p0 : p1;
+      if (type === 'glass') {
+        if (alongX) { pivot.position.set(hingeA, 0, cz); mesh.position.set(cx - hingeA, headY / 2, 0); }
+        else { pivot.position.set(cx, 0, hingeA); mesh.position.set(0, headY / 2, cz - hingeA); }
+      } else {
+        pivot.position.set(cx, 0, cz); mesh.position.set(0, headY / 2, 0);
+      }
+      // 金属フレーム
+      const frameMesh = new THREE.Mesh(this.boxGeo, new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.8, roughness: 0.3 }));
+      frameMesh.scale.set(alongX ? 0.06 : sz * 1.3, headY, alongX ? sz * 1.3 : 0.06);
+      frameMesh.position.copy(mesh.position);
+      if (alongX) frameMesh.position.x += (k === 0 ? 1 : -1) * (sx / 2 - 0.03); else frameMesh.position.z += (k === 0 ? 1 : -1) * (sz / 2 - 0.03);
+      pivot.add(mesh); pivot.add(frameMesh);
+      this.scene.add(pivot);
+      t.parts.push({ mesh: pivot });
+      t.min.set(bx[0], 0, bx[2]); t.max.set(bx[3], headY, bx[5]); t.center.addVectors(t.min, t.max).multiplyScalar(0.5);
+      door.panels.push({ pivot, col, k, base: pivot.position.clone(), alongX, half, tile: t });
+      door.tiles.push(t);
+      t.door = door;
+    }
+    const dc = this._sideBox(b, side, am, am, 0, 0, 0, 0);
+    door.x = dc[0]; door.z = dc[2];
+    this.doors.push(door);
+    // 入口上の照明
+    const lb = this._sideBox(b, side, am - 0.6, am + 0.6, headY - 0.05, headY, -0.4, -0.05);
+    this.lightBatch.box(...lb);
+  }
+
+  _buildInterior(b) {
+    const H = FLOOR_H, r = this.rnd;
+    // 1階床
+    this.batch.box(b.x0 + 0.1, -0.05, b.z0 + 0.1, b.x1 - 0.1, 0.02, b.z1 - 0.1);
+    // 各階スラブ（階段穴付き）
+    for (let k = 1; k <= b.floors; k++) {
+      const col = b.stairX[(k - 1) % 2];
+      const hole = [col[0] - 0.05, b.stairZ0 - 0.05, col[1] + 0.05, b.stairZ0 + b.stairLen + 0.05];
+      const y0 = k * H - SLAB_T, y1 = k * H;
+      const rects = [
+        [b.x0, b.z0, hole[0], b.z1],
+        [hole[2], b.z0, b.x1, b.z1],
+        [hole[0], b.z0, hole[2], hole[1]],
+        [hole[0], hole[3], hole[2], b.z1],
+      ];
+      for (const [x0, z0, x1, z1] of rects) {
+        if (x1 - x0 < 0.01 || z1 - z0 < 0.01) continue;
+        this.batch.box(x0, y0, z0, x1, y1, z1);
+        this._addCollider(x0, y0, z0, x1, y1, z1, null, 'static');
+      }
+    }
+    // 階段
+    for (let k = 0; k < b.floors; k++) {
+      const col = b.stairX[k % 2];
+      const n = 10, run = b.stairLen / n, rise = H / n;
+      for (let i = 0; i < n; i++) {
+        const z0 = b.stairZ0 + i * run, z1 = z0 + run;
+        const y1 = k * H + (i + 1) * rise;
+        this.batch.box(col[0], k * H, z0, col[1], y1, z1);
+        this._addCollider(col[0], k * H, z0, col[1], y1, z1, null, 'static');
+      }
+      // 手すり（見た目のみ）
+      this.batch.box(col[1], k * H + 0.9, b.stairZ0, col[1] + 0.05, k * H + 1.0 + H * 0.0, b.stairZ0 + b.stairLen);
+    }
+    // 室内照明
+    for (let f = 0; f < b.floors; f++) {
+      const y = (f + 1) * H - SLAB_T - 0.04;
+      const pts = [[b.cx + b.w * 0.22, b.cz - b.d * 0.22], [b.cx + b.w * 0.22, b.cz + b.d * 0.22], [b.cx - b.w * 0.05, b.cz + b.d * 0.25]];
+      for (const [x, z] of pts) this.lightBatch.box(x - 0.7, y - 0.03, z - 0.25, x + 0.7, y + 0.01, z + 0.25);
+      this.lightSpots.push({ x: b.cx + b.w * 0.15, y: f * H + 3.0, z: b.cz, b, f });
+    }
+    // 1階カウンター
+    if (b.w >= 14 && b.d >= 14) {
+      const t = this._newTile('cover', b);
+      const x0 = b.x1 - 4.5, z0 = b.z1 - 3.5;
+      this._tilePart(t, this.pConcrete, x0, 0, z0, x0 + 3, 1.1, z0 + 0.8, new THREE.Color(0.55, 0.42, 0.32));
+    }
+    // 上階の間仕切り・デスク
+    for (let f = 1; f < b.floors; f++) {
+      const y0 = f * H;
+      if (b.w >= 16 && b.d >= 15) {
+        const zP = b.z1 - 4;
+        const segs = [[b.x0 + 6.5, b.cx - 1.2], [b.cx + 1.2, b.x1 - 0.6]];
+        for (const [sa, sb] of segs) {
+          const n = Math.max(1, Math.round((sb - sa) / 2));
+          const tw = (sb - sa) / n;
+          for (let i = 0; i < n; i++) {
+            const t = this._newTile('partition', b);
+            this._tilePart(t, this.pConcrete, sa + i * tw, y0, zP - 0.08, sa + (i + 1) * tw, y0 + H - SLAB_T, zP + 0.08, new THREE.Color(0.85, 0.86, 0.9));
+          }
+        }
+      }
+      // デスク（遮蔽）
+      if (r() < 0.8) {
+        const t = this._newTile('cover', b);
+        const dx = b.cx + 1 + r() * 2, dz = b.cz - 2 + r() * 2;
+        this._tilePart(t, this.pConcrete, dx, y0, dz, dx + 2.2, y0 + 0.9, dz + 0.9, new THREE.Color(0.4, 0.42, 0.5));
+      }
+    }
+    // 屋上設備
+    const top = b.height;
+    const nAc = 1 + (r() * 2 | 0);
+    for (let i = 0; i < nAc; i++) {
+      const t = this._newTile('ac', b);
+      const x = b.x0 + 6 + r() * Math.max(1, b.w - 9), z = b.z0 + 2 + r() * Math.max(1, b.d - 5);
+      this._tilePart(t, this.pConcrete, x, top, z, x + 1.6, top + 1.2, z + 1.2, new THREE.Color(0.75, 0.78, 0.8));
+    }
+  }
+
+  // ---- 屋外 ----
+  _buildPlaza() {
+    const r = this.rnd;
+    // 噴水の縁（遮蔽）
+    for (let i = 0; i < 10; i++) {
+      const a = i / 10 * Math.PI * 2;
+      const x = Math.cos(a) * 4.5, z = Math.sin(a) * 4.5;
+      const t = this._newTile('cover', null);
+      this._tilePart(t, this.pConcrete, x - 0.9, 0, z - 0.9, x + 0.9, 0.8, z + 0.9, new THREE.Color(0.8, 0.78, 0.72));
+    }
+    const t = this._newTile('pillar', null);
+    this._tilePart(t, this.pConcrete, -0.7, 0, -0.7, 0.7, 5.5, 0.7, new THREE.Color(0.9, 0.88, 0.85));
+    // ベンチ
+    for (let i = 0; i < 6; i++) {
+      const a = i / 6 * Math.PI * 2 + 0.3;
+      const x = Math.cos(a) * 10, z = Math.sin(a) * 10;
+      const tb = this._newTile('cover', null);
+      this._tilePart(tb, this.pConcrete, x - 1, 0, z - 0.4, x + 1, 0.55, z + 0.4, new THREE.Color(0.5, 0.38, 0.28));
+    }
+    // 広場の大型遮蔽ブロック
+    for (const [x, z] of [[-11, -11], [11, -11], [-11, 11], [11, 11]]) {
+      const tb = this._newTile('cover', null);
+      this._tilePart(tb, this.pConcrete, x - 1.5, 0, z - 0.4, x + 1.5, 1.4, z + 0.4, new THREE.Color(0.7, 0.7, 0.66));
+    }
+    void r;
+  }
+
+  _buildStreetProps() {
+    const r = this.rnd;
+    const carColors = [0xc0392b, 0x2c3e50, 0xecf0f1, 0x1f6fbf, 0x777777, 0xf1c40f, 0x16a085, 0x222222];
+    // 車
+    for (const rd of ROADS) for (const m of MIDS) for (const horiz of [true, false]) {
+      if (r() > 0.42) continue;
+      const along = m + (r() - 0.5) * 16;
+      const lane = (r() < 0.5 ? -1 : 1) * 2.6;
+      const x = horiz ? along : rd + lane, z = horiz ? rd + lane : along;
+      this._addCar(x, z, horiz, new THREE.Color(carColors[(r() * carColors.length) | 0]));
+    }
+    // 遮蔽ブロック（ジャージーバリア）
+    for (const rd of ROADS) for (const m of MIDS) for (const horiz of [true, false]) {
+      if (r() > 0.32) continue;
+      const along = m + (r() - 0.5) * 18;
+      const lane = (r() < 0.5 ? -1 : 1) * (2.2 + r() * 1.2);
+      const x = horiz ? along : rd + lane, z = horiz ? rd + lane : along;
+      const t = this._newTile('cover', null);
+      const hl = 1.3, hw = 0.35;
+      if (horiz) this._tilePart(t, this.pConcrete, x - hl, 0, z - hw, x + hl, 1.05, z + hw, new THREE.Color(0.85, 0.82, 0.7));
+      else this._tilePart(t, this.pConcrete, x - hw, 0, z - hl, x + hw, 1.05, z + hl, new THREE.Color(0.85, 0.82, 0.7));
+    }
+    // 街灯
+    for (const cx of MIDS) for (const cz of MIDS) {
+      const corners = r() < 0.5 ? [[-1, -1], [1, 1]] : [[1, -1], [-1, 1]];
+      for (const [sx, sz] of corners) this._addLamp(cx + sx * 14.4, cz + sz * 14.4);
+    }
+  }
+
+  _addCar(x, z, horiz, color) {
+    const t = this._newTile('car', null);
+    const L = 4.2, W = 1.8;
+    const hx = horiz ? L / 2 : W / 2, hz = horiz ? W / 2 : L / 2;
+    this._tilePart(t, this.pCar, x - hx, 0.35, z - hz, x + hx, 1.05, z + hz, color, false);
+    this._addCollider(x - hx, 0, z - hz, x + hx, 1.5, z + hz, t, 'tile');
+    const cx2 = horiz ? 1.2 : W / 2 - 0.08, cz2 = horiz ? W / 2 - 0.08 : 1.2;
+    this._tilePart(t, this.pCarTop, x - cx2, 1.05, z - cz2, x + cx2, 1.55, z + cz2, null, false);
+    for (const [ox, oz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const wx = x + (horiz ? ox * 1.35 : ox * 0.85), wz = z + (horiz ? oz * 0.85 : oz * 1.35);
+      const m = new THREE.Matrix4();
+      if (horiz) m.makeRotationY(0); else m.makeRotationY(Math.PI / 2);
+      m.setPosition(wx, 0.38, wz);
+      this._pushPart(t, this.pWheel, this.pWheel.add(m, null, 0));
+    }
+    // ライト
+    const hl = new THREE.Color(1.8, 1.7, 1.4), tl = new THREE.Color(1.8, 0.15, 0.1);
+    for (const sgn of [-1, 1]) for (const back of [0, 1]) {
+      const along = (back ? -1 : 1) * (L / 2 + 0.01), side = sgn * 0.6;
+      const lx = horiz ? x + along : x + side, lz = horiz ? z + side : z + along;
+      const m = new THREE.Matrix4().makeScale(horiz ? 0.05 : 0.35, 0.15, horiz ? 0.35 : 0.05).setPosition(lx, 0.85, lz);
+      this._pushPart(t, this.pLight, this.pLight.add(m, back ? tl : hl, 0));
+    }
+  }
+
+  _addLamp(x, z) {
+    const t = this._newTile('lamp', null);
+    const m = new THREE.Matrix4().makeScale(0.28, 6, 0.28).setPosition(x, 3, z);
+    this._pushPart(t, this.pPole, this.pPole.add(m, null, 0));
+    this._addCollider(x - 0.15, 0, z - 0.15, x + 0.15, 6, z + 0.15, t, 'tile');
+    const m2 = new THREE.Matrix4().makeScale(0.7, 0.18, 0.7).setPosition(x, 6.05, z);
+    this._pushPart(t, this.pLight, this.pLight.add(m2, new THREE.Color(2.2, 1.8, 1.2), 0));
+    const m3 = new THREE.Matrix4().makeScale(12, 1, 12).setPosition(x, 0.04, z);
+    this._pushPart(t, this.pGlow, this.pGlow.add(m3, new THREE.Color(1, 1, 1), 0));
+    t.min.set(x - 0.15, 0, z - 0.15); t.max.set(x + 0.15, 6.2, z + 0.15); t.center.set(x, 3, z);
+    t.color = new THREE.Color(0.25, 0.27, 0.3);
+    this.lamps.push({ x, z, tile: t });
+  }
+
+  _buildSkyline() {
+    const r = this.rnd;
+    const bb = new BoxBatch();
+    for (let i = 0; i < 90; i++) {
+      const a = r() * Math.PI * 2;
+      const dist = 150 + r() * 90;
+      const x = Math.cos(a) * dist, z = Math.sin(a) * dist;
+      const w = 10 + r() * 22, d = 10 + r() * 22, h = 15 + r() * 70;
+      bb.box(x - w / 2, 0, z - d / 2, x + w / 2, h, z + d / 2, 1 / 8);
+    }
+    const tex = skylineTexture();
+    const mat = new THREE.MeshLambertMaterial({ color: 0x1b2030, emissive: 0xffffff, emissiveMap: tex });
+    const mesh = new THREE.Mesh(bb.build(), mat);
+    this.scene.add(mesh);
+    // 外周の見えない壁
+    const E = WORLD_HALF;
+    this._addCollider(-E - 2, 0, -E - 2, E + 2, 60, -E, null, 'bound');
+    this._addCollider(-E - 2, 0, E, E + 2, 60, E + 2, null, 'bound');
+    this._addCollider(-E - 2, 0, -E, -E, 60, E, null, 'bound');
+    this._addCollider(E, 0, -E, E + 2, 60, E, null, 'bound');
+  }
+
+  // ====== ナビゲーション ======
+  _node(x, y, z, kind, b = null) {
+    const n = { id: this.nodes.length, x, y, z, kind, b, links: [] };
+    this.nodes.push(n); if (b) b.nodes.push(n);
+    return n;
+  }
+  _link(a, b) { if (a && b && a !== b && !a.links.includes(b)) { a.links.push(b); b.links.push(a); } }
+
+  _buildBuildingNodes(b) {
+    const H = FLOOR_H;
+    b.levels = [];
+    for (let k = 0; k <= b.floors; k++) {
+      const y = k * H;
+      const L = {};
+      if (k < b.floors) {
+        L.center = this._node(b.cx + 1, y, b.cz, 'center', b);
+        L.approach = this._node(b.x0 + 6, y, b.z0 + 0.9, 'approach', b);
+        const col = b.stairX[k % 2];
+        L.stairBottom = this._node((col[0] + col[1]) / 2, y, b.stairZ0 - 0.7, 'stair', b);
+        L.spots = [
+          this._node(b.cx, y, b.z0 + 1.4, 'window', b),
+          this._node(b.cx, y, b.z1 - 1.4, 'window', b),
+          this._node(b.x1 - 1.4, y, b.cz, 'window', b),
+        ];
+        this._link(L.center, L.approach); this._link(L.approach, L.stairBottom);
+        L.spots.forEach(s => this._link(s, L.center));
+        if (b.d >= 14) { const s = this._node(b.x0 + 1.5, y, b.z1 - 1.5, 'window', b); L.spots.push(s); this._link(s, L.center); }
+      } else {
+        L.center = this._node(b.cx + 1, y, b.cz, 'roof', b);
+        L.spots = [
+          this._node(b.cx, y, b.z0 + 1.2, 'roofEdge', b), this._node(b.cx, y, b.z1 - 1.2, 'roofEdge', b),
+          this._node(b.x1 - 1.2, y, b.cz, 'roofEdge', b), this._node(b.x0 + 5, y, b.z1 - 1.2, 'roofEdge', b),
+        ];
+        L.spots.forEach(s => this._link(s, L.center));
+      }
+      if (k > 0) {
+        const col = b.stairX[(k - 1) % 2];
+        L.stairTop = this._node((col[0] + col[1]) / 2, y, b.stairZ0 + b.stairLen + 0.8, 'stairTop', b);
+        this._link(L.stairTop, L.center);
+        this._link(b.levels[k - 1].stairBottom, L.stairTop);
+      }
+      b.levels.push(L);
+    }
+    // 入口
+    const d = b.door;
+    const out = 2.6, inn = 2.6;
+    let ox, oz, ix, iz;
+    if (d.side === 'S') { ox = d.a; oz = b.z0 - out; ix = d.a; iz = b.z0 + inn; }
+    else if (d.side === 'N') { ox = d.a; oz = b.z1 + out; ix = d.a; iz = b.z1 - inn; }
+    else { ox = b.x1 + out; oz = d.a; ix = b.x1 - inn; iz = d.a; }
+    b.outside = this._node(ox, 0, oz, 'doorOut', b);
+    b.inside = this._node(ix, 0, iz, 'doorIn', b);
+    b.doorPos = new THREE.Vector3((ox + ix) / 2, 0, (oz + iz) / 2);
+    this._link(b.outside, b.inside); this._link(b.inside, b.levels[0].center);
+  }
+
+  _buildStreetNodes() {
+    const coords = [...ROADS, ...MIDS].sort((a, b) => a - b);
+    this.streetMap = new Map();
+    const key = (x, z) => x + ',' + z;
+    for (const rd of ROADS) for (const c of coords) {
+      for (const [x, z] of [[c, rd], [rd, c]]) {
+        if (!this.streetMap.has(key(x, z))) this.streetMap.set(key(x, z), this._node(x, 0, z, 'street'));
+      }
+    }
+    for (const rd of ROADS) {
+      for (let i = 0; i + 1 < coords.length; i++) {
+        this._link(this.streetMap.get(key(coords[i], rd)), this.streetMap.get(key(coords[i + 1], rd)));
+        this._link(this.streetMap.get(key(rd, coords[i])), this.streetMap.get(key(rd, coords[i + 1])));
+      }
+    }
+    // 広場
+    const pl = [[0, -9], [9, 0], [0, 9], [-9, 0]].map(([x, z]) => this._node(x, 0, z, 'plaza'));
+    for (let i = 0; i < 4; i++) this._link(pl[i], pl[(i + 1) % 4]);
+    this._link(pl[0], this.streetMap.get(key(0, -20))); this._link(pl[2], this.streetMap.get(key(0, 20)));
+    this._link(pl[3], this.streetMap.get(key(-20, 0))); this._link(pl[1], this.streetMap.get(key(20, 0)));
+    this.streetNodes = [...this.streetMap.values()];
+  }
+
+  _linkBuildingNodes(b) {
+    const o = b.outside;
+    let best = null, bd = 1e9;
+    for (const n of this.streetNodes) {
+      const d = Math.hypot(n.x - o.x, n.z - o.z);
+      // 建物を貫通しない（入口方向の道路）
+      if (b.door.side === 'S' && n.z > b.z0) continue;
+      if (b.door.side === 'N' && n.z < b.z1) continue;
+      if (b.door.side === 'E' && n.x < b.x1) continue;
+      if (d < bd) { bd = d; best = n; }
+    }
+    this._link(o, best);
+  }
+
+  nearestNode(p, preferB = undefined) {
+    let best = null, bd = 1e9;
+    const b = preferB === undefined ? this.buildingAt(p.x, p.y, p.z) : preferB;
+    for (const n of this.nodes) {
+      const dy = Math.abs(n.y - p.y);
+      if (dy > 2.6) continue;
+      if ((n.b || null) !== (b || null)) continue;
+      const d = (n.x - p.x) ** 2 + (n.z - p.z) ** 2;
+      if (d < bd) { bd = d; best = n; }
+    }
+    if (!best) {
+      for (const n of this.nodes) {
+        const d = (n.x - p.x) ** 2 + (n.z - p.z) ** 2 + ((n.y - p.y) * 3) ** 2;
+        if (d < bd) { bd = d; best = n; }
+      }
+    }
+    return best;
+  }
+
+  findPath(from, to) {
+    const s = this.nearestNode(from), g = this.nearestNode(to);
+    if (!s || !g) return [];
+    if (s === g) return [g];
+    const open = [s], came = new Map(), gs = new Map([[s, 0]]), fs = new Map();
+    const h = (n) => Math.hypot(n.x - g.x, (n.y - g.y) * 2, n.z - g.z);
+    fs.set(s, h(s));
+    const closed = new Set();
+    let iter = 0;
+    while (open.length && iter++ < 4000) {
+      let bi = 0;
+      for (let i = 1; i < open.length; i++) if (fs.get(open[i]) < fs.get(open[bi])) bi = i;
+      const cur = open[bi];
+      if (cur === g) {
+        const path = [cur]; let c = cur;
+        while (came.has(c)) { c = came.get(c); path.unshift(c); }
+        return path;
+      }
+      open.splice(bi, 1); closed.add(cur);
+      for (const nb of cur.links) {
+        if (closed.has(nb)) continue;
+        const tg = gs.get(cur) + Math.hypot(nb.x - cur.x, (nb.y - cur.y) * 1.5, nb.z - cur.z);
+        if (!gs.has(nb) || tg < gs.get(nb)) {
+          came.set(nb, cur); gs.set(nb, tg); fs.set(nb, tg + h(nb));
+          if (!open.includes(nb)) open.push(nb);
+        }
+      }
+    }
+    return [g];
+  }
+
+  buildingAt(x, y, z) {
+    for (const b of this.buildings) {
+      if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && y < b.height + 0.5) return b;
+    }
+    return null;
+  }
+
+  // ====== レイキャスト ======
+  _rayBox(c, ox, oy, oz, idx, idy, idz) {
+    let t1 = (c.minX - ox) * idx, t2 = (c.maxX - ox) * idx;
+    let tmin = Math.min(t1, t2), tmax = Math.max(t1, t2);
+    t1 = (c.minY - oy) * idy; t2 = (c.maxY - oy) * idy;
+    tmin = Math.max(tmin, Math.min(t1, t2)); tmax = Math.min(tmax, Math.max(t1, t2));
+    t1 = (c.minZ - oz) * idz; t2 = (c.maxZ - oz) * idz;
+    tmin = Math.max(tmin, Math.min(t1, t2)); tmax = Math.min(tmax, Math.max(t1, t2));
+    if (tmax < Math.max(tmin, 0)) return -1;
+    return Math.max(tmin, 0);
+  }
+
+  _traverse(ox, oz, dx, dz, maxDist, visit) {
+    const cs = this.cell, g0 = this.gmin, gn = this.gn;
+    let cx = Math.floor((ox - g0) / cs), cz = Math.floor((oz - g0) / cs);
+    if (Math.abs(dx) < 1e-9 && Math.abs(dz) < 1e-9) {
+      if (cx >= 0 && cz >= 0 && cx < gn && cz < gn) visit(this.grid[cx * gn + cz], Infinity);
+      return;
+    }
+    const stepX = dx > 0 ? 1 : -1, stepZ = dz > 0 ? 1 : -1;
+    const tdx = Math.abs(dx) > 1e-9 ? Math.abs(cs / dx) : Infinity;
+    const tdz = Math.abs(dz) > 1e-9 ? Math.abs(cs / dz) : Infinity;
+    let tmx = Math.abs(dx) > 1e-9 ? (((cx + (dx > 0 ? 1 : 0)) * cs + g0) - ox) / dx : Infinity;
+    let tmz = Math.abs(dz) > 1e-9 ? (((cz + (dz > 0 ? 1 : 0)) * cs + g0) - oz) / dz : Infinity;
+    let t = 0, guard = 0;
+    while (t <= maxDist && guard++ < 200) {
+      if (cx >= 0 && cz >= 0 && cx < gn && cz < gn) {
+        if (visit(this.grid[cx * gn + cz], Math.min(tmx, tmz))) return;
+      } else if ((cx < 0 && stepX < 0) || (cx >= gn && stepX > 0) || (cz < 0 && stepZ < 0) || (cz >= gn && stepZ > 0)) return;
+      if (tmx < tmz) { t = tmx; tmx += tdx; cx += stepX; } else { t = tmz; tmz += tdz; cz += stepZ; }
+    }
+  }
+
+  // 最も近いヒット {t, col, point, tile}
+  raycast(o, d, maxDist, filter = null) {
+    const st = ++this._stamp;
+    const idx = 1 / (d.x || 1e-12), idy = 1 / (d.y || 1e-12), idz = 1 / (d.z || 1e-12);
+    let best = maxDist, bc = null;
+    this._traverse(o.x, o.z, d.x, d.z, maxDist, (arr, tExit) => {
+      for (let k = 0; k < arr.length; k++) {
+        const c = arr[k];
+        if (c._s === st || !c.active) continue; c._s = st;
+        if (filter && !filter(c)) continue;
+        const t = this._rayBox(c, o.x, o.y, o.z, idx, idy, idz);
+        if (t >= 0 && t < best) { best = t; bc = c; }
+      }
+      return best <= tExit;
+    });
+    // 地面
+    let ground = false;
+    if (d.y < -1e-6) { const tg = -o.y / d.y; if (tg >= 0 && tg < best) { best = tg; bc = null; ground = true; } }
+    if (!bc && !ground) return null;
+    return { t: best, col: bc, tile: bc ? bc.tile : null, ground, point: new THREE.Vector3(o.x + d.x * best, o.y + d.y * best, o.z + d.z * best) };
+  }
+
+  raycastAll(o, d, maxDist) {
+    const st = ++this._stamp;
+    const idx = 1 / (d.x || 1e-12), idy = 1 / (d.y || 1e-12), idz = 1 / (d.z || 1e-12);
+    const hits = [];
+    this._traverse(o.x, o.z, d.x, d.z, maxDist, (arr) => {
+      for (let k = 0; k < arr.length; k++) {
+        const c = arr[k];
+        if (c._s === st || !c.active) continue; c._s = st;
+        const t = this._rayBox(c, o.x, o.y, o.z, idx, idy, idz);
+        if (t >= 0 && t < maxDist) hits.push({ t, col: c, tile: c.tile });
+      }
+      return false;
+    });
+    if (d.y < -1e-6) { const tg = -o.y / d.y; if (tg >= 0 && tg < maxDist) hits.push({ t: tg, col: null, tile: null, ground: true }); }
+    hits.sort((a, b) => a.t - b.t);
+    return hits;
+  }
+
+  lineOfSight(a, b) {
+    _v.subVectors(b, a); const dist = _v.length(); if (dist < 0.01) return true;
+    _v.divideScalar(dist);
+    const h = this.raycast(a, _v.clone(), dist - 0.05);
+    return !h;
+  }
+
+  // ====== キャラクター物理 ======
+  groundHeight(x, z, r, limitY) {
+    let best = 0;
+    this._query(x - r, z - r, x + r, z + r, (c) => {
+      if (c.kind === 'bound') return;
+      if (c.maxY > limitY || c.maxY <= best) return;
+      if (x + r < c.minX || x - r > c.maxX || z + r < c.minZ || z - r > c.maxZ) return;
+      best = c.maxY;
+    });
+    return best;
+  }
+
+  _pushXZ(b) {
+    const p = b.pos, r = b.radius, feet = p.y, head = p.y + b.height;
+    for (let pass = 0; pass < 2; pass++) {
+      this._query(p.x - r - 0.1, p.z - r - 0.1, p.x + r + 0.1, p.z + r + 0.1, (c) => {
+        if (c.maxY <= feet + STEP_UP || c.minY >= head - 0.05) return;
+        const px = Math.max(c.minX, Math.min(p.x, c.maxX)), pz = Math.max(c.minZ, Math.min(p.z, c.maxZ));
+        const dx = p.x - px, dz = p.z - pz, d2 = dx * dx + dz * dz;
+        if (d2 >= r * r) return;
+        if (d2 > 1e-8) {
+          const d = Math.sqrt(d2), push = r - d;
+          p.x += dx / d * push; p.z += dz / d * push;
+          b.blocked = true;
+        } else {
+          // 内部：最小侵入軸で押し出し
+          const l = p.x - c.minX, rr = c.maxX - p.x, f = p.z - c.minZ, bk = c.maxZ - p.z;
+          const m = Math.min(l, rr, f, bk);
+          if (m === l) p.x = c.minX - r; else if (m === rr) p.x = c.maxX + r; else if (m === f) p.z = c.minZ - r; else p.z = c.maxZ + r;
+          b.blocked = true;
+        }
+      });
+    }
+  }
+
+  moveBody(b, dt, gravity) {
+    const p = b.pos;
+    b.blocked = false;
+    const mx = b.vel.x * dt, mz = b.vel.z * dt;
+    const n = Math.max(1, Math.ceil(Math.hypot(mx, mz) / 0.25));
+    for (let i = 0; i < n; i++) {
+      p.x += mx / n; p.z += mz / n;
+      this._pushXZ(b);
+    }
+    const E = WORLD_HALF - 0.5;
+    p.x = Math.max(-E, Math.min(E, p.x)); p.z = Math.max(-E, Math.min(E, p.z));
+    // 垂直
+    b.vel.y -= gravity * dt;
+    if (b.vel.y < -40) b.vel.y = -40;
+    let ny = p.y + b.vel.y * dt;
+    const gr = b.radius * 0.6;
+    const ground = this.groundHeight(p.x, p.z, gr, p.y + (b.onGround ? STEP_UP : 0.08));
+    const wasGround = b.onGround;
+    if (b.vel.y <= 0 && ny <= ground) { ny = ground; if (!wasGround) b.landed = -b.vel.y; b.vel.y = 0; b.onGround = true; }
+    else if (wasGround && b.vel.y <= 0 && ny - ground < STEP_UP) { ny = ground; b.vel.y = 0; b.onGround = true; }
+    else b.onGround = false;
+    // 天井
+    if (b.vel.y > 0) {
+      const oldHead = p.y + b.height, newHead = ny + b.height;
+      let hit = null;
+      this._query(p.x - gr, p.z - gr, p.x + gr, p.z + gr, (c) => {
+        if (c.minY < oldHead - 0.05 || c.minY > newHead) return;
+        if (p.x + gr < c.minX || p.x - gr > c.maxX || p.z + gr < c.minZ || p.z - gr > c.maxZ) return;
+        if (!hit || c.minY < hit) hit = c.minY;
+      });
+      if (hit !== null) { ny = hit - b.height - 0.01; b.vel.y = 0; }
+    }
+    p.y = ny;
+  }
+
+  // ====== 破壊 ======
+  damageTile(tile, dmg, point = null) {
+    if (!tile || !tile.alive) return false;
+    tile.hp -= dmg;
+    if (tile.hp <= 0) { this.breakTile(tile, point); return true; }
+    const ratio = tile.hp / tile.maxHp;
+    const st = ratio < 0.33 ? 2 : ratio < 0.66 ? 1 : 0;
+    if (st > tile.stage) {
+      tile.stage = st;
+      for (const p of tile.parts) {
+        if (p.pool) {
+          if (p.pool === this.pConcrete || p.pool === this.pGlass) p.pool.setStage(p.h, st);
+          else if (p.pool === this.pCar) p.pool.setColor(p.h, _c.copy(p.h.c).multiplyScalar(st === 1 ? 0.6 : 0.3).clone());
+        } else if (p.mesh && p.mesh.material && p.mesh.material.color) p.mesh.material.color.multiplyScalar(0.8);
+      }
+    }
+    return false;
+  }
+
+  breakTile(tile, point = null) {
+    if (!tile.alive) return;
+    tile.alive = false; tile.hp = 0;
+    this.stats.broken++;
+    for (const c of tile.colliders) c.active = false;
+    for (const p of tile.parts) { if (p.pool) p.pool.remove(p.h); else if (p.mesh) p.mesh.visible = false; }
+    if (tile.door) tile.door.broken = true;
+    // 破片
+    const size = _v.subVectors(tile.max, tile.min);
+    const vol = Math.max(0.3, size.x * size.y * size.z);
+    const def = TILE_DEF[tile.type];
+    const at = point || tile.center;
+    if (def.debris === 'glass') {
+      this.spawnDebris(tile, 16, new THREE.Color(0.75, 0.88, 1.0), 0.12, 0.3, at);
+    } else if (def.debris === 'metal') {
+      this.spawnDebris(tile, 12, tile.color || new THREE.Color(0.4, 0.4, 0.45), 0.25, 0.5, at);
+    } else {
+      const n = Math.min(22, 6 + vol * 4 | 0);
+      this.spawnDebris(tile, n, tile.color || new THREE.Color(0.7, 0.7, 0.68), 0.25, 0.75, at);
+    }
+    for (const ch of tile.children) if (ch.alive) this.breakTile(ch, null);
+    // 柱の折損：上の部材にダメージ連鎖
+    if (tile.type === 'pillar') {
+      const c = tile.center;
+      this._query(c.x - 3, c.z - 3, c.x + 3, c.z + 3, (col) => {
+        if (col.tile && col.tile !== tile && col.tile.alive && col.minY >= tile.min.y - 0.1 && col.minY <= tile.max.y + 1.5 && col.tile.type !== 'pillar')
+          this.damageTile(col.tile, 90, null);
+      });
+    }
+    if (this.onTileBreak) this.onTileBreak(tile, at);
+  }
+
+  explode(point, radius, dmg) {
+    const tiles = new Set();
+    this._query(point.x - radius, point.z - radius, point.x + radius, point.z + radius, (c) => {
+      if (!c.tile || !c.tile.alive) return;
+      const dx = Math.max(c.minX - point.x, 0, point.x - c.maxX);
+      const dy = Math.max(c.minY - point.y, 0, point.y - c.maxY);
+      const dz = Math.max(c.minZ - point.z, 0, point.z - c.maxZ);
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (d < radius) { const prev = c.tile._ed; if (!tiles.has(c.tile) || d < prev) { c.tile._ed = d; tiles.add(c.tile); } }
+    });
+    let broke = 0;
+    for (const t of tiles) {
+      if (this.damageTile(t, dmg * (1 - 0.7 * t._ed / radius), point)) broke++;
+    }
+    return broke;
+  }
+
+  damageArc(origin, fwd, range, cosHalf, dmg) {
+    const tiles = new Set();
+    this._query(origin.x - range, origin.z - range, origin.x + range, origin.z + range, (c) => {
+      if (!c.tile || !c.tile.alive) return;
+      const px = Math.max(c.minX, Math.min(origin.x, c.maxX));
+      const py = Math.max(c.minY, Math.min(origin.y, c.maxY));
+      const pz = Math.max(c.minZ, Math.min(origin.z, c.maxZ));
+      const dx = px - origin.x, dy = py - origin.y, dz = pz - origin.z;
+      const d = Math.sqrt(dx * dx + dz * dz);
+      if (d > range || dy < -1.4 || dy > 1.6) return;
+      if (d > 0.6 && (dx * fwd.x + dz * fwd.z) / d < cosHalf) return;
+      tiles.add(c.tile);
+    });
+    let broke = 0;
+    for (const t of tiles) {
+      const mul = (t.type === 'glass' || t.type === 'door') ? 4 : (t.type === 'cover' || t.type === 'partition' || t.type === 'lamp') ? 1.5 : 1;
+      if (this.damageTile(t, dmg * mul, t.center)) broke++;
+    }
+    return broke;
+  }
+
+  // ====== 破片（InstancedMesh + プール） ======
+  _initDebris() {
+    const cap = 700;
+    const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.1 });
+    this.debrisMesh = new THREE.InstancedMesh(this.boxGeo, mat, cap);
+    this.debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < cap; i++) { this.debrisMesh.setMatrixAt(i, ZERO_M); this.debrisMesh.setColorAt(i, _c.set(1, 1, 1)); }
+    this.debrisMesh.frustumCulled = false; this.debrisMesh.castShadow = true;
+    this.scene.add(this.debrisMesh);
+    this.debris = [];
+    for (let i = 0; i < cap; i++) this.debris.push({ on: false, p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Vector3(), av: new THREE.Vector3(), s: new THREE.Vector3(), life: 0, ground: 0 });
+    this.debrisNext = 0;
+    this.debrisActive = 0;
+  }
+
+  spawnDebris(tile, count, color, minS, maxS, at) {
+    const mn = tile.min, mx = tile.max;
+    for (let i = 0; i < count; i++) {
+      const d = this.debris[this.debrisNext];
+      const idx = this.debrisNext;
+      this.debrisNext = (this.debrisNext + 1) % this.debris.length;
+      d.on = true;
+      d.p.set(mn.x + Math.random() * (mx.x - mn.x), mn.y + Math.random() * (mx.y - mn.y), mn.z + Math.random() * (mx.z - mn.z));
+      _v.subVectors(d.p, at); _v.y = Math.abs(_v.y) + 0.5; _v.normalize();
+      const sp = 3 + Math.random() * 7;
+      d.v.set(_v.x * sp + (Math.random() - 0.5) * 3, _v.y * sp * 0.6 + Math.random() * 3, _v.z * sp + (Math.random() - 0.5) * 3);
+      d.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      d.av.set((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12);
+      const s = minS + Math.random() * (maxS - minS);
+      d.s.set(s * (0.6 + Math.random() * 0.8), s * (0.4 + Math.random() * 0.6), s * (0.6 + Math.random() * 0.8));
+      d.life = 4 + Math.random() * 2.5;
+      d.ground = this.groundHeight(d.p.x, d.p.z, 0.05, d.p.y + 0.01);
+      _c.copy(color).multiplyScalar(0.75 + Math.random() * 0.4);
+      this.debrisMesh.setColorAt(idx, _c);
+    }
+    this.debrisMesh.instanceColor.needsUpdate = true;
+  }
+
+  _updateDebris(dt) {
+    let any = false, active = 0;
+    for (let i = 0; i < this.debris.length; i++) {
+      const d = this.debris[i];
+      if (!d.on) continue;
+      any = true; active++;
+      d.life -= dt;
+      if (d.life <= 0) { d.on = false; this.debrisMesh.setMatrixAt(i, ZERO_M); continue; }
+      d.v.y -= 20 * dt;
+      d.p.addScaledVector(d.v, dt);
+      if (d.p.y < d.ground + d.s.y * 0.5) {
+        d.p.y = d.ground + d.s.y * 0.5;
+        if (d.v.y < -1.5) { d.v.y *= -0.3; d.v.x *= 0.6; d.v.z *= 0.6; d.av.multiplyScalar(0.5); }
+        else { d.v.set(d.v.x * 0.9, 0, d.v.z * 0.9); d.av.multiplyScalar(0.9); }
+      } else d.r.addScaledVector(d.av, dt);
+      const fade = Math.min(1, d.life / 0.8);
+      _e.set(d.r.x, d.r.y, d.r.z); _q.setFromEuler(_e);
+      _m.compose(d.p, _q, _v.copy(d.s).multiplyScalar(fade));
+      this.debrisMesh.setMatrixAt(i, _m);
+    }
+    this.debrisActive = active;
+    if (any) this.debrisMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // ====== 毎フレーム ======
+  update(dt, actors) {
+    for (const d of this.doors) {
+      let near = d.broken;
+      if (!near) for (const a of actors) {
+        if (a.dead) continue;
+        if (Math.abs(a.pos.x - d.x) < 3.4 && Math.abs(a.pos.z - d.z) < 3.4 && a.pos.y < 2) { near = true; break; }
+      }
+      const target = near ? 1 : 0;
+      const prev = d.open;
+      d.open += Math.sign(target - d.open) * Math.min(Math.abs(target - d.open), dt * 3.2);
+      if (d.open !== prev || d._init !== true) {
+        d._init = true;
+        for (const p of d.panels) {
+          if (!p.tile.alive) continue;
+          if (d.type === 'glass') {
+            const sgn = p.k === 0 ? 1 : -1;
+            const inward = d.side === 'S' ? 1 : d.side === 'N' ? -1 : -1;
+            p.pivot.rotation.y = (p.alongX ? sgn * inward * -1 : sgn * inward) * d.open * Math.PI * 0.5;
+          } else {
+            const slide = (p.k === 0 ? -1 : 1) * p.half * 0.95 * d.open;
+            if (p.alongX) p.pivot.position.x = p.base.x + slide; else p.pivot.position.z = p.base.z + slide;
+          }
+          p.col.active = d.open < 0.55 && p.tile.alive;
+        }
+      }
+    }
+    this._updateDebris(dt);
+    this.flush();
+  }
+
+  // テスト用：最寄りの壁タイルを破壊
+  nearestWallTile(p, types = ['wall', 'frame']) {
+    let best = null, bd = 1e9;
+    for (const t of this.tiles) {
+      if (!t.alive || !types.includes(t.type)) continue;
+      const d = t.center.distanceToSquared(p);
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best;
+  }
+}

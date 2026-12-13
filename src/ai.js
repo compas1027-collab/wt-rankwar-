@@ -1,0 +1,228 @@
+// ===== 敵/味方CPUのAI =====
+import * as THREE from 'three';
+import { WEAPONS, BODY } from './config.js';
+
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
+
+export class AIController {
+  constructor(game, actor, skill = 1) {
+    this.game = game; this.a = actor; this.skill = skill;
+    this.path = []; this.pi = 0; this.repathT = 0;
+    this.target = null; this.targetVisible = false; this.lastKnown = new THREE.Vector3();
+    this.thinkT = Math.random() * 0.3;
+    this.strafe = Math.random() < 0.5 ? 1 : -1; this.strafeT = 0;
+    this.seenT = 0; this.shieldT = 0; this.optT = 2 + Math.random() * 3;
+    this.stuckT = 0; this.lastPos = new THREE.Vector3(); this.checkT = 0;
+    this.goal = null; this.mode = 'roam';
+    this.perch = null; this.perchT = 0;
+    this.aimErr = new THREE.Vector3();
+    this.isSniper = ['eaglet', 'lightning', 'ibis'].includes(actor.loadout.main) && actor.loadout.main !== 'lightning';
+  }
+
+  reset() { this.path = []; this.pi = 0; this.target = null; this.seenT = 0; this.perch = null; this.mode = 'roam'; }
+
+  enemies() { return this.game.actors.filter(e => !e.dead && e.team !== this.a.team); }
+
+  perceive() {
+    const a = this.a, city = this.game.city;
+    const eye = a.eye(new THREE.Vector3());
+    let best = null, bs = 1e9, bestVis = false;
+    for (const e of this.enemies()) {
+      const c = e.center(_v);
+      const d = eye.distanceTo(c);
+      let vis = false;
+      if (d < 120) vis = city.lineOfSight(eye, c) || city.lineOfSight(eye, e.eye(_v2));
+      if (e.bagworm && d > 50) vis = false;
+      const radar = !e.bagworm;
+      if (!vis && !radar) continue;
+      const score = d - (vis ? 45 : 0) + (e === this.target ? -8 : 0) + e.hp * 0.08;
+      if (score < bs) { bs = score; best = e; bestVis = vis; }
+    }
+    if (best !== this.target) this.seenT = 0;
+    this.target = best; this.targetVisible = bestVis;
+    if (best) this.lastKnown.copy(best.pos);
+  }
+
+  chooseSlot(dist) {
+    const a = this.a;
+    const fit = (k) => { const r = WEAPONS[k].aiRange; return dist >= r[0] && dist <= r[1] ? 0 : Math.min(Math.abs(dist - r[0]), Math.abs(dist - r[1])); };
+    const fm = fit(a.loadout.main), fs = fit(a.loadout.sub);
+    let slot = fm <= fs ? 'main' : 'sub';
+    // メテオラは近すぎると使わない
+    if (WEAPONS[a.loadout[slot]].explosive && dist < 7) slot = slot === 'main' ? 'sub' : 'main';
+    if (slot !== a.slot) { a.slot = slot; }
+  }
+
+  update(dt) {
+    const a = this.a, g = this.game;
+    const inp = a.input;
+    inp.attack = false; inp.shield = false; inp.jump = false; inp.dash = false; inp.opt = false; inp.mx = 0; inp.mz = 0; inp.speed = 0;
+    if (a.dead || g.phase !== 'playing') return;
+    this.thinkT -= dt;
+    if (this.thinkT <= 0) { this.thinkT = 0.2 + Math.random() * 0.1; this.perceive(); }
+    const t = this.target && !this.target.dead ? this.target : null;
+    let moveTo = null, engage = false;
+    const dist = t ? a.pos.distanceTo(t.pos) : 1e9;
+
+    if (t) {
+      this.chooseSlot(dist);
+      const w = a.weapon;
+      const range = w.aiRange[1];
+      if (this.targetVisible) this.seenT += dt; else this.seenT = Math.max(0, this.seenT - dt * 0.5);
+      const canShootBlind = (w.homing || w.curve || w.explosive) && dist < 55;
+      engage = (this.targetVisible && dist <= range * 1.1) || (canShootBlind && this.seenT > 0.1) || (canShootBlind && Math.random() < 0.02);
+      // 照準
+      const c = t.center(new THREE.Vector3());
+      if (w.kind !== 'melee' && w.speed && !w.homing && !w.curve) {
+        const tt = a.pos.distanceTo(t.pos) / w.speed;
+        c.addScaledVector(t.vel, tt * 0.8);
+      }
+      const errBase = (w.kind === 'sniper' ? 2.6 : 1.7) / this.skill;
+      const errK = errBase / (1 + this.seenT * 0.9);
+      if (Math.random() < dt * 4) this.aimErr.set((Math.random() - 0.5), (Math.random() - 0.5) * 0.7, (Math.random() - 0.5)).multiplyScalar(errK * (1 + dist * 0.025));
+      c.add(this.aimErr);
+      a.aimPoint.copy(c);
+      const ax = c.x - a.pos.x, az = c.z - a.pos.z;
+      a.aimYaw = Math.atan2(-ax, -az);
+      const eyeY = a.pos.y + 1.4;
+      a.aimPitch = Math.atan2(c.y - eyeY, Math.hypot(ax, az));
+      a.lockTarget = engage ? t : null;
+
+      if (engage) {
+        this.mode = 'engage';
+        if (a.bagworm) g.toggleBagworm(a, false);
+        const react = w.kind === 'sniper' ? 1.0 : 0.5;
+        const fireOK = this.seenT > react / this.skill || (!this.targetVisible && canShootBlind);
+        // シールド判断
+        const recentlyHit = g.time - a.lastHitT < 0.6;
+        if (this.shieldT > 0) this.shieldT -= dt;
+        else if (recentlyHit && a.shieldHP > 15 && Math.random() < dt * (a.hp < 50 ? 6 : 3)) this.shieldT = 0.5 + Math.random() * 0.8;
+        inp.shield = this.shieldT > 0;
+        if (fireOK && !inp.shield) {
+          if (w.kind === 'melee') inp.attack = dist < w.range + 1.2 || (dist < w.lunge && Math.random() < 0.08);
+          else if (w.kind === 'sniper') inp.attack = (this.seenT > 1.2 && Math.random() < dt * 3) || Math.random() < dt * 0.4;
+          else inp.attack = true;
+          if (!this.targetVisible && canShootBlind) inp.attack = Math.random() < 0.5;
+        }
+        // 移動
+        this.strafeT -= dt;
+        if (this.strafeT <= 0) { this.strafeT = 0.8 + Math.random() * 1.5; this.strafe = -this.strafe; if (Math.random() < 0.2 && a.onGround) inp.jump = true; }
+        const to = _v.subVectors(t.pos, a.pos); to.y = 0; const dl = to.length() || 1; to.divideScalar(dl);
+        const side = _v2.set(-to.z, 0, to.x).multiplyScalar(this.strafe);
+        let mx = 0, mz = 0;
+        if (w.kind === 'melee') {
+          if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2) { mx = to.x * 1 + side.x * 0.25; mz = to.z + side.z * 0.25; }
+          else moveTo = t.pos;
+          if (dist < 12 && dist > 5 && a.dashCd <= 0 && Math.random() < dt * 1.2) inp.dash = true;
+        } else if (w.kind === 'sniper') {
+          if (dist < 18) { mx = -to.x + side.x * 0.5; mz = -to.z + side.z * 0.5; }
+          else { mx = side.x * 0.4; mz = side.z * 0.4; }
+        } else {
+          const want = (w.aiRange[0] + w.aiRange[1]) * 0.45;
+          const k = dist > want + 6 ? 0.8 : dist < want - 6 ? -0.8 : 0;
+          mx = to.x * k + side.x; mz = to.z * k + side.z;
+          if (!this.targetVisible) moveTo = t.pos;
+        }
+        if (!moveTo) {
+          const l = Math.hypot(mx, mz) || 1;
+          inp.mx = mx / l; inp.mz = mz / l; inp.speed = BODY.run * (w.kind === 'sniper' ? 0.5 : 0.9);
+        }
+        // オプション
+        this.optT -= dt;
+        if (this.optT <= 0) {
+          this.optT = 1.5 + Math.random() * 3;
+          const o = a.loadout.opt;
+          if (o === 'grasshopper' && ((w.kind === 'melee' && dist > 5 && dist < 16) || t.pos.y - a.pos.y > 3)) inp.opt = true;
+          if (o === 'spider' && dist < 14) inp.opt = true;
+          if (o === 'lead' && dist < 40 && this.targetVisible) inp.opt = true;
+        }
+      } else {
+        this.mode = 'hunt';
+        moveTo = this.lastKnown;
+        // 狙撃手は高所を確保
+        if (this.isSniper && w.kind === 'sniper') {
+          if (!this.perch || this.perchT <= 0) { this.perch = this.pickPerch(t.pos); this.perchT = 12; }
+          this.perchT -= dt;
+          if (this.perch) moveTo = _v2.set(this.perch.x, this.perch.y, this.perch.z);
+        }
+      }
+    } else {
+      // 標的不明：中央へ索敵
+      this.mode = 'roam';
+      if (!this.goal || a.pos.distanceTo(this.goal) < 4) {
+        const nodes = g.city.streetNodes;
+        const n = nodes[(Math.random() * nodes.length) | 0];
+        this.goal = new THREE.Vector3(n.x * 0.6, 0, n.z * 0.6);
+      }
+      moveTo = this.goal;
+      a.lockTarget = null;
+    }
+
+    if (!engage && a.loadout.opt === 'bagworm' && !a.bagworm && a.optCd <= 0 && Math.random() < dt * 0.8) inp.opt = true;
+
+    if (moveTo) this.followPath(moveTo, dt);
+    // 向き
+    if (!engage && (inp.mx || inp.mz)) { a.aimYaw = Math.atan2(-inp.mx, -inp.mz); a.aimPitch *= 0.9; a.aimPoint.set(a.pos.x - Math.sin(a.aimYaw) * 20, a.pos.y + 1.4, a.pos.z - Math.cos(a.aimYaw) * 20); }
+    // スタック検出
+    this.checkT -= dt;
+    if (this.checkT <= 0) {
+      this.checkT = 0.8;
+      const moved = Math.hypot(a.pos.x - this.lastPos.x, a.pos.z - this.lastPos.z);
+      if ((inp.mx || inp.mz) && moved < 0.5) {
+        this.stuckT += 0.8;
+        if (a.onGround) inp.jump = true;
+        if (this.stuckT > 2.4) { this.repathT = 0; this.stuckT = 0; this.strafe = -this.strafe; this.path = []; }
+      } else this.stuckT = 0;
+      this.lastPos.copy(a.pos);
+    }
+    // 味方との距離
+    for (const o of g.actors) {
+      if (o === a || o.dead || o.team !== a.team) continue;
+      const dx = a.pos.x - o.pos.x, dz = a.pos.z - o.pos.z, d2 = dx * dx + dz * dz;
+      if (d2 < 4 && d2 > 0.001) { inp.mx += dx * 0.3; inp.mz += dz * 0.3; }
+    }
+  }
+
+  pickPerch(targetPos) {
+    const city = this.game.city;
+    let best = null, bs = 1e9;
+    for (const n of city.nodes) {
+      if (n.kind !== 'roofEdge' && n.kind !== 'window') continue;
+      if (n.kind === 'window' && n.y < 3) continue;
+      const d = Math.hypot(n.x - targetPos.x, n.z - targetPos.z);
+      if (d < 30 || d > 90) continue;
+      const self = Math.hypot(n.x - this.a.pos.x, n.z - this.a.pos.z);
+      const s = self + Math.abs(d - 55) * 0.5 + Math.random() * 20;
+      if (s < bs) { bs = s; best = n; }
+    }
+    return best;
+  }
+
+  followPath(dest, dt) {
+    const a = this.a, g = this.game, inp = a.input;
+    this.repathT -= dt;
+    if (this.repathT <= 0 || !this.path.length || (this._dest && this._dest.distanceTo(dest) > 6)) {
+      this.repathT = 1.5 + Math.random();
+      this.path = g.city.findPath(a.pos, dest);
+      this.pi = 0;
+      this._dest = dest.clone();
+      // 既に通過済みのノードを飛ばす
+      if (this.path.length > 1) {
+        const n0 = this.path[0], n1 = this.path[1];
+        const d01 = Math.hypot(n1.x - n0.x, n1.z - n0.z), da1 = Math.hypot(n1.x - a.pos.x, n1.z - a.pos.z);
+        if (da1 < d01 && Math.abs(n0.y - a.pos.y) < 1.5) this.pi = 1;
+      }
+    }
+    let tx, ty, tz;
+    if (this.pi < this.path.length) {
+      const n = this.path[this.pi];
+      tx = n.x; ty = n.y; tz = n.z;
+      const dh = Math.hypot(tx - a.pos.x, tz - a.pos.z);
+      if (dh < 1.0 && Math.abs(ty - a.pos.y) < 2.2) { this.pi++; }
+      // 高低差が大きい（屋上など）ならグラスホッパー
+      if (a.loadout.opt === 'grasshopper' && ty - a.pos.y > 3 && dh < 6 && a.optCd <= 0 && Math.random() < 0.02) inp.opt = true;
+    } else { tx = dest.x; ty = dest.y; tz = dest.z; }
+    const dx = tx - a.pos.x, dz = tz - a.pos.z, l = Math.hypot(dx, dz);
+    if (l > 0.4) { inp.mx = dx / l; inp.mz = dz / l; inp.speed = BODY.run; }
+  }
+}

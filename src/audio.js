@@ -1,0 +1,314 @@
+// ===== Web Audio 合成音（外部音声ファイル不使用） =====
+
+class AudioSys {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+    this.master = null;
+    this.listener = { x: 0, y: 0, z: 0 };
+    this._stepAlt = 0;
+    this._last = {};
+  }
+
+  // 初回タップで呼ぶ
+  unlock() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.7;
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -14; comp.ratio.value = 6;
+      this.master.connect(comp); comp.connect(this.ctx.destination);
+      // 短い残響（ディレイ）
+      this.verb = this.ctx.createDelay(1.0); this.verb.delayTime.value = 0.11;
+      const fb = this.ctx.createGain(); fb.gain.value = 0.32;
+      const vf = this.ctx.createBiquadFilter(); vf.type = 'lowpass'; vf.frequency.value = 2200;
+      this.verbIn = this.ctx.createGain(); this.verbIn.gain.value = 0.35;
+      this.verbIn.connect(this.verb); this.verb.connect(vf); vf.connect(fb); fb.connect(this.verb); vf.connect(this.master);
+      const len = this.ctx.sampleRate * 2;
+      this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const d = this.noise.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      this._startAmbience();
+    }
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+  }
+
+  setMuted(m) {
+    this.muted = m;
+    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.7, this.ctx.currentTime, 0.05);
+  }
+
+  setListener(x, y, z) { this.listener.x = x; this.listener.y = y; this.listener.z = z; }
+
+  _vol(pos, base = 1) {
+    if (!pos) return base;
+    const dx = pos.x - this.listener.x, dy = pos.y - this.listener.y, dz = pos.z - this.listener.z;
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    return base / (1 + d / 14);
+  }
+
+  _out(vol, verb = 0) {
+    const g = this.ctx.createGain(); g.gain.value = vol;
+    g.connect(this.master);
+    if (verb > 0) { const v = this.ctx.createGain(); v.gain.value = verb; g.connect(v); v.connect(this.verbIn); }
+    return g;
+  }
+
+  _osc(type, f0, f1, dur, vol, dest, t0 = 0, curve = 'exp') {
+    const c = this.ctx, t = c.currentTime + t0;
+    const o = c.createOscillator(); o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    if (curve === 'exp') o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    else o.frequency.linearRampToValueAtTime(f1, t + dur);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(dest);
+    o.start(t); o.stop(t + dur + 0.02);
+    return o;
+  }
+
+  _noise(dur, vol, dest, ftype, f0, f1, q = 1, t0 = 0) {
+    const c = this.ctx, t = c.currentTime + t0;
+    const s = c.createBufferSource(); s.buffer = this.noise;
+    s.playbackRate.value = 0.8 + Math.random() * 0.4;
+    const f = c.createBiquadFilter(); f.type = ftype; f.Q.value = q;
+    f.frequency.setValueAtTime(f0, t);
+    f.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f); f.connect(g); g.connect(dest);
+    s.start(t, Math.random() * 1.5); s.stop(t + dur + 0.05);
+  }
+
+  // 同一音の過剰連打を抑制
+  _throttle(name, ms) {
+    const now = performance.now();
+    if (this._last[name] && now - this._last[name] < ms) return true;
+    this._last[name] = now; return false;
+  }
+
+  play(name, pos = null, vol = 1) {
+    if (!this.ctx || this.muted) return;
+    const v = this._vol(pos, vol);
+    if (v < 0.02) return;
+    const fn = this['_s_' + name];
+    if (fn) fn.call(this, v);
+  }
+
+  // ---- 武器ごとの銃声 ----
+  _s_asteroid(v) {
+    if (this._throttle('ast', 40)) return;
+    const o = this._out(v * 0.5, 0.2);
+    this._osc('square', 1500, 320, 0.08, 0.35, o);
+    this._noise(0.05, 0.4, o, 'highpass', 3000, 1500);
+  }
+  _s_meteora(v) {
+    const o = this._out(v * 0.8, 0.3);
+    this._osc('sine', 180, 45, 0.3, 0.8, o);
+    this._osc('triangle', 520, 90, 0.18, 0.3, o);
+    this._noise(0.25, 0.5, o, 'lowpass', 1800, 200);
+  }
+  _s_hound(v) {
+    if (this._throttle('hnd', 50)) return;
+    const o = this._out(v * 0.45, 0.25);
+    const os = this._osc('triangle', 900, 1400, 0.16, 0.4, o, 0, 'lin');
+    const lfo = this.ctx.createOscillator(); lfo.frequency.value = 38;
+    const lg = this.ctx.createGain(); lg.gain.value = 180; lfo.connect(lg); lg.connect(os.frequency);
+    lfo.start(); lfo.stop(this.ctx.currentTime + 0.2);
+    this._noise(0.06, 0.25, o, 'bandpass', 4000, 2500, 3);
+  }
+  _s_viper(v) {
+    if (this._throttle('vip', 45)) return;
+    const o = this._out(v * 0.45, 0.25);
+    this._osc('sawtooth', 600, 2200, 0.05, 0.25, o);
+    this._osc('sawtooth', 2200, 500, 0.1, 0.22, o, 0.05);
+  }
+  _s_eaglet(v) {
+    const o = this._out(v * 0.9, 0.7);
+    this._noise(0.35, 0.9, o, 'highpass', 6000, 800, 0.7);
+    this._osc('sine', 1100, 140, 0.25, 0.5, o);
+    this._osc('sawtooth', 300, 60, 0.4, 0.25, o);
+  }
+  _s_lightning(v) {
+    if (this._throttle('lig', 60)) return;
+    const o = this._out(v * 0.6, 0.3);
+    this._osc('sawtooth', 3200, 700, 0.06, 0.4, o);
+    this._noise(0.05, 0.4, o, 'highpass', 7000, 3000);
+  }
+  _s_ibis(v) {
+    const o = this._out(v * 1.0, 0.9);
+    this._osc('sawtooth', 90, 30, 0.9, 0.7, o);
+    this._osc('square', 220, 40, 0.5, 0.35, o);
+    this._noise(0.8, 0.9, o, 'lowpass', 5000, 120, 0.8);
+    this._osc('sine', 1800, 300, 0.3, 0.25, o);
+  }
+  _s_lead(v) {
+    const o = this._out(v * 0.6, 0.3);
+    this._osc('square', 260, 60, 0.2, 0.4, o);
+    this._noise(0.15, 0.35, o, 'lowpass', 900, 200);
+  }
+
+  // ---- その他 ----
+  _s_explosion(v) {
+    const o = this._out(v * 1.0, 0.8);
+    this._noise(1.1, 1.0, o, 'lowpass', 2600, 80, 0.7);
+    this._osc('sine', 110, 28, 0.9, 1.0, o);
+    this._noise(0.4, 0.5, o, 'bandpass', 900, 200, 1.5, 0.08);
+  }
+  _s_slash(v) {
+    if (this._throttle('sl', 50)) return;
+    const o = this._out(v * 0.6, 0.3);
+    this._noise(0.16, 0.7, o, 'bandpass', 5000, 900, 2);
+    this._osc('sine', 2600, 1800, 0.18, 0.2, o);
+  }
+  _s_slashHeavy(v) {
+    const o = this._out(v * 0.8, 0.4);
+    this._noise(0.25, 0.9, o, 'bandpass', 3000, 400, 1.5);
+    this._osc('sawtooth', 300, 80, 0.2, 0.3, o);
+  }
+  _s_shieldOn(v) {
+    if (this._throttle('sh', 250)) return;
+    const o = this._out(v * 0.35, 0.3);
+    this._osc('sine', 500, 1000, 0.18, 0.4, o);
+    this._osc('sine', 750, 1500, 0.18, 0.3, o);
+  }
+  _s_shieldHit(v) {
+    if (this._throttle('shh', 45)) return;
+    const o = this._out(v * 0.5, 0.4);
+    this._noise(0.12, 0.6, o, 'bandpass', 2600, 1800, 6);
+    this._osc('triangle', 1700, 1300, 0.15, 0.35, o);
+  }
+  _s_shieldBreak(v) {
+    const o = this._out(v * 0.6, 0.5);
+    this._noise(0.4, 0.7, o, 'highpass', 4000, 1500);
+    this._osc('square', 900, 200, 0.3, 0.3, o);
+  }
+  _s_bailout(v) {
+    const o = this._out(v * 0.9, 0.9);
+    this._osc('sine', 200, 2400, 1.2, 0.5, o);
+    this._osc('triangle', 300, 3600, 1.2, 0.3, o);
+    this._noise(1.0, 0.5, o, 'highpass', 800, 8000, 0.7);
+  }
+  _s_step(v) {
+    if (this._throttle('st', 90)) return;
+    const o = this._out(v * 0.22, 0);
+    this._stepAlt ^= 1;
+    this._noise(0.06, 0.6, o, 'lowpass', this._stepAlt ? 900 : 700, 200, 1);
+  }
+  _s_land(v) {
+    const o = this._out(v * 0.35, 0);
+    this._noise(0.12, 0.7, o, 'lowpass', 600, 100, 1);
+  }
+  _s_hit(v) {
+    if (this._throttle('hit', 40)) return;
+    const o = this._out(v * 0.45, 0);
+    this._osc('square', 1900, 1500, 0.05, 0.4, o);
+  }
+  _s_hurt(v) {
+    if (this._throttle('hurt', 80)) return;
+    const o = this._out(v * 0.5, 0);
+    this._osc('sawtooth', 220, 90, 0.15, 0.4, o);
+    this._noise(0.1, 0.4, o, 'lowpass', 1500, 300);
+  }
+  _s_glass(v) {
+    if (this._throttle('gl', 60)) return;
+    const o = this._out(v * 0.6, 0.5);
+    this._noise(0.5, 0.7, o, 'highpass', 5000, 2500, 1);
+    for (let i = 0; i < 4; i++) this._osc('sine', 3000 + Math.random() * 3000, 2500, 0.15, 0.12, o, Math.random() * 0.15);
+  }
+  _s_crumble(v) {
+    if (this._throttle('cr', 70)) return;
+    const o = this._out(v * 0.7, 0.5);
+    this._noise(0.7, 0.8, o, 'lowpass', 1200, 90, 0.8);
+    this._osc('sine', 80, 35, 0.4, 0.5, o);
+  }
+  _s_impact(v) {
+    if (this._throttle('imp', 35)) return;
+    const o = this._out(v * 0.3, 0.1);
+    this._noise(0.07, 0.5, o, 'bandpass', 1800, 700, 2);
+  }
+  _s_jumpPad(v) {
+    const o = this._out(v * 0.45, 0.3);
+    this._osc('sine', 300, 1400, 0.22, 0.45, o);
+    this._osc('square', 600, 2000, 0.12, 0.12, o);
+  }
+  _s_jump(v) {
+    const o = this._out(v * 0.2, 0);
+    this._noise(0.08, 0.5, o, 'bandpass', 1200, 600, 1);
+  }
+  _s_dash(v) {
+    const o = this._out(v * 0.35, 0.1);
+    this._noise(0.2, 0.6, o, 'bandpass', 600, 3000, 1.5);
+  }
+  _s_wire(v) {
+    const o = this._out(v * 0.4, 0.2);
+    this._osc('triangle', 1200, 400, 0.25, 0.3, o);
+    this._noise(0.2, 0.3, o, 'highpass', 6000, 3000);
+  }
+  _s_cloak(v) {
+    const o = this._out(v * 0.3, 0.2);
+    this._noise(0.3, 0.5, o, 'lowpass', 400, 2000, 1);
+  }
+  _s_ui(v) {
+    const o = this._out(v * 0.3, 0);
+    this._osc('sine', 880, 1320, 0.07, 0.4, o);
+  }
+  _s_uiBack(v) {
+    const o = this._out(v * 0.3, 0);
+    this._osc('sine', 660, 440, 0.08, 0.4, o);
+  }
+  _s_lock(v) {
+    const o = this._out(v * 0.35, 0);
+    this._osc('square', 1200, 1200, 0.05, 0.2, o);
+    this._osc('square', 1600, 1600, 0.05, 0.2, o, 0.06);
+  }
+  _s_unlock(v) {
+    const o = this._out(v * 0.3, 0);
+    this._osc('square', 1000, 600, 0.08, 0.2, o);
+  }
+  _s_countdown(v) {
+    const o = this._out(v * 0.5, 0.2);
+    this._osc('sine', 660, 660, 0.18, 0.5, o);
+  }
+  _s_start(v) {
+    const o = this._out(v * 0.6, 0.4);
+    this._osc('sine', 880, 880, 0.5, 0.5, o);
+    this._osc('sine', 1320, 1320, 0.5, 0.3, o);
+  }
+  _s_end(v) {
+    const o = this._out(v * 0.6, 0.6);
+    [523, 659, 784, 1046].forEach((f, i) => this._osc('triangle', f, f, 0.35, 0.35, o, i * 0.12));
+  }
+  _s_swap(v) {
+    const o = this._out(v * 0.3, 0);
+    this._osc('triangle', 500, 900, 0.07, 0.4, o);
+  }
+
+  _startAmbience() {
+    const c = this.ctx;
+    // 風・街の環境音
+    const s = c.createBufferSource(); s.buffer = this.noise; s.loop = true;
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 380; f.Q.value = 0.6;
+    const g = c.createGain(); g.gain.value = 0.05;
+    const lfo = c.createOscillator(); lfo.frequency.value = 0.08;
+    const lg = c.createGain(); lg.gain.value = 160; lfo.connect(lg); lg.connect(f.frequency);
+    s.connect(f); f.connect(g); g.connect(this.master);
+    s.start(); lfo.start();
+    // 低いハム
+    const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = 55;
+    const og = c.createGain(); og.gain.value = 0.018;
+    o.connect(og); og.connect(this.master); o.start();
+    const o2 = c.createOscillator(); o2.type = 'sine'; o2.frequency.value = 82.5;
+    const og2 = c.createGain(); og2.gain.value = 0.01;
+    o2.connect(og2); og2.connect(this.master); o2.start();
+  }
+}
+
+export const audio = new AudioSys();
