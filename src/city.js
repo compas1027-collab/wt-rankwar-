@@ -203,6 +203,39 @@ function groundTexture() {
   return t;
 }
 
+// 河川敷の草地（土と芝のまだら）
+function grassTexture() {
+  const S = 1024, c = makeCanvas(S, S), g = c.getContext('2d');
+  const rnd = mulberry32(91);
+  noiseFill(g, S, S, [86, 96, 62], 26, rnd);
+  for (let i = 0; i < 2600; i++) {
+    const x = rnd() * S, y = rnd() * S, r = 6 + rnd() * 34;
+    const t = rnd();
+    g.fillStyle = t < 0.45 ? `rgba(112,124,72,${0.15 + rnd() * 0.3})` : t < 0.75 ? `rgba(64,74,48,${0.15 + rnd() * 0.3})` : `rgba(132,120,88,${0.1 + rnd() * 0.25})`;
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  }
+  // 土の小径
+  g.strokeStyle = 'rgba(150,132,98,0.5)'; g.lineWidth = 26; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(0, S * 0.5); g.bezierCurveTo(S * 0.3, S * 0.42, S * 0.7, S * 0.6, S, S * 0.5); g.stroke();
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 3);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
+function waterTexture() {
+  const S = 512, c = makeCanvas(S, S), g = c.getContext('2d');
+  const rnd = mulberry32(17);
+  noiseFill(g, S, S, [30, 58, 82], 12, rnd);
+  for (let i = 0; i < 420; i++) {
+    const y = rnd() * S, x = rnd() * S, w = 20 + rnd() * 90;
+    g.strokeStyle = `rgba(160,210,235,${0.03 + rnd() * 0.09})`; g.lineWidth = 1 + rnd() * 2;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + w, y + (rnd() - 0.5) * 4); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 2);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 function signTexture(text, color, vertical) {
   const w = vertical ? 64 : 256, h = vertical ? 256 : 64;
   const c = makeCanvas(w, h), g = c.getContext('2d');
@@ -323,8 +356,15 @@ const _e = new THREE.Euler();
 const _c = new THREE.Color();
 
 export class City {
-  constructor(scene) {
-    this.scene = scene;
+  constructor(scene, opts = {}) {
+    // 街まるごとを1グループに入れて、ステージ切替時にまとめて破棄できるようにする
+    this.parentScene = scene;
+    this.root = new THREE.Group();
+    this.root.name = 'city-root';
+    scene.add(this.root);
+    this.scene = this.root;
+    this.layout = opts.layout || 'city';
+    this.env = opts.env || 'day';
     this.rnd = mulberry32(20240607);
     this.cell = 6; this.gmin = -132; this.gn = 44;
     this.grid = new Array(this.gn * this.gn); for (let i = 0; i < this.grid.length; i++) this.grid[i] = [];
@@ -335,9 +375,31 @@ export class City {
     this.nodes = [];
     this.lightSpots = [];
     this.lamps = [];
+    this.extras = [];
     this._stamp = 1;
     this.onTileBreak = null; // (tile, point) => {}
     this.stats = { broken: 0 };
+  }
+
+  // ステージ切替用：この街が作ったオブジェクトをすべて片付ける
+  dispose() {
+    if (this.root.parent) this.root.parent.remove(this.root);
+    const seen = new Set();
+    this.root.traverse((o) => {
+      if (o.isInstancedMesh && o.dispose) o.dispose();
+      if (o.geometry && !seen.has(o.geometry)) { seen.add(o.geometry); o.geometry.dispose && o.geometry.dispose(); }
+      const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+      for (const m of mats) {
+        if (!m || seen.has(m)) continue;
+        seen.add(m);
+        for (const k in m) { const v = m[k]; if (v && v.isTexture && !seen.has(v)) { seen.add(v); v.dispose(); } }
+        m.dispose && m.dispose();
+      }
+    });
+    this.colliders.length = 0; this.tiles.length = 0; this.buildings.length = 0;
+    this.doors.length = 0; this.nodes.length = 0; this.lightSpots.length = 0;
+    this.lamps.length = 0; this.extras.length = 0; this.debris = [];
+    this.debrisMesh = null;
   }
 
   // ====== 構築 ======
@@ -369,32 +431,12 @@ export class City {
     ground.receiveShadow = true; s.add(ground);
     this.ground = ground;
 
-    // 街区
-    const split = new Set(['0,1', '4,3', '1,4', '3,0']);
-    const entTypes = ['auto', 'glass', 'shutter', 'atrium'];
-    let bi = 0;
-    for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
-      const cx = MIDS[i], cz = MIDS[j];
-      if (i === 2 && j === 2) { this._buildPlaza(); continue; }
-      const r = this.rnd;
-      if (split.has(i + ',' + j)) {
-        for (let k = 0; k < 2; k++) {
-          const w = 12.5, d = 15 + r() * 9;
-          const x0 = k === 0 ? cx - 13.5 : cx + 1;
-          const z0 = cz - d / 2 + (r() - 0.5) * (27 - d);
-          this._addBuilding({ x0, z0, w, d, allowed: k === 0 ? ['S', 'N'] : ['S', 'N', 'E'], ent: entTypes[bi % 4], bi: bi++ });
-        }
-      } else {
-        const w = 16 + r() * 10, d = 14 + r() * 12;
-        const x0 = cx - w / 2 + (r() - 0.5) * (27 - w);
-        const z0 = cz - d / 2 + (r() - 0.5) * (27 - d);
-        this._addBuilding({ x0, z0, w, d, allowed: ['S', 'N', 'E'], ent: entTypes[bi % 4], bi: bi++ });
-      }
-    }
-    this._buildStreetProps();
+    if (this.layout === 'river') this._buildRiverLayout();
+    else this._buildCityBlocks();
     this._buildSkyline();
     this._buildStreetNodes();
     for (const b of this.buildings) this._linkBuildingNodes(b);
+    this._linkEscapeNodes();
 
     const floorMat = new THREE.MeshStandardMaterial({ map: floorTexture(), roughness: 0.8, metalness: 0.02 });
     const stat = new THREE.Mesh(this.batch.build(), floorMat);
@@ -404,6 +446,201 @@ export class City {
 
     this._initDebris();
     this.flush();
+  }
+
+  // 市街地の街区（従来のレイアウト）
+  _buildCityBlocks() {
+    // 先に全棟の敷地を確定させ、外階段を出せる側（空地がある側）を判定できるようにする
+    const plan = this._planCityBlocks();
+    this._buildPlaza();
+    for (const o of plan) this._addBuilding({ ...o, others: plan });
+    this._buildStreetProps();
+  }
+
+  _planCityBlocks() {
+    const split = new Set(['0,1', '4,3', '1,4', '3,0']);
+    const entTypes = ['auto', 'glass', 'shutter', 'atrium'];
+    const plan = [];
+    let bi = 0;
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
+      const cx = MIDS[i], cz = MIDS[j];
+      if (i === 2 && j === 2) continue;
+      const r = this.rnd;
+      if (split.has(i + ',' + j)) {
+        for (let k = 0; k < 2; k++) {
+          const w = 12.5, d = 15 + r() * 9;
+          const x0 = k === 0 ? cx - 13.5 : cx + 1;
+          const z0 = cz - d / 2 + (r() - 0.5) * (27 - d);
+          plan.push({ x0, z0, w, d, allowed: k === 0 ? ['S', 'N'] : ['S', 'N', 'E'], ent: entTypes[bi % 4], bi: bi++ });
+        }
+      } else {
+        const w = 16 + r() * 10, d = 14 + r() * 12;
+        const x0 = cx - w / 2 + (r() - 0.5) * (27 - w);
+        const z0 = cz - d / 2 + (r() - 0.5) * (27 - d);
+        plan.push({ x0, z0, w, d, allowed: ['S', 'N', 'E'], ent: entTypes[bi % 4], bi: bi++ });
+      }
+    }
+    return plan;
+  }
+
+  // 外階段を出しても隣の建物にめり込まない側を選ぶ
+  _clearEscapeSide(b, side, others) {
+    const depth = 3.5;
+    let x0, x1, z0, z1;
+    if (side === 'S') { x0 = b.x0; x1 = b.x1; z0 = b.z0 - depth; z1 = b.z0; }
+    else if (side === 'N') { x0 = b.x0; x1 = b.x1; z0 = b.z1; z1 = b.z1 + depth; }
+    else if (side === 'E') { x0 = b.x1; x1 = b.x1 + depth; z0 = b.z0; z1 = b.z1; }
+    else { x0 = b.x0 - depth; x1 = b.x0; z0 = b.z0; z1 = b.z1; }
+    if (x0 < -WORLD_HALF + 1 || x1 > WORLD_HALF - 1 || z0 < -WORLD_HALF + 1 || z1 > WORLD_HALF - 1) return false;
+    for (const o of others) {
+      if (o.bi === b.id) continue;
+      if (Math.abs(o.x0 - b.x0) < 0.01 && Math.abs(o.z0 - b.z0) < 0.01) continue;
+      const ox0 = o.x0, ox1 = o.x0 + o.w, oz0 = o.z0, oz1 = o.z0 + o.d;
+      // 既に建てた棟とも後から建つ棟とも見る
+      if (x1 > ox0 - 0.6 && x0 < ox1 + 0.6 && z1 > oz0 - 0.6 && z0 < oz1 + 0.6) return false;
+    }
+    return true;
+  }
+
+  // ---- 河川敷レイアウト（開けた視界＋橋・遮蔽物） ----
+  _buildRiverLayout() {
+    const r = this.rnd;
+    const grass = new THREE.Mesh(new THREE.PlaneGeometry(260, 260).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ map: grassTexture(), roughness: 0.96, metalness: 0.02 }));
+    grass.position.y = 0.02; grass.receiveShadow = true; this.scene.add(grass);
+    const bed = new THREE.Mesh(new THREE.PlaneGeometry(244, 84).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0x141a1c, roughness: 1 }));
+    bed.position.set(0, 0.03, 0); this.scene.add(bed);
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(244, 84).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ map: waterTexture(), color: 0x9fd8f2, transparent: true, opacity: 0.82, roughness: 0.12, metalness: 0.4 }));
+    water.position.set(0, 0.1, 0); this.scene.add(water);
+    this.water = water;
+
+    const solid = (x0, y0, z0, x1, y1, z1) => {
+      this.batch.box(x0, y0, z0, x1, y1, z1);
+      this._addCollider(x0, y0, z0, x1, y1, z1, null, 'static');
+    };
+    const bankTile = (x0, z0, x1, z1, h, col) => {
+      const t = this._newTile('parapet', null);
+      this._tilePart(t, this.pConcrete, x0, 0, z0, x1, h, z1, col);
+    };
+    const bankCol = new THREE.Color(0.52, 0.53, 0.46);
+
+    // 堤防（土手）。橋の所だけ開ける
+    const bridges = [-60, 0, 60];
+    this.riverBridges = bridges;
+    for (const side of [-1, 1]) {
+      const zc = side * 42.6;
+      for (let x = -104; x < 104; x += 8) {
+        const cx = x + 4;
+        if (bridges.some(bx => Math.abs(cx - bx) < 8)) continue;
+        bankTile(x, zc - 1.1, x + 8, zc + 1.1, 0.95, bankCol);
+      }
+    }
+
+    // 橋（デッキ＋ランプ＋欄干）
+    for (const bx of bridges) {
+      // ランプ
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 5; i++) {
+          const z0 = side * (51.5 - i * 0.9), z1 = side * (51.5 - (i + 1) * 0.9);
+          const h = 0.13 * (i + 1);
+          solid(bx - 6, 0, Math.min(z0, z1), bx + 6, h, Math.max(z0, z1));
+        }
+      }
+      solid(bx - 6, 0, -47, bx + 6, 0.65, 47);
+      // 欄干（破壊可能）
+      for (const sx of [-1, 1]) {
+        for (let z = -46; z < 46; z += 7.6) {
+          const t = this._newTile('parapet', null);
+          this._tilePart(t, this.pConcrete, bx + sx * 5.8 - 0.16, 0.65, z, bx + sx * 5.8 + 0.16, 1.55, z + 7.4, new THREE.Color(0.62, 0.64, 0.68));
+        }
+      }
+      // 橋のたもとの土嚢
+      for (const side of [-1, 1]) {
+        for (const off of [-9.5, 9.5]) {
+          const t = this._newTile('cover', null);
+          const z0 = side * 52.5;
+          this._tilePart(t, this.pConcrete, bx + off - 2, 0, Math.min(z0, z0 + side * 3), bx + off + 2, 0.95, Math.max(z0, z0 + side * 3), new THREE.Color(0.74, 0.7, 0.5));
+        }
+      }
+    }
+
+    // 土嚢・バリケードの列（岸辺の遮蔽）
+    for (const side of [-1, 1]) {
+      for (let x = -96; x <= 96; x += 12) {
+        if (bridges.some(bx => Math.abs(x - bx) < 10)) continue;
+        if (r() < 0.25) continue;
+        const t = this._newTile('cover', null);
+        const zc = side * (48 + r() * 10);
+        this._tilePart(t, this.pConcrete, x - 2.2, 0, zc - 0.55, x + 2.2, 1.0, zc + 0.55, new THREE.Color(0.76, 0.71, 0.52));
+      }
+    }
+    // コンテナ（高さ〒2.6の高遮蔽）
+    const containers = [
+      [-42, -62], [-14, 66], [34, -70], [70, 62], [-78, 70], [18, 78], [-30, 56], [56, -58],
+    ];
+    for (const [x, z] of containers) {
+      const t = this._newTile('cover', null);
+      const col = [0x8a5a3a, 0x3a6a8a, 0x7a7a4a, 0x6a3a4a][(r() * 4) | 0];
+      this._tilePart(t, this.pConcrete, x - 3, 0, z - 1.4, x + 3, 2.7, z + 1.4, new THREE.Color(col).multiplyScalar(1.25));
+    }
+    // 見張り台（跳び乗れる高所）
+    for (const [x, z] of [[-86, -78], [86, 78], [-52, 84], [52, -84]]) {
+      const t = this._newTile('cover', null);
+      this._tilePart(t, this.pConcrete, x - 2, 0, z - 2, x + 2, 2.8, z + 2, new THREE.Color(0.6, 0.62, 0.66));
+      for (const [ox, oz] of [[-1.1, 2.4], [1.1, 2.4]]) {
+        const s = this._newTile('cover', null);
+        this._tilePart(s, this.pConcrete, x + ox - 0.7, 0, z + oz - 0.7, x + ox + 0.7, 1.4, z + oz + 0.7, new THREE.Color(0.56, 0.58, 0.6));
+      }
+    }
+    // 河川敷の街灯とベンチ
+    for (let x = -90; x <= 90; x += 45) {
+      for (const side of [-1, 1]) {
+        if (bridges.some(bx => Math.abs(x - bx) < 9)) continue;
+        this._addLamp(x, side * 46.5);
+      }
+    }
+    for (let i = 0; i < 14; i++) {
+      const side = i % 2 ? 1 : -1;
+      const x = -96 + (i * 13.7) % 192;
+      if (bridges.some(bx => Math.abs(x - bx) < 9)) continue;
+      const t = this._newTile('cover', null);
+      const z = side * (56 + r() * 24);
+      this._tilePart(t, this.pConcrete, x - 1.3, 0, z - 0.45, x + 1.3, 0.55, z + 0.45, new THREE.Color(0.45, 0.36, 0.28));
+    }
+    // 橋の進行方向をナビに追加
+    this.bridgeNodes = [];
+    for (const bx of bridges) {
+      const a = this._node(bx, 0, -50, 'bridge');
+      const m = this._node(bx, 0, 0, 'bridge');
+      const c = this._node(bx, 0, 50, 'bridge');
+      this._link(a, m); this._link(m, c);
+      this.bridgeNodes.push({ a, c, bx });
+    }
+  }
+
+  _linkEscapeNodes() {
+    for (const n of this.bridgeNodes || []) {
+      let bestA = null, bdA = 1e9, bestC = null, bdC = 1e9;
+      for (const s of this.streetNodes || []) {
+        const da = Math.hypot(s.x - n.a.x, s.z - n.a.z);
+        const dc = Math.hypot(s.x - n.c.x, s.z - n.c.z);
+        if (da < bdA) { bdA = da; bestA = s; }
+        if (dc < bdC) { bdC = dc; bestC = s; }
+      }
+      if (bestA && bdA < 30) this._link(n.a, bestA);
+      if (bestC && bdC < 30) this._link(n.c, bestC);
+    }
+    for (const b of this.buildings) {
+      if (!b.escapeBase) continue;
+      let best = null, bd = 1e9;
+      for (const n of this.streetNodes) {
+        const d = Math.hypot(n.x - b.escapeBase.x, n.z - b.escapeBase.z);
+        if (d < bd) { bd = d; best = n; }
+      }
+      if (best && bd < 30) this._link(b.escapeBase, best);
+    }
   }
 
   flush() {
@@ -511,11 +748,98 @@ export class City {
     b.height = b.floors * FLOOR_H;
     b.stairX = [[b.x0 + 0.4, b.x0 + 2.2], [b.x0 + 2.4, b.x0 + 4.2]];
     b.stairZ0 = b.z0 + 1.6; b.stairLen = 5.5;
+    // 外階段（屋上への屋外ルート）。空地がある側を選ぶ
+    if (b.floors >= 2) {
+      const cand = [b.entrance, 'S', 'N', 'E', 'W'].filter((s, i, a) => s && a.indexOf(s) === i);
+      const side = cand.find(s => this._clearEscapeSide(b, s, opt.others || []));
+      const alongX = side === 'S' || side === 'N';
+      const wallLen = side ? (alongX ? b.w : b.d) : 0;
+      if (side && wallLen >= 11) {
+        const outSgn = side === 'S' || side === 'W' ? -1 : 1;
+        const wallC = side === 'S' ? b.z0 : side === 'N' ? b.z1 : side === 'E' ? b.x1 : b.x0;
+        const start = (alongX ? b.x0 : b.z0) + 1.6;
+        const len = Math.min(6.2, wallLen - 4.2);
+        b.fireEscape = { side, alongX, wallC, outSgn, start, len, floors: b.floors, nodeOut: 0.85 };
+      }
+    }
     this.buildings.push(b);
     this._buildShell(b);
+    this._buildFireEscape(b);
+    this._buildScaffold(b);
     this._buildInterior(b);
     this._buildBuildingNodes(b);
     return b;
+  }
+
+  // 建物の外側に付ける鉄骨階段（屋上への屋外ルート）
+  _buildFireEscape(b) {
+    const es = b.fireEscape;
+    if (!es) return;
+    const H = FLOOR_H;
+    const stepC = new THREE.Color(0.46, 0.49, 0.54);
+    const landC = new THREE.Color(0.54, 0.57, 0.62);
+    const railC = new THREE.Color(0.33, 0.36, 0.41);
+    const boxA = (a0, a1, o0, o1, y0, y1, color, collide = true) => {
+      const A0 = Math.min(a0, a1), A1 = Math.max(a0, a1);
+      const O0 = Math.min(o0, o1), O1 = Math.max(o0, o1);
+      let x0, x1, z0, z1;
+      if (es.alongX) { x0 = A0; x1 = A1; z0 = es.wallC + es.outSgn * O1; z1 = es.wallC + es.outSgn * O0; }
+      else { z0 = A0; z1 = A1; x0 = es.wallC + es.outSgn * O1; x1 = es.wallC + es.outSgn * O0; }
+      if (!collide) { this.batch.box(x0, y0, z0, x1, y1, z1); return; }
+      this.batch.box(x0, y0, z0, x1, y1, z1);
+      this._addCollider(x0, y0, z0, x1, y1, z1, null, 'static');
+    };
+    const n = 10, rise = H / n, run = es.len / n;
+    const LANE = 1.62, W = 1.45;
+    es.landings = [];
+    for (let k = 0; k < es.floors; k++) {
+      const sgnA = k % 2 === 0 ? 1 : -1;
+      const base = k % 2 === 0 ? es.start : es.start + es.len;
+      const lane = (k % 2) * LANE;
+      // 踏み板（上階と同じ位置に重ならないよう、奇数階は外側のレーンにずらす）
+      for (let i = 0; i < n; i++) {
+        const a0 = base + sgnA * i * run, a1 = base + sgnA * (i + 1) * run;
+        const topY = k * H + (i + 1) * rise;
+        boxA(a0, a1, lane + 0.03, lane + 0.03 + W, topY - 0.16, topY, stepC);
+      }
+      const landA = base + sgnA * (es.len + 0.75);
+      boxA(landA - 0.85, landA + 0.85, 0.02, LANE + W + 0.06, (k + 1) * H - 0.18, (k + 1) * H, landC);
+      es.landings.push({ along: landA, y: (k + 1) * H });
+      // 手すり・支柱（見た目のみ）
+      boxA(Math.min(base, base + sgnA * es.len), Math.max(base, base + sgnA * es.len),
+        lane + W + 0.02, lane + W + 0.08, k * H + 0.3, k * H + H + 1.0, railC, false);
+      for (const a of [base, base + sgnA * es.len * 0.5, base + sgnA * es.len]) {
+        boxA(a - 0.05, a + 0.05, lane + W, lane + W + 0.1, k * H + 0.3, k * H + H + 1.0, railC, false);
+      }
+      // 最下層の支柱（地面から）
+      if (k === 0) boxA(es.start + 0.05, es.start + 0.15, 0.03, 0.13, 0, H * es.floors, railC, false);
+    }
+    const last = es.landings[es.landings.length - 1];
+    es.top = last;
+    es.opening = { mid: last.along, half: 1.15 };
+  }
+
+  // 跳び乗れる作業足場（グラスホッパー無しでも段々に上がれる）
+  _buildScaffold(b) {
+    if (!b.fireEscape || b.floors < 2) return;
+    const es = b.fireEscape;
+    const alongX = es.alongX;
+    const a = es.start + es.len + 3.4;
+    const wallLen = alongX ? b.x1 - b.x0 : b.z1 - b.z0;
+    if ((a - (alongX ? b.x0 : b.z0)) > wallLen - 1.6) return;
+    const tiers = [1.35, 2.7, 4.05];
+    tiers.forEach((h, i) => {
+      const t = this._newTile('cover', b);
+      const off = 0.2 + i * 0.45;
+      const col = new THREE.Color(0.6, 0.62, 0.66);
+      const A0 = a - 1.0, A1 = a + 1.0;
+      const O0 = 0.05 + off, O1 = 1.25 + off;
+      let x0, x1, z0, z1;
+      if (alongX) { x0 = A0; x1 = A1; z0 = es.wallC + es.outSgn * O1; z1 = es.wallC + es.outSgn * O0; }
+      else { z0 = A0; z1 = A1; x0 = es.wallC + es.outSgn * O1; x1 = es.wallC + es.outSgn * O0; }
+      this._tilePart(t, this.pConcrete, x0, 0, z0, x1, h, z1, col);
+    });
+    void a;
   }
 
   _buildShell(b) {
@@ -571,15 +895,20 @@ export class City {
       }
     }
     // パラペット
-    const top = b.height;
+    const roofY = b.height;
     const pc = b.tint.clone().multiplyScalar(0.9);
+    const fe = b.fireEscape;
+    const feTop = fe ? ((fe.floors - 1) % 2 === 0 ? fe.start + fe.len + 0.75 : fe.start - 0.75) : null;
     for (const sd of sides) {
       const from = sd.key === 'S' || sd.key === 'N' ? b.x0 - 0.4 : b.z0 + T;
       const to = sd.key === 'S' || sd.key === 'N' ? b.x1 + 0.4 : b.z1 - T;
       const n = Math.max(1, Math.round((to - from) / 2.6)), tw = (to - from) / n;
       for (let i = 0; i < n; i++) {
+        const pa0 = from + i * tw, pa1 = from + (i + 1) * tw;
+        // 外階段の取り付き部分はパラペットを開ける（屋上に出られるように）
+        if (fe && sd.key === fe.side && Math.abs((pa0 + pa1) / 2 - feTop) < 1.55) continue;
         const t = this._newTile('parapet', b);
-        this._tilePart(t, this.pConcrete, ...this._sideBox(b, sd.key, from + i * tw, from + (i + 1) * tw, top, top + 1.1, 0, T), pc);
+        this._tilePart(t, this.pConcrete, ...this._sideBox(b, sd.key, pa0, pa1, roofY, roofY + 1.1, 0, T), pc);
       }
     }
     // ネオン看板
@@ -927,6 +1256,44 @@ export class City {
     b.inside = this._node(ix, 0, iz, 'doorIn', b);
     b.doorPos = new THREE.Vector3((ox + ix) / 2, 0, (oz + iz) / 2);
     this._link(b.outside, b.inside); this._link(b.inside, b.levels[0].center);
+    // 外階段のナビゲーション（地上→各踊り場→屋上）
+    const fe = b.fireEscape;
+    if (fe) {
+      const H = FLOOR_H;
+      const LANE = 1.62;
+      const at = (along, out, y) => (fe.alongX
+        ? this._node(along, y, fe.wallC + fe.outSgn * out, 'escape', b)
+        : this._node(fe.wallC + fe.outSgn * out, y, along, 'escape', b));
+      const laneOut = (k) => (k % 2) * LANE + 0.85;
+      const base = at(fe.start - 1.4, laneOut(0), 0);
+      let prev = base;
+      for (let k = 0; k < fe.floors; k++) {
+        const sgnA = k % 2 === 0 ? 1 : -1;
+        const start = k % 2 === 0 ? fe.start : fe.start + fe.len;
+        const landA = start + sgnA * (fe.len + 0.75);
+        const a = at(start, laneOut(k), k * H);
+        const bb = at(landA, laneOut(k), (k + 1) * H);
+        this._link(prev, a); this._link(a, bb);
+        prev = bb;
+        if (k < fe.floors - 1) {
+          const cc = at(landA, laneOut(k + 1), (k + 1) * H);
+          this._link(bb, cc);
+          prev = cc;
+        }
+      }
+      this._link(prev, b.levels[b.floors].center);
+      // 屋上に出る入口（パラペットの切れ目）を経由するノード
+      if (fe.top) {
+        const t = fe.top;
+        const inner = fe.alongX
+          ? this._node(t.along, b.height, fe.wallC - fe.outSgn * 1.3, 'escapeTop', b)
+          : this._node(fe.wallC - fe.outSgn * 1.3, b.height, t.along, 'escapeTop', b);
+        this._link(prev, inner);
+        this._link(inner, b.levels[b.floors].center);
+      }
+      this._link(base, b.outside);
+      b.escapeBase = base; b.escapeTop = prev;
+    }
   }
 
   _buildStreetNodes() {

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { UI } from './ui.js';
 import { Game } from './game.js';
-import { WEAPONS, PRESETS, WEAPON_ORDER } from './config.js';
+import { WEAPONS, PRESETS, WEAPON_ORDER, clonePreset } from './config.js';
 import { audio } from './audio.js';
 
 function boot() {
@@ -16,8 +16,19 @@ function boot() {
 
     // コンテキストロスト対策（タブ復帰やGPUリセット時に落とさない）
     const canvas = game.renderer.domElement;
-    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); console.warn('WebGL context lost'); }, false);
-    canvas.addEventListener('webglcontextrestored', () => { console.info('WebGL context restored'); game.resize(); }, false);
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      console.warn('WebGL context lost');
+      game.paused = true;
+      ui.toast('描画が一時停止しました。復帰を待っています…', 4);
+    }, false);
+    canvas.addEventListener('webglcontextrestored', () => {
+      console.info('WebGL context restored');
+      try { game.applyQuality(game.quality); } catch (e) { console.warn(e); }
+      game.paused = false;
+      game.resize();
+      ui.toast('描画が復帰しました', 2.5);
+    }, false);
 
     let last = performance.now();
     const frameLog = [];
@@ -26,6 +37,7 @@ function boot() {
       last = now;
       frameLog.push(dt * 1000);
       if (frameLog.length > 600) frameLog.shift();
+      window.__frameCount = (window.__frameCount || 0) + 1;
       game.update(dt);
       requestAnimationFrame(loop);
     };
@@ -65,8 +77,14 @@ function exposeTestAPI(game, ui) {
         fps: +game.fps.toFixed(1), result: game.result,
         quality: game.quality, pixelRatio: +game.pixelRatio.toFixed(2),
         hitstop: +game.hitstop.toFixed(3),
+        stage: game.stage ? game.stage.key : null, layout: game.city.layout, env: game.city.env,
+        fog: +game.scene.fog.density.toFixed(4), snow: !!game.snow, allyCommand: game.allyCommand,
+        radarRange: game.radarRange,
       };
     },
+    radar() { return game.radarContacts().map(c => ({ name: c.actor.name, team: c.actor.team, dist: +c.dist.toFixed(1), onRadar: c.onRadar, spotted: c.spotted, bagworm: c.bagworm, enemyRadar: c.enemyRadar, nearestFoe: c.nearestFoe })); },
+    command(key) { return game.issueCommand(key); },
+    allyCommands() { return game.ais.filter(ai => ai.a.team === 0).map(ai => ai.command); },
     stats() {
       const i = game.renderer.info;
       return { calls: i.render.calls, triangles: i.render.triangles, points: i.render.points, lines: i.render.lines,
@@ -74,15 +92,35 @@ function exposeTestAPI(game, ui) {
         lastUpdate: +game._lastUpd.toFixed(2), lastRender: +game._lastRen.toFixed(2) };
     },
     frames() { const f = window.__frames || []; return f.slice(); },
-    startMatch(preset = 'hakuyo') {
+    startMatch(preset = 'hakuyo', stage = 'city_day', enemy = null) {
       const key = PRESETS[preset] ? preset : (Object.keys(PRESETS).find(k => PRESETS[k].name === preset) || 'hakuyo');
       ui.setup = game.defaultSetup(key);
-      game.startMatch(ui.setup, { skipCountdown: true });
+      ui.setup.stage = stage;
+      if (enemy) {
+        const ek = PRESETS[enemy] ? enemy : Object.keys(PRESETS).find(k => PRESETS[k].name === enemy);
+        if (ek && ek !== key) ui.setup.enemy = clonePreset(ek);
+      }
+      game.startMatch(ui.setup, { skipCountdown: true, stage });
       ui.showScreen(null);
       return this.state;
     },
+    escapes() {
+      return game.city.buildings.filter(b => b.fireEscape).map(b => ({
+        id: b.id, side: b.fireEscape.side, floors: b.floors, height: b.height,
+        base: { x: +b.escapeBase.x.toFixed(2), y: +b.escapeBase.y.toFixed(2), z: +b.escapeBase.z.toFixed(2) },
+        top: { x: +b.escapeTop.x.toFixed(2), y: +b.escapeTop.y.toFixed(2), z: +b.escapeTop.z.toFixed(2) },
+        alongX: b.fireEscape.alongX,
+      }));
+    },
+    pathInfo(from, to) {
+      const a = new THREE.Vector3(from[0], from[1], from[2]);
+      const b = new THREE.Vector3(to[0], to[1], to[2]);
+      const path = game.city.findPath(a, b);
+      return { len: path.length, kinds: path.map(n => n.kind), y: path.map(n => +n.y.toFixed(1)), x: path.map(n => +n.x.toFixed(1)), z: path.map(n => +n.z.toFixed(1)) };
+    },
+    groundHeight(x, z, y = 0.6) { return game.city.groundHeight(x, z, 0.2, y); },
     setQuality(q) { ui.settings.quality = q; game.applyQuality(q); return game.quality; },
-    setSetting(k, val) { ui.settings[k] = val; if (k === 'quality') game.applyQuality(val); if (k === 'renderScale' || k === 'exposure') game.applyQuality(ui.settings.quality); if (k === 'volume') audio.setVolume(val); if (k === 'respawn') game.ruleOptions.respawn = val; return ui.settings[k]; },
+    setSetting(k, val) { ui.settings[k] = val; if (k === 'quality') game.applyQuality(val); if (k === 'renderScale' || k === 'exposure') game.applyQuality(ui.settings.quality); if (k === 'volume') audio.setVolume(val); if (k === 'respawn') game.ruleOptions.respawn = val; if (k === 'touchScale') ui._applyTouchScale(); return ui.settings[k]; },
     get settings() { return { ...ui.settings }; },
     teleport(x, z, y) {
       const p = game.player; if (!p) return null;

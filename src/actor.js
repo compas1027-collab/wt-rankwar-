@@ -254,7 +254,7 @@ export class Actor {
 
     // マーカー
     this.marker = new THREE.Sprite(new THREE.SpriteMaterial({ map: markerTexture(), color: 0xffffff, depthTest: false, transparent: true }));
-    this.marker.scale.set(0.4, 0.4, 1); this.marker.position.y = 2.2; this.marker.renderOrder = 10;
+    this.marker.scale.set(0.32, 0.32, 1); this.marker.position.y = 2.15; this.marker.renderOrder = 10;
     root.add(this.marker);
 
     this.model = root;

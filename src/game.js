@@ -1,6 +1,6 @@
 // ===== 試合進行・ルール・スコア・カメラ・プレイヤー操作 =====
 import * as THREE from 'three';
-import { RULES, BODY, WEAPONS, OPTIONS, PRESETS, clonePreset } from './config.js';
+import { RULES, BODY, WEAPONS, OPTIONS, PRESETS, clonePreset, STAGES, COMMANDS } from './config.js';
 import { audio } from './audio.js';
 import { City, FLOOR_H } from './city.js';
 import { Actor } from './actor.js';
@@ -9,15 +9,37 @@ import { AIController } from './ai.js';
 import { PostFX } from './postfx.js';
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
+const _trionC = new THREE.Color(0.45, 1.5, 2.2);
+
+// 雪粒の丸いテクスチャ（外部画像なし）
+let _snowTex = null;
+function snowDotTexture() {
+  if (_snowTex) return _snowTex;
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.45, 'rgba(255,255,255,0.85)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  _snowTex = new THREE.CanvasTexture(c);
+  _snowTex.colorSpace = THREE.SRGBColorSpace;
+  return _snowTex;
+}
 
 // 画質プリセット（操作感を落とさない範囲で見た目を落とす）
 export const QUALITY = {
   high: { prCap: 2.0, renderScale: 1.0, shadow: 2048, shadowFov: 46, samples: 2, post: true, bloom: 0.55, vignette: 0.5, grain: 0.012, shadowEvery: 1, lodFar: 55, lodMid: 20, pLight: 6 },
   mid: { prCap: 1.5, renderScale: 0.9, shadow: 1024, shadowFov: 42, samples: 2, post: true, bloom: 0.4, vignette: 0.45, grain: 0.009, shadowEvery: 2, lodFar: 45, lodMid: 16, pLight: 3 },
   low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.0, vignette: 0.35, grain: 0.0, shadowEvery: 3, lodFar: 38, lodMid: 12, pLight: 0 },
+  // スマホ向け：影を落とし、解像度を下げても操作感は維持
+  mobile: { prCap: 1.0, renderScale: 0.7, shadow: 512, shadowFov: 34, samples: 0, post: true, bloom: 0.12, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 32, lodMid: 12, pLight: 0 },
   off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 10, pLight: 0 },
 };
-export const QUALITY_ORDER = ['high', 'mid', 'low', 'off'];
+export const QUALITY_ORDER = ['high', 'mid', 'low', 'mobile', 'off'];
+
+// レーダー（ミニマップ）の捕捉範囲
+export const RADAR_RANGE = 70;
 
 export class Game {
   constructor(canvas, ui) {
@@ -51,13 +73,14 @@ export class Game {
     this.camera.rotation.order = 'YXZ';
     this._setupLights();
     this._setupSky();
-    this.city = new City(this.scene);
-    this.city.build();
-    this.city.onTileBreak = (tile, p) => this._onTileBreak(tile, p);
+    this.stage = STAGES.city_day;
+    this._createCity(this.stage);
     this.weapons = new WeaponSystem(this);
     this.actors = []; this.ais = [];
     this.player = null;
     this.phase = 'menu';
+    this.allyCommand = null; this.commandTime = 0;
+    this.radarRange = RADAR_RANGE;
     this.time = 0; this.matchTime = RULES.matchTime;
     this.score = [0, 0];
     this.camYaw = Math.PI; this.camPitch = -0.08; this.camDist = 3.4; this.camDistCur = 3.4;
@@ -100,8 +123,8 @@ export class Game {
     this.post.setSamples(Q.samples);
     this.post.enabled = Q.post;
     if (this.post.params) { this.post.params.bloom = Q.bloom; this.post.params.vignette = Q.vignette; this.post.params.grain = Q.grain; }
-    if (this.post.params) this.post.params.exposure = S.exposure || 1.0;
-    this.renderer.toneMappingExposure = 1.12 * (S.exposure || 1.0);
+    if (this.post.params) this.post.params.exposure = (S.exposure || 1.0) * (this.envExposure || 1);
+    this.renderer.toneMappingExposure = 1.12 * (S.exposure || 1.0) * (this.envExposure || 1);
     for (let i = 0; i < this.roomLights.length; i++) this.roomLights[i].visible = i < (Q.pLight || 0);
     if (!silent) this.resize(); else this.resize();
   }
@@ -140,25 +163,26 @@ export class Game {
   _setupSky() {
     const mat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { sunDir: { value: this.sunDir } },
+      uniforms: { sunDir: { value: this.sunDir }, night: { value: 0 }, overcast: { value: 0 } },
       vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = modelViewMatrix*vec4(position,1.0); gl_Position = projectionMatrix*p; }`,
-      fragmentShader: `varying vec3 vDir; uniform vec3 sunDir;
+      fragmentShader: `varying vec3 vDir; uniform vec3 sunDir; uniform float night; uniform float overcast;
         float hash(vec3 p){ p=fract(p*0.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
         void main(){
           float h = vDir.y;
-          vec3 zenith = vec3(0.045,0.055,0.15);
-          vec3 mid = vec3(0.20,0.16,0.36);
-          vec3 horizon = vec3(1.0,0.52,0.34);
-          vec3 col = mix(horizon, mid, smoothstep(0.0, 0.22, h));
+          vec3 zenith = mix(mix(vec3(0.045,0.055,0.15), vec3(0.006,0.010,0.040), night), vec3(0.50,0.54,0.60), overcast * 0.9);
+          vec3 midc = mix(mix(vec3(0.20,0.16,0.36), vec3(0.030,0.045,0.12), night), vec3(0.66,0.69,0.74), overcast * 0.95);
+          vec3 horizon = mix(mix(vec3(1.0,0.52,0.34), vec3(0.14,0.20,0.42), night), vec3(0.80,0.82,0.85), overcast);
+          vec3 col = mix(horizon, midc, smoothstep(0.0, 0.22, h));
           col = mix(col, zenith, smoothstep(0.18, 0.7, h));
           float sd = max(0.0, dot(normalize(vDir), normalize(sunDir)));
-          col += vec3(1.0,0.55,0.25) * pow(sd, 8.0) * 0.7 + vec3(1.0,0.82,0.55) * pow(sd, 300.0) * 2.2;
-          // 薄い雲
-          float c = smoothstep(0.55, 1.0, hash(floor(vDir*60.0))) * smoothstep(0.0,0.35,h) * 0.10;
-          col += vec3(1.0,0.7,0.6)*c;
-          if (h < 0.0) col = mix(horizon*0.55, vec3(0.09,0.075,0.11), smoothstep(0.0,-0.25,h));
-          float st = step(0.9975, hash(floor(vDir*420.0)));
-          col += vec3(st) * smoothstep(0.3, 0.65, h) * 0.8;
+          float open = 1.0 - overcast;
+          col += (vec3(1.0,0.55,0.25) * pow(sd, 8.0) * (0.7 - night * 0.5) + vec3(1.0,0.82,0.55) * pow(sd, 300.0) * (2.2 - night * 0.9)) * open;
+          // なだらかな雲の帯（夕方の薄い層）
+          float band = smoothstep(0.06, 0.30, h) * (1.0 - smoothstep(0.30, 0.70, h));
+          col += vec3(0.09, 0.05, 0.04) * band * (1.0 - night * 0.7) * open * 0.55;
+          if (h < 0.0) col = mix(horizon*0.6, vec3(0.09,0.075,0.11), smoothstep(0.0,-0.25,h));
+          float st = step(0.9982, hash(floor(vDir*520.0)));
+          col += vec3(st) * smoothstep(0.28, 0.6, h) * night * 2.2 * (1.0 - overcast);
           gl_FragColor = vec4(col, 1.0);
           #include <colorspace_fragment>
         }`,
@@ -184,18 +208,124 @@ export class Game {
     } catch (e) { console.warn('env map failed', e); }
   }
 
+  // ---------- ステージ・環境 ----------
+  _createCity(stage) {
+    if (this.city) this.city.dispose();
+    this.city = new City(this.scene, { layout: stage.layout, env: stage.env });
+    this.city.build();
+    this.city.onTileBreak = (tile, p) => this._onTileBreak(tile, p);
+    this._applyEnvironment(stage.env);
+    if (this.ui && this.ui.mmBase !== undefined) this.ui._buildMinimapBase();
+    return this.city;
+  }
+
+  setStage(key) {
+    const st = STAGES[key] || STAGES.city_day;
+    if (this.stage && this.stage.key === st.key && this.city) return this.stage;
+    this.stage = st;
+    this._createCity(st);
+    return st;
+  }
+
+  _applyEnvironment(env) {
+    const S = this.scene;
+    const sky = this.skyMat.uniforms;
+    sky.night = sky.night || { value: 0 };
+    sky.overcast = sky.overcast || { value: 0 };
+    const setLight = (hemiSky, hemiGround, hemiI, amb, ambI, sunColor, sunI, fillI, fogColor, fogDensity) => {
+      this.hemi.color.set(hemiSky); this.hemi.groundColor.set(hemiGround); this.hemi.intensity = hemiI;
+      this.ambient.color.set(amb); this.ambient.intensity = ambI;
+      this.sun.color.set(sunColor); this.sun.intensity = sunI;
+      this.fill.intensity = fillI; this.camFill.intensity = fillI < 0.3 ? 0.25 : 0.5;
+      this.scene.fog.color.set(fogColor); this.scene.fog.density = fogDensity;
+      this.scene.background = this.scene.fog.color;
+    };
+    if (env === 'night') {
+      sky.night.value = 1; sky.overcast.value = 0;
+      setLight(0x25305e, 0x090a12, 0.18, 0x171c32, 0.15, 0x8aa4ff, 0.34, 0.30, 0x06080f, 0.0082);
+      this.sunDir.set(-0.35, 0.72, -0.4).normalize();
+      this.roomLights.forEach(l => { l.color.set(0xffd9a8); l.distance = 26; });
+      this.envExposure = 1.14;
+    } else if (env === 'fog') {
+      sky.night.value = 0; sky.overcast.value = 1;
+      setLight(0xb9c7df, 0x3a3a42, 0.8, 0x6a7280, 0.45, 0xdfe6f2, 1.5, 0.6, 0xb7c2d2, 0.028);
+      this.sunDir.set(-0.72, 0.5, -0.5).normalize();
+      this.roomLights.forEach(l => l.color.set(0xffe8c0));
+      this.envExposure = 1.0;
+    } else if (env === 'dusk') {
+      sky.night.value = 0; sky.overcast.value = 0.25;
+      setLight(0x9aa8d8, 0x3a3630, 0.6, 0x4a4a58, 0.36, 0xffb277, 2.2, 0.5, 0x554a55, 0.0055);
+      this.sunDir.set(-0.72, 0.34, -0.5).normalize();
+      this.envExposure = 1.0;
+    } else {
+      sky.night.value = 0; sky.overcast.value = 0;
+      setLight(0x8f9bd8, 0x2b2334, 0.55, 0x3d4160, 0.32, 0xffb277, 3.0, 0.5, 0x3c3552, 0.0042);
+      this.sunDir.set(-0.72, 0.42, -0.5).normalize();
+      this.envExposure = 1.0;
+    }
+    // 露出を環境に合わせる（applyQuality 側の値と合わせる）
+    const st = this.ui.settings;
+    this.renderer.toneMappingExposure = 1.12 * (st.exposure || 1.0) * (this.envExposure || 1);
+    if (this.post && this.post.params) this.post.params.exposure = (st.exposure || 1.0) * (this.envExposure || 1);
+    this.skyMat.needsUpdate = true;
+    // 雪（霧ステージ）
+    this._setSnow(env === 'fog' ? 2600 : 0);
+  }
+
+  _setSnow(count) {
+    if (this.snow) {
+      this.scene.remove(this.snow);
+      this.snow.geometry.dispose(); this.snow.material.dispose();
+      this.snow = null;
+    }
+    if (!count) return;
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array(count * 3);
+    const spd = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 130;
+      pos[i * 3 + 1] = Math.random() * 40;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 130;
+      spd[i] = 1.2 + Math.random() * 2.2;
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    const mat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.17, map: snowDotTexture(), transparent: true, opacity: 0.9, depthWrite: false, sizeAttenuation: true });
+    const pts = new THREE.Points(g, mat);
+    pts.frustumCulled = false; pts.renderOrder = 6;
+    this.scene.add(pts);
+    this.snow = pts; this.snowSpd = spd; this.snowCount = count;
+  }
+
+  _updateSnow(dt) {    if (!this.snow) return;
+    const arr = this.snow.geometry.attributes.position.array;
+    const c = this.camera.position;
+    for (let i = 0; i < this.snowCount; i++) {
+      let x = arr[i * 3], y = arr[i * 3 + 1], z = arr[i * 3 + 2];
+      y -= this.snowSpd[i] * dt * 3.0;
+      x += Math.sin(this.time * 0.7 + i) * dt * 0.6;
+      // カメラ周辺の箱に包む
+      if (y < -2) { y += 42; x = (Math.random() - 0.5) * 130; z = (Math.random() - 0.5) * 130; }
+      if (x - (c.x % 130) > 65) x -= 130;
+      arr[i * 3] = x; arr[i * 3 + 1] = y; arr[i * 3 + 2] = z;
+    }
+    this.snow.geometry.attributes.position.needsUpdate = true;
+    this.snow.position.set(c.x, 0, c.z);
+  }
+
   // ---------- 試合開始 ----------
   defaultSetup(allyKey = 'hakuyo') {
     const enemyKey = allyKey === 'hakuyo' ? 'ninomiya' : 'hakuyo';
     return { ally: clonePreset(allyKey), enemy: clonePreset(enemyKey) };
   }
 
-  startMatch(setup, { skipCountdown = false } = {}) {
+  startMatch(setup, { skipCountdown = false, stage = null } = {}) {
+    if (stage) this.setStage(stage);
     for (const a of this.actors) this.scene.remove(a.model);
     this.actors = []; this.ais = [];
     this.city.reset();
     this.weapons.reset();
     this.setup = setup;
+    this.allyCommand = null; this.commandTime = 0;
     this.teams = [setup.ally, setup.enemy];
     const spawn = [[[-20, -99], [-17, -103], [-23, -103]], [[20, 99], [17, 103], [23, 103]]];
     for (let team = 0; team < 2; team++) {
@@ -241,6 +371,9 @@ export class Game {
       this.ui.damageFlash(t.lastHitDir, this.camYaw);
       this.shake(Math.min(0.5, 0.1 + dmg / 80));
       audio.play('hurt');
+      this.trionLeak(t, 5);
+    } else if (dmg > 0) {
+      this.trionLeak(t, 4);
     }
   }
 
@@ -257,8 +390,10 @@ export class Game {
     audio.play('bailout', victim.pos);
     const kname = killer ? killer.name : '—';
     this.ui.killFeed(kname, victim.name, killer ? killer.team : 1 - victim.team, victim.team);
-    if (victim.isPlayer) this.ui.bigMessage('緊急脱出', this.ruleOptions.respawn ? '再出撃まで数秒' : 'ベイルアウト', 2.5);
-    else if (killer && killer.isPlayer) this.ui.bigMessage('撃破', victim.name, 1.4);
+    this.ui.bailoutNotice(victim, killer);
+    if (victim.isPlayer) this.ui.bigMessage('ベイルアウト', '緊急脱出', 2.5);
+    else if (killer && killer.isPlayer) this.ui.bigMessage('撃破', `${victim.name}隊員 ベイルアウト！`, 1.8);
+    else this.ui.bigMessage('ベイルアウト', `${victim.name}隊員`, 1.2);
     if (this.ruleOptions.respawn) victim.respawnT = BODY.respawnDelay;
     this._checkWipe();
   }
@@ -282,6 +417,52 @@ export class Game {
     if (a.bagworm === on) return;
     a.bagworm = on;
     audio.play('cloak', a.pos);
+    if (a.isPlayer) this.ui.flash(on ? 'バッグワーム展開：敵レーダーから消失' : 'バッグワーム解除', 1.6);
+  }
+
+  // 味方2人への指示（タッチUI / Z X V）
+  issueCommand(key) {
+    const c = COMMANDS[key];
+    if (!c) return null;
+    if (!this.player || this.player.dead) { this.ui.flash('ベイルアウト中は指示できない'); return null; }
+    if (this.phase !== 'playing' && this.phase !== 'countdown') return null;
+    this.allyCommand = key; this.commandTime = this.time;
+    for (const ai of this.ais) if (ai.a.team === 0) ai.setCommand(key);
+    this.ui.commandIssued(key);
+    this.ui.bigMessage(`味方へ「${c.name}」`, c.desc, 1.5);
+    audio.play('ui');
+    return key;
+  }
+
+  // レーダー（ミニマップ）の捕捉情報
+  radarContacts() {
+    const p = this.player;
+    if (!p) return [];
+    const out = [];
+    const eye = p.eye(new THREE.Vector3());
+    for (const a of this.actors) {
+      if (a.dead) continue;
+      const enemy = a.team !== p.team;
+      const dist = Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z);
+      const onRadar = !enemy || (!a.bagworm && dist <= this.radarRange);
+      const spottedForUI = enemy && onRadar ? this.city.lineOfSight(eye, a.center(new THREE.Vector3())) : true;
+      // 相手チームのレーダーに映るか（バッグワーム中は消える）
+      let nearestFoe = Infinity;
+      for (const f of this.actors) {
+        if (f.dead || f.team === a.team) continue;
+        nearestFoe = Math.min(nearestFoe, Math.hypot(a.pos.x - f.pos.x, a.pos.z - f.pos.z));
+      }
+      out.push({ actor: a, enemy, dist, onRadar, spotted: spottedForUI, bagworm: !!a.bagworm,
+        enemyRadar: !a.bagworm && nearestFoe <= this.radarRange, nearestFoe: +nearestFoe.toFixed(1) });
+    }
+    return out;
+  }
+
+  // トリオンのキューブ漏出
+  trionLeak(a, n = 8) {
+    const c = a.center(_v);
+    c.y += (Math.random() - 0.5) * 0.8;
+    this.weapons.particles.burst(c, n, _trionC, 2.4, 0.65, 0.15, 0.8);
   }
 
   shake(amount, pos = null) {
@@ -367,6 +548,7 @@ export class Game {
     const p = this.player, I = this.ui.input, S = this.ui.settings;
     I.lookDX = 0; I.lookDY = 0;
     if (I.lockPressed) { I.lockPressed = false; this.toggleLock(); }
+    if (I.commandPressed) { const k = I.commandPressed; I.commandPressed = null; this.issueCommand(k); }
     // 一人称視点は無し。ロックオン中は緩く追従
     const lt = p.lockTarget;
     if (lt) {
@@ -457,6 +639,11 @@ export class Game {
       }
     }
     if (!a.shieldOn) a.trion = Math.min(BODY.trion, a.trion + BODY.trionRegen * dt);
+    // 低トリオン：キューブが漏れ出す
+    if (a.trion < 34) {
+      a._leakT = (a._leakT || 0) - dt;
+      if (a._leakT <= 0) { a._leakT = 0.1 + Math.random() * 0.12; this.trionLeak(a, a.trion < 15 ? 3 : 2); }
+    }
     if (a.bagworm) { a.trion -= OPTIONS.bagworm.drain * dt; if (a.trion <= 0) this.toggleBagworm(a, false); }
     if (inp.swap) { a.slot = a.slot === 'main' ? 'sub' : 'main'; inp.swap = false; a.reloadT = 0; if (a.isPlayer) audio.play('swap'); }
     const want = inp.shield && a.trion > 1 && a.shieldOffT >= 0 && (a.shieldOn || a.shieldHP > 8);
@@ -597,6 +784,9 @@ export class Game {
       if (a.model.visible && !a.isPlayer) {
         const Q = this.qcfg;
         a.setLOD(d > Q.lodFar ? 2 : d > Q.lodMid ? 1 : 0);
+        // 近くの味方マーカーが大きく見えすぎないように距離で縮める
+        const s = Math.max(0.1, Math.min(0.28, d * 0.02));
+        a.marker.scale.set(s, s, 1);
       }
       if (a.isPlayer) { a.marker.visible = false; continue; }
       if (a.team === 0) { a.marker.visible = true; continue; }
@@ -676,6 +866,7 @@ export class Game {
       this.camera.lookAt(0, 6, 0);
       this.city.update(dt, []);
       this.weapons.update(dt);
+      this._updateSnow(dt);
       this._updateLights(dt);
       if (render) { this.renderer.shadowMap.needsUpdate = true; this.post.render(this.scene, this.camera, this.time); }
       return;
@@ -691,6 +882,7 @@ export class Game {
     while (this._acc >= H && steps < 5) { this.simulate(H); this._acc -= H; steps++; }
     if (steps >= 5) this._acc = 0;
     const t1 = performance.now();
+    this._updateSnow(dt);
     this.renderFrame(dt, this._acc / H, render);
     this._lastUpd = t1 - t0; this._lastRen = performance.now() - t1;
   }

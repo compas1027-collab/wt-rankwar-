@@ -9,6 +9,10 @@
 <meta name="theme-color" content="#0b0e16">
 <meta name="format-detection" content="telephone=no">
 <title>B級ランク戦 3on3</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <link rel="stylesheet" href="css/style.css">
 <style>
   /* 起動直後に必要な最小限のスタイル */
@@ -38,11 +42,14 @@
     <div class="tscore"><span id="teamNameA">白鷹隊</span><b id="scoreA">0</b></div>
     <div id="timer">3:00</div>
     <div class="tscore right"><b id="scoreB">0</b><span id="teamNameB">二宮隊</span></div>
+    <div id="stageTag"></div>
   </div>
   <div id="teamList"></div>
   <div id="killfeed"></div>
+  <div id="bailoutFeed"></div>
   <canvas id="minimap"></canvas>
   <div id="topBtns">
+    <button id="bFull" class="ibtn" aria-label="全画面" title="全画面にする">⛶</button>
     <button id="bMute" class="ibtn" aria-label="ミュート">🔊</button>
     <button id="bSettings" class="ibtn" aria-label="ポーズ">⏸</button>
   </div>
@@ -79,9 +86,21 @@
     <button id="bCrouch" class="btn"><span class="sm">CROUCH</span></button>
     <button id="bReload" class="btn"><span class="sm">RELOAD</span></button>
   </div>
+  <!-- 味方への指示（タッチ） -->
+  <div id="cmdPad">
+    <div id="cmdState">指示：なし</div>
+    <div class="cmd-btns">
+      <button class="cbtn" data-cmd="gather"><b>集合</b><small>Z</small></button>
+      <button class="cbtn" data-cmd="attack"><b>突撃</b><small>X</small></button>
+      <button class="cbtn" data-cmd="cover"><b>援護</b><small>V</small></button>
+    </div>
+  </div>
+
   <button id="bDash" class="btn"><span>ダッシュ</span></button>
-  <div id="keyHelp">WASD 移動 ／ マウス 視点 ／ 左クリック 射撃 ／ 右クリック エイム ／ F シールド ／ Space ジャンプ ／ Shift ダッシュ ／ C しゃがみ ／ R リロード ／ 1-0 武器切替 ／ Q MAIN/SUB ／ E オプション ／ Tab ロックオン ／ Esc ポーズ</div>
+  <div id="keyHelp">WASD 移動 ／ マウス 視点 ／ 左クリック 射撃 ／ 右クリック エイム ／ F シールド ／ Space ジャンプ ／ Shift ダッシュ ／ C しゃがみ ／ R リロード ／ Q MAIN/SUB ／ E OPT ／ Tab ロック ／ Z·X·V 味方指示 ／ Esc ポーズ</div>
 </div>
+
+<div id="toast"></div>
 
 <!-- ===== タイトル ===== -->
 <div id="title" class="screen">
@@ -91,11 +110,12 @@
     <p class="lead">市街地ステージ・3分間・撃破1点／全滅で生存点+2</p>
     <div class="menu-btns">
       <button id="btnToFormation" class="mbtn primary">部隊編成して開始</button>
-      <button id="btnQuick" class="mbtn">クイック対戦（白鷹隊 vs 二宮隊）</button>
+      <button id="btnQuick" class="mbtn">クイック対戦（白鷹隊 vs 二宮隊・市街地昼）</button>
       <button id="btnGuide" class="mbtn">操作説明</button>
+      <button id="btnFullTitle" class="mbtn">全画面に切り替え</button>
       <button id="btnSettingsTitle" class="mbtn">設定</button>
     </div>
-    <p class="note">PC推奨：クリックでマウス視点（Pointer Lock）が有効になります。WASDで移動、右クリックでエイム、Escでポーズ。</p>
+    <p class="note">PC推奨：クリックでマウス視点（Pointer Lock）が有効になります。スマホは横画面にして、ホーム画面に追加するとアプリのように起動できます。</p>
   </div>
 </div>
 
@@ -103,6 +123,8 @@
 <div id="formation" class="screen">
   <div class="form-wrap scrollable">
     <h2>部隊編成</h2>
+    <div id="formStage" class="form-row"></div>
+    <div id="myLoadout" class="form-row"></div>
     <div class="form-cols">
       <div id="formAlly" class="form-col ally"></div>
       <div id="formEnemy" class="form-col enemy"></div>
@@ -155,10 +177,12 @@
         <tr><th>Q</th><td>MAIN / SUB 切替</td></tr>
         <tr><th>E</th><td>オプション（グラスホッパー等）</td></tr>
         <tr><th>Tab / マウス中ボタン</th><td>ロックオン</td></tr>
+        <tr><th>Z / X / V</th><td>味方AIへの指示（集合／突撃／援護）</td></tr>
         <tr><th>Esc</th><td>ポーズ（この画面）</td></tr>
         <tr><th>M</th><td>ミュート切替</td></tr>
       </table>
-      <p class="hintline">タッチ端末では画面のスティック／ボタンで同じ操作ができます。</p>
+      <p class="hintline">タッチ端末では画面のスティック／ボタンで同じ操作ができます。左下の「集合／突撃／援護」で味方AIに指示できます。</p>
+      <label class="srow" id="sTouchScaleRow">タッチボタンの大きさ <input id="sTouch" type="range" min="0.8" max="1.4" step="0.05" value="1"><span id="sTouchVal">1.00</span></label>
     </div>
 
     <div class="tabpane" data-pane="cam">
@@ -176,6 +200,7 @@
           <option value="high">高（影2048・ブルーム）</option>
           <option value="mid">中（影1024）</option>
           <option value="low">低（影512・軽量）</option>
+          <option value="mobile">モバイル軽量（スマホ向け）</option>
           <option value="off">最低（影なし）</option>
         </select>
       </label>

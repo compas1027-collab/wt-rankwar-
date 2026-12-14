@@ -16,7 +16,23 @@ export class AIController {
     this.goal = null; this.mode = 'roam';
     this.perch = null; this.perchT = 0;
     this.aimErr = new THREE.Vector3();
+    this.command = null; this.stealthT = 0;
+    this.followOffset = new THREE.Vector3((Math.random() - 0.5) * 5, 0, (Math.random() - 0.5) * 5);
     this.isSniper = ['eaglet', 'lightning', 'ibis'].includes(actor.loadout.main) && actor.loadout.main !== 'lightning';
+  }
+
+  // 味方への指示（集合／突撃／援護）
+  setCommand(key) {
+    this.command = key;
+    this.path = []; this.pi = 0; this.repathT = 0;
+    if (key === 'cover') { this.perch = null; this.perchT = 0; }
+    this.followOffset.set((Math.random() - 0.5) * 5, 0, (Math.random() - 0.5) * 5);
+  }
+
+  nearestEnemy() {
+    let best = null, bd = 1e9;
+    for (const e of this.enemies()) { const d = e.pos.distanceTo(this.a.pos); if (d < bd) { bd = d; best = e; } }
+    return best;
   }
 
   reset() { this.path = []; this.pi = 0; this.target = null; this.seenT = 0; this.perch = null; this.mode = 'roam'; }
@@ -31,9 +47,10 @@ export class AIController {
       const c = e.center(_v);
       const d = eye.distanceTo(c);
       let vis = false;
-      if (d < 120) vis = city.lineOfSight(eye, c) || city.lineOfSight(eye, e.eye(_v2));
-      if (e.bagworm && d > 50) vis = false;
-      const radar = !e.bagworm;
+      // バッグワーム：レーダーに映らず、目視も近距離まで鈍る
+      const stealth = !!e.bagworm;
+      if (d < (stealth ? 26 : 120)) vis = city.lineOfSight(eye, c) || city.lineOfSight(eye, e.eye(_v2));
+      const radar = !stealth && d <= (this.game.radarRange || 70);
       if (!vis && !radar) continue;
       const score = d - (vis ? 45 : 0) + (e === this.target ? -8 : 0) + e.hp * 0.08;
       if (score < bs) { bs = score; best = e; bestVis = vis; }
@@ -60,6 +77,11 @@ export class AIController {
     if (a.dead || g.phase !== 'playing') return;
     this.thinkT -= dt;
     if (this.thinkT <= 0) { this.thinkT = 0.2 + Math.random() * 0.1; this.perceive(); }
+    // バッグワームの相手は見失いやすい
+    if (this.target && this.target.bagworm && !this.targetVisible) {
+      this.stealthT += dt;
+      if (this.stealthT > 1.8) { this.target = null; this.stealthT = 0; }
+    } else this.stealthT = 0;
     const t = this.target && !this.target.dead ? this.target : null;
     let moveTo = null, engage = false;
     const dist = t ? a.pos.distanceTo(t.pos) : 1e9;
@@ -147,18 +169,49 @@ export class AIController {
         }
       }
     } else {
-      // 標的不明：中央へ索敵
+      // 標的不明：中央へ索敵（狙撃手は高所を確保しに行く）
       this.mode = 'roam';
-      if (!this.goal || a.pos.distanceTo(this.goal) < 4) {
-        const nodes = g.city.streetNodes;
-        const n = nodes[(Math.random() * nodes.length) | 0];
-        this.goal = new THREE.Vector3(n.x * 0.6, 0, n.z * 0.6);
+      if (this.isSniper || (this.command === 'cover')) {
+        this.perchT -= dt;
+        if (!this.perch || this.perchT <= 0) { this.perch = this.pickPerch(this.a.pos); this.perchT = 16; }
+        if (this.perch) moveTo = _v2.set(this.perch.x, this.perch.y, this.perch.z);
       }
-      moveTo = this.goal;
+      if (!moveTo) {
+        if (!this.goal || a.pos.distanceTo(this.goal) < 4) {
+          const nodes = g.city.streetNodes;
+          const n = nodes[(Math.random() * nodes.length) | 0];
+          this.goal = new THREE.Vector3(n.x * 0.6, 0, n.z * 0.6);
+        }
+        moveTo = this.goal;
+      }
       a.lockTarget = null;
     }
 
     if (!engage && a.loadout.opt === 'bagworm' && !a.bagworm && a.optCd <= 0 && Math.random() < dt * 0.8) inp.opt = true;
+
+    // ---- 味方への指示（自軍のCPUのみ） ----
+    if (this.command && a.team === 0) {
+      const leader = g.player && !g.player.dead ? g.player : null;
+      if (this.command === 'gather' && leader) {
+        if (!engage) {
+          if (a.pos.distanceTo(leader.pos) > 9) moveTo = _v2.copy(leader.pos).add(this.followOffset).clone();
+          else { moveTo = null; inp.mx = 0; inp.mz = 0; inp.speed = 0; }
+        }
+      } else if (this.command === 'attack') {
+        const foe = t || this.nearestEnemy();
+        if (foe && (!engage || !this.targetVisible)) moveTo = foe.pos;
+      } else if (this.command === 'cover') {
+        if (!engage) {
+          this.perchT -= dt;
+          if (!this.perch || this.perchT <= 0) {
+            this.perch = this.pickPerch(leader ? leader.pos : a.pos);
+            this.perchT = 14;
+          }
+          if (this.perch) moveTo = _v2.set(this.perch.x, this.perch.y, this.perch.z);
+          else if (leader && a.pos.distanceTo(leader.pos) > 14) moveTo = leader.pos.clone();
+        }
+      }
+    }
 
     if (moveTo) this.followPath(moveTo, dt);
     // 向き
@@ -187,13 +240,24 @@ export class AIController {
     const city = this.game.city;
     let best = null, bs = 1e9;
     for (const n of city.nodes) {
-      if (n.kind !== 'roofEdge' && n.kind !== 'window') continue;
-      if (n.kind === 'window' && n.y < 3) continue;
+      if (n.kind !== 'roofEdge' && n.kind !== 'window' && n.kind !== 'roof') continue;
+      if (n.y < 3.8) continue; // 2F以上の高所だけ
       const d = Math.hypot(n.x - targetPos.x, n.z - targetPos.z);
-      if (d < 30 || d > 90) continue;
+      const maxD = this.a.loadout.opt === 'bagworm' || this.isSniper ? 110 : 85;
+      if (d < 22 || d > maxD) continue;
       const self = Math.hypot(n.x - this.a.pos.x, n.z - this.a.pos.z);
-      const s = self + Math.abs(d - 55) * 0.5 + Math.random() * 20;
+      const s = self * 0.8 + Math.abs(d - 55) * 0.45 + Math.random() * 20;
       if (s < bs) { bs = s; best = n; }
+    }
+    // 高所が見つからないときは、いちばん近い建物の窓・屋上を目指す
+    if (!best) {
+      let bd = 1e9;
+      for (const n of city.nodes) {
+        if (n.kind !== 'window' && n.kind !== 'roofEdge' && n.kind !== 'approach') continue;
+        if (n.y < 3.8) continue;
+        const d = Math.hypot(n.x - this.a.pos.x, n.z - this.a.pos.z);
+        if (d < bd) { bd = d; best = n; }
+      }
     }
     return best;
   }

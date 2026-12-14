@@ -1,6 +1,6 @@
 // ===== HUD・操作（キーボード/マウス/タッチ）・画面遷移・設定 =====
 import * as THREE from 'three';
-import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset } from './config.js';
+import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset, STAGES, STAGE_ORDER, COMMANDS, COMMAND_ORDER, LOADOUT_PRESETS } from './config.js';
 import { audio } from './audio.js';
 import { WORLD_HALF, FLOOR_H } from './city.js';
 
@@ -11,7 +11,7 @@ const GUIDE_KEY = 'wt3on3_guide_seen_v1';
 const DEFAULTS = {
   sensitivity: 1.0, adsSensitivity: 0.6, invertY: false, fov: 66, cameraShake: 1.0, lockAssist: true,
   quality: 'high', renderScale: 1.0, autoQuality: true, showFps: false,
-  volume: 0.7, exposure: 1.0, respawn: false, muted: false,
+  volume: 0.7, exposure: 1.0, respawn: false, muted: false, touchScale: 1.0,
 };
 
 export class UI {
@@ -23,7 +23,7 @@ export class UI {
       moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false,
       attack: false, aim: false, shield: false, walk: false, crouch: false,
       jumpPressed: false, dashPressed: false, lockPressed: false, swapPressed: false, optPressed: false,
-      reloadPressed: false, weaponPressed: null,
+      reloadPressed: false, weaponPressed: null, commandPressed: null,
     };
     this.keys = new Set();
     this.isTouch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
@@ -39,18 +39,27 @@ export class UI {
   init(game) {
     this.game = game;
     this.setup = game.defaultSetup('hakuyo');
+    this.setup.stage = 'city_day';
     this._bindScreens();
     this._bindSettings();
     this._bindTouch();
+    this._bindCommands();
     this._bindKeyboard();
     this._bindMouse();
     this._bindGlobal();
     this._buildMinimapBase();
     audio.setMuted(this.settings.muted);
     audio.setVolume(this.settings.volume);
+    this._applyTouchScale();
     this._syncMute();
+    this._syncFullscreenBtn();
     this.checkOrientation();
     this.showScreen('title');
+  }
+
+  _applyTouchScale() {
+    const s = Math.min(1.4, Math.max(0.8, +this.settings.touchScale || 1));
+    document.documentElement.style.setProperty('--btn-scale', String(s));
   }
 
   // ---------- 画面 ----------
@@ -62,6 +71,9 @@ export class UI {
   }
 
   _requestFullscreen() {
+    // タッチ端末だけ自動で全画面にする（PCはボタンで切替）
+    if (!this.isTouch) return;
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
     const el = document.documentElement;
     try {
       const p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen ? el.webkitRequestFullscreen() : null;
@@ -70,15 +82,54 @@ export class UI {
     try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch { /* ignore */ }
   }
 
+  // ワンタップの全画面切替（非対応端末はいったん案内を出す）
+  toggleFullscreen() {
+    const d = document;
+    const cur = d.fullscreenElement || d.webkitFullscreenElement;
+    if (cur) {
+      try { (d.exitFullscreen || d.webkitExitFullscreen).call(d); } catch { /* ignore */ }
+      return false;
+    }
+    const el = d.documentElement;
+    const fn = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+    if (fn) {
+      try {
+        const p = fn.call(el, { navigationUI: 'hide' });
+        if (p && p.catch) p.catch(() => this.toast('全画面にできません。端末の設定をご確認ください。'));
+        try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch { /* ignore */ }
+      } catch { this.toast('全画面にできません。端末の設定をご確認ください。'); }
+      return true;
+    }
+    this.toast('このブラウザは全画面非対応です。Safariなら「共有」→「ホーム画面に追加」でアプリのように全画面起動できます。', 5);
+    return false;
+  }
+
+  _syncFullscreenBtn() {
+    const b = $('bFull');
+    if (!b) return;
+    const on = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    b.textContent = on ? '⤡' : '⛶';
+    b.classList.toggle('on', on);
+    b.title = on ? '全画面を終了' : '全画面にする';
+  }
+
+  toast(text, dur = 3.2) {
+    const el = $('toast');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(this._toastT);
+    this._toastT = setTimeout(() => el.classList.remove('show'), dur * 1000);
+  }
+
   _exitLock() { if (document.pointerLockElement) document.exitPointerLock(); }
 
   _bindScreens() {
     const click = (id, fn) => $(id).addEventListener('click', (e) => { e.preventDefault(); audio.unlock(); audio.play('ui'); fn(); });
     click('btnToFormation', () => { this._requestFullscreen(); this.buildFormation(); this.showScreen('formation'); });
-    click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this._startOrGuide(); });
+    click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this.setup.stage = this.setup.stage || 'city_day'; this._startOrGuide(); });
     click('btnBackTitle', () => this.showScreen('title'));
-    click('btnStart', () => { this._requestFullscreen(); this._startOrGuide(); });
-    click('btnAgain', () => this.startGame());
+    click('btnStart', () => { this._requestFullscreen(); this._startOrGuide(); });    click('btnAgain', () => this.startGame());
     click('btnToForm', () => { this.buildFormation(); this.showScreen('formation'); });
     click('bSettings', () => this.openSettings(true));
     click('btnCloseSettings', () => this.closeSettings());
@@ -87,7 +138,11 @@ export class UI {
     click('btnGuide', () => this.openGuide(false));
     click('btnGuideClose', () => { this.closeGuide(); });
     click('bMute', () => { this.settings.muted = !this.settings.muted; audio.setMuted(this.settings.muted); this._syncMute(); this.saveSettings(); });
+    click('bFull', () => this.toggleFullscreen());
+    click('btnFullTitle', () => this.toggleFullscreen());
     $('sNoGuide').addEventListener('change', (e) => { try { localStorage.setItem(GUIDE_KEY, e.target.checked ? '1' : '0'); } catch { /* ignore */ } });
+    document.addEventListener('fullscreenchange', () => this._syncFullscreenBtn());
+    document.addEventListener('webkitfullscreenchange', () => this._syncFullscreenBtn());
     // タブ
     for (const tab of document.querySelectorAll('#pause .tab')) {
       tab.addEventListener('click', () => {
@@ -115,6 +170,8 @@ export class UI {
       $('sVol').value = S.volume; $('sVolVal').textContent = (+S.volume).toFixed(2);
       $('sExp').value = S.exposure; $('sExpVal').textContent = (+S.exposure).toFixed(2);
       $('sRespawn').checked = S.respawn;
+      if ($('sTouch')) { $('sTouch').value = S.touchScale; $('sTouchVal').textContent = (+S.touchScale).toFixed(2); }
+      if ($('sTouchScaleRow')) $('sTouchScaleRow').style.display = (this.isTouch || true) ? '' : 'none';
       $('fps').style.display = S.showFps ? 'block' : 'none';
       $('perf').style.display = S.showFps ? 'block' : 'none';
       const Q = this.game ? this.game.qcfg : null;
@@ -139,6 +196,7 @@ export class UI {
     on('sVol', 'volume', e => +e.value, () => audio.setVolume(this.settings.volume));
     on('sExp', 'exposure', e => +e.value, () => this.game.applyQuality(this.settings.quality));
     on('sRespawn', 'respawn', e => e.checked, () => { this.game.ruleOptions.respawn = this.settings.respawn; });
+    on('sTouch', 'touchScale', e => +e.value, () => this._applyTouchScale());
   }
 
   openSettings(pause = true) {
@@ -178,7 +236,7 @@ export class UI {
 
   startGame() {
     this.game.ruleOptions.respawn = this.settings.respawn;
-    this.game.startMatch(this.setup);
+    this.game.startMatch(this.setup, { stage: this.setup.stage || 'city_day' });
     this.showScreen(null);
     this._requestLock();
   }
@@ -186,9 +244,20 @@ export class UI {
   _requestLock() {
     if (this.isTouch) return;
     const canvas = this.game.renderer.domElement;
-    if (!document.pointerLockElement && canvas.requestPointerLock) {
-      try { const p = canvas.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(() => { try { canvas.requestPointerLock(); } catch { /* ignore */ } }); } catch { /* ignore */ }
-    }
+    if (document.pointerLockElement || !canvas.requestPointerLock || this._lockPending) return;
+    this._lockPending = true;
+    const release = () => { this._lockPending = false; };
+    const fail = () => {
+      release();
+      // Pointer Lock が使えない環境ではマウス移動で視点を動かすフォールバックへ
+      this.lockFailed = true;
+      document.body.classList.add('nolock');
+    };
+    try {
+      const p = canvas.requestPointerLock({ unadjustedMovement: true });
+      if (p && p.then) p.then(release, fail);
+      else release();
+    } catch { fail(); }
   }
 
   onMatchStart(game) {
@@ -196,27 +265,76 @@ export class UI {
     $('teamNameA').textContent = game.teams[0].name; $('teamNameB').textContent = game.teams[1].name;
     $('teamNameA').style.color = game.teams[0].secondary; $('teamNameB').style.color = game.teams[1].secondary;
     $('killfeed').innerHTML = '';
+    if ($('bailoutFeed')) $('bailoutFeed').innerHTML = '';
+    $('bigMsg').classList.remove('show'); this._msgT = 0;
+    $('flash').classList.remove('show'); this._flashT = 0;
+    $('hitmarker').classList.remove('show'); this._hitT = 0;
     this._cache = {};
     this._buildTeamList(game);
+    this._updateCommandUI(game);
+    if ($('stageTag')) $('stageTag').textContent = game.stage ? game.stage.short : '';
+  }
+
+  // ---------- 味方への指示 ----------
+  _bindCommands() {
+    for (const el of document.querySelectorAll('[data-cmd]')) {
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation(); audio.unlock();
+        if (this.game) this.game.issueCommand(el.dataset.cmd);
+        el.classList.add('down');
+        setTimeout(() => el.classList.remove('down'), 120);
+      });
+    }
+  }
+
+  commandIssued(key) {
+    this._updateCommandUI(this.game);
+    const c = COMMANDS[key];
+    if (c) this.flash(`味方へ「${c.name}」`, 1.4);
+  }
+
+  _updateCommandUI(game) {
+    const cur = game ? game.allyCommand : null;
+    for (const el of document.querySelectorAll('[data-cmd]')) {
+      el.classList.toggle('on', !!cur && el.dataset.cmd === cur);
+    }
+    const label = $('cmdState');
+    if (label) label.textContent = cur ? `指示：${COMMANDS[cur].name}` : '指示：なし';
+  }
+
+  bailoutNotice(victim, killer) {
+    const feed = $('bailoutFeed');
+    if (!feed) return;
+    const el = document.createElement('div');
+    el.className = 'bnote ' + (victim.team === 0 ? 'ally' : 'enemy');
+    const who = victim.isPlayer ? 'あなた' : `${victim.name}隊員`;
+    el.innerHTML = `<b>${who}</b> ベイルアウト！${killer ? `<small>／ ${killer.name} の攻撃</small>` : ''}`;
+    feed.prepend(el);
+    while (feed.children.length > 4) feed.lastChild.remove();
+    setTimeout(() => el.classList.add('out'), 4200);
+    setTimeout(() => el.remove(), 5200);
   }
 
   resetInput() {
     Object.assign(this.input, {
       moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false, attack: false, aim: false, shield: false,
       walk: false, crouch: false, jumpPressed: false, dashPressed: false, lockPressed: false,
-      swapPressed: false, optPressed: false, reloadPressed: false, weaponPressed: null,
+      swapPressed: false, optPressed: false, reloadPressed: false, weaponPressed: null, commandPressed: null,
     });
     this.keys.clear();
   }
 
   // ---------- 編成画面 ----------
   buildFormation() {
+    if (!this.setup.stage) this.setup.stage = 'city_day';
+    this._buildStageRow();
+    this._buildLoadoutRow();
     const mk = (side, team, isAlly) => {
       const root = $(side); root.innerHTML = '';
       const head = document.createElement('div'); head.className = 'form-head';
-      head.innerHTML = `<span class="form-label">${isAlly ? '自軍' : '敵軍'}</span>`;
+      head.innerHTML = `<span class="form-label">${isAlly ? '自軍' : '対戦相手'}</span>`;
       const sel = document.createElement('select'); sel.className = 'preset-sel';
-      for (const k of PRESET_ORDER) sel.add(new Option(PRESETS[k].name + (k === 'ninomiya' ? '風' : ''), k));
+      for (const k of PRESET_ORDER) sel.add(new Option(PRESETS[k].name, k));
       sel.add(new Option('カスタム', 'custom'));
       sel.value = team.custom ? 'custom' : team.key;
       sel.addEventListener('change', () => {
@@ -231,7 +349,7 @@ export class UI {
       head.appendChild(sw);
       root.appendChild(head);
       team.members.forEach((m, i) => {
-        const row = document.createElement('div'); row.className = 'member';
+        const row = document.createElement('div'); row.className = 'member' + (isAlly && i === 0 ? ' me' : '');
         const nm = document.createElement('div'); nm.className = 'mname';
         nm.innerHTML = `<b>${m.name}</b><small>${isAlly && i === 0 ? 'あなた' : 'CPU'}・${m.role || ''}</small>`;
         row.appendChild(nm);
@@ -254,6 +372,52 @@ export class UI {
     };
     mk('formAlly', this.setup.ally, true);
     mk('formEnemy', this.setup.enemy, false);
+  }
+
+  _buildStageRow() {
+    const row = $('formStage');
+    if (!row) return;
+    row.innerHTML = '';
+    const label = document.createElement('span'); label.className = 'form-label'; label.textContent = 'ステージ';
+    row.appendChild(label);
+    const sel = document.createElement('select');
+    sel.id = 'stageSel'; sel.className = 'preset-sel';
+    for (const k of STAGE_ORDER) sel.add(new Option(STAGES[k].name, k));
+    sel.value = this.setup.stage || 'city_day';
+    sel.addEventListener('change', () => { this.setup.stage = sel.value; this._syncStageDesc(); audio.play('ui'); });
+    row.appendChild(sel);
+    const desc = document.createElement('span'); desc.id = 'stageDesc'; desc.className = 'stage-desc';
+    desc.textContent = STAGES[sel.value].desc;
+    row.appendChild(desc);
+  }
+
+  _syncStageDesc() {
+    const d = $('stageDesc');
+    if (d) d.textContent = STAGES[this.setup.stage || 'city_day'].desc;
+  }
+
+  // 自分のトリガー構成（おすすめプリセット＋自由編成）
+  _buildLoadoutRow() {
+    const row = $('myLoadout');
+    if (!row) return;
+    row.innerHTML = '';
+    const me = this.setup.ally.members[0];
+    const label = document.createElement('span'); label.className = 'form-label'; label.textContent = '自分のトリガー';
+    row.appendChild(label);
+    const sel = document.createElement('select'); sel.id = 'loadoutPreset'; sel.className = 'preset-sel';
+    sel.add(new Option('自由編成（下で選択）', ''));
+    for (const p of LOADOUT_PRESETS) sel.add(new Option(p.name, p.key));
+    sel.addEventListener('change', () => {
+      const p = LOADOUT_PRESETS.find(x => x.key === sel.value);
+      if (!p) return;
+      me.main = p.main; me.sub = p.sub; me.opt = p.opt;
+      audio.play('ui');
+      this.buildFormation();
+    });
+    row.appendChild(sel);
+    const now = document.createElement('span'); now.className = 'stage-desc';
+    now.textContent = `${WEAPONS[me.main].name} ／ ${WEAPONS[me.sub].name} ／ ${OPTIONS[me.opt].name}`;
+    row.appendChild(now);
   }
   _memberDesc(m) { return `${WEAPONS[m.main].desc} / ${OPTIONS[m.opt].desc}`; }
 
@@ -387,6 +551,9 @@ export class UI {
           case 'KeyQ': I.swapPressed = true; break;
           case 'KeyE': I.optPressed = true; break;
           case 'Tab': I.lockPressed = true; e.preventDefault(); break;
+          case 'KeyZ': I.commandPressed = 'gather'; break;
+          case 'KeyX': I.commandPressed = 'attack'; break;
+          case 'KeyV': I.commandPressed = 'cover'; break;
           case 'KeyF': I.shield = true; break;
           case 'Escape':
             if ($('pause').classList.contains('show')) this.closeSettings();
@@ -571,13 +738,25 @@ export class UI {
       ctx.closePath(); ctx.stroke();
     }
     const u = W / 150;
+    // レーダー捕捉範囲
+    const radar = game.radarRange || 70;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(120,200,255,0.28)'; ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 5]);
+    ctx.beginPath(); ctx.arc(W / 2, H / 2, radar * k, 0, 7); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
     ctx.fillStyle = 'rgba(120,200,255,0.18)';
     ctx.beginPath(); ctx.moveTo(W / 2, H / 2); ctx.arc(W / 2, H / 2, 40 * u, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55); ctx.closePath(); ctx.fill();
     for (const a of game.actors) {
       if (a.dead) continue;
       const enemy = a.team !== 0;
-      const visible = !enemy || !a.bagworm;
-      if (!visible) continue;
+      const dist = Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z);
+      // 敵はレーダー捕捉範囲内のみ表示。バッグワーム中は映らない
+      const onRadar = !enemy || (!a.bagworm && dist <= radar);
+      if (!onRadar) continue;
+      const spotted = enemy ? game.city.lineOfSight(p.eye(new THREE.Vector3()), a.center(new THREE.Vector3())) : true;
+      ctx.globalAlpha = enemy && !spotted ? 0.55 : 1;
       const [x, z] = toMM(a.pos.x, a.pos.z);
       const indoor = !!game.city.buildingAt(a.pos.x, a.pos.y, a.pos.z);
       ctx.fillStyle = a.isPlayer ? '#ffffff' : enemy ? '#ff4d4d' : '#4fb0ff';
@@ -596,6 +775,7 @@ export class UI {
         ctx.fillStyle = '#ffd36a'; ctx.font = `bold ${8 * u}px sans-serif`; ctx.fillText(fl >= bb.floors ? 'R' : (fl + 1) + 'F', x + 6 * u, z - 5 * u);
       }
       if (game.player && game.player.lockTarget === a) { ctx.strokeStyle = '#ffdd33'; ctx.lineWidth = 2 * u; ctx.strokeRect(x - 7 * u, z - 7 * u, 14 * u, 14 * u); }
+      ctx.globalAlpha = 1;
     }
     ctx.restore();
     ctx.strokeStyle = 'rgba(160,200,255,0.6)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(W / 2, H / 2, W / 2 - 1, 0, 7); ctx.stroke();
@@ -698,5 +878,6 @@ export class UI {
     }
     this._mmT = (this._mmT || 0) - dt;
     if (this._mmT <= 0) { this._mmT = 1 / 30; this._drawMinimap(game); }
+    if (this._lastCmd !== game.allyCommand) { this._lastCmd = game.allyCommand; this._updateCommandUI(game); }
   }
 }

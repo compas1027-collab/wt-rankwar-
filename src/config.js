@@ -121,8 +121,49 @@ export const OPTIONS = {
 };
 export const OPTION_ORDER = ['grasshopper', 'bagworm', 'spider', 'lead'];
 
+// 自分のトリガー構成：おすすめプリセット（自由編成のたたき台）
+export const LOADOUT_PRESETS = [
+  { key: 'balanced', name: 'バランス：弧月＋アステロイド＋GH', main: 'kogetsu', sub: 'asteroid', opt: 'grasshopper' },
+  { key: 'sniper', name: '狙撃：イーグレット＋弧月＋バッグワーム', main: 'eaglet', sub: 'kogetsu', opt: 'bagworm' },
+  { key: 'brawler', name: '近接：スコーピオン＋バイパー＋鉛弾', main: 'scorpion', sub: 'viper', opt: 'lead' },
+  { key: 'gunner', name: '射手：アステロイド＋ハウンド＋スパイダー', main: 'asteroid', sub: 'hound', opt: 'spider' },
+  { key: 'heavy', name: '重火力：アイビス＋メテオラ＋バッグワーム', main: 'ibis', sub: 'meteora', opt: 'bagworm' },
+];
+
 // 見た目のプリセット（未指定のキャラは id から決定的に割り当てる）
 export const DEFAULT_LOOK = { skin: 0xe3bb99, hair: 0x22201f, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' };
+
+// 味方AIへの指示（Z / X / V とタッチボタン）
+export const COMMANDS = {
+  gather: { key: 'gather', name: '集合', short: '集合', keyLabel: 'Z', color: '#5fd0ff',
+    desc: '自分の位置へ呼び寄せ、周囲を警戒させる。' },
+  attack: { key: 'attack', name: '突撃', short: '突撃', keyLabel: 'X', color: '#ff8a5a',
+    desc: '味方が最寄りの敵へ一斉に攻め込む。' },
+  cover: { key: 'cover', name: '援護', short: '援護', keyLabel: 'V', color: '#7dff9a',
+    desc: '高所・物陰から狙撃・警戒。自分は前線へ。' },
+};
+export const COMMAND_ORDER = ['gather', 'attack', 'cover'];
+
+// ステージ（レイアウト＋環境）
+export const STAGES = {
+  city_day: {
+    key: 'city_day', name: '市街地（昼）', layout: 'city', env: 'day', short: '市街地・昼',
+    desc: '28棟の市街地。1F屋内侵入・屋上狙撃・壁破壊。',
+  },
+  city_night: {
+    key: 'city_night', name: '市街地（夜・ライトアップ）', layout: 'city', env: 'night', short: '市街地・夜',
+    desc: '夜の市街地。ネオンと窓明かり。暗さで遠距離の視認が難しい。',
+  },
+  riverbed: {
+    key: 'riverbed', name: '河川敷（橋・遮蔽物）', layout: 'river', env: 'dusk', short: '河川敷',
+    desc: '開けた視界の河川敷。橋が要所。土嚢・コンテナの遮蔽物が多い。',
+  },
+  city_fog: {
+    key: 'city_fog', name: '市街地（霧・雪）', layout: 'city', env: 'fog', short: '市街地・霧雪',
+    desc: '霧と雪で視界制限。接近戦とレーダーが効く。',
+  },
+};
+export const STAGE_ORDER = ['city_day', 'city_night', 'riverbed', 'city_fog'];
 
 export const PRESETS = {
   hakuyo: {
@@ -141,8 +182,26 @@ export const PRESETS = {
       { name: '夜見 蒼', role: '銃手', main: 'lightning', sub: 'raygust', opt: 'grasshopper', look: { skin: 0xe2b795, hair: 0x232833, hairStyle: 0, height: 1.03, build: 1.04, gender: 'm' } },
     ],
   },
+  // 近接・旋空（弧月）＋狙撃軸。接敵したら一気に詰めてくる
+  ikoma: {
+    key: 'ikoma', name: '生駒隊', primary: '#f5f3ea', secondary: '#e0642a', emblem: 'star',
+    members: [
+      { name: '生駒 達人', role: '攻撃手（旋空）', main: 'kogetsu', sub: 'scorpion', opt: 'grasshopper', look: { skin: 0xd8a982, hair: 0x2a1f16, hairStyle: 1, height: 1.04, build: 1.05, gender: 'm' } },
+      { name: '隠岐 孝二', role: '射手', main: 'asteroid', sub: 'hound', opt: 'bagworm', look: { skin: 0xe7c4a3, hair: 0x1b2320, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
+      { name: '水上 敏志', role: '狙撃手', main: 'eaglet', sub: 'lightning', opt: 'bagworm', look: { skin: 0xe9c6a9, hair: 0x3b342d, hairStyle: 2, height: 0.98, build: 0.94, gender: 'm' } },
+    ],
+  },
+  // 機動力・スパイダー／グラスホッパー軸。屋上とワイヤーで翻弄する
+  tamakoma2: {
+    key: 'tamakoma2', name: '玉狛第2', primary: '#f7f9ff', secondary: '#25c46a', emblem: 'hawk',
+    members: [
+      { name: '空閑 遊真', role: '攻撃手', main: 'kogetsu', sub: 'scorpion', opt: 'grasshopper', look: { skin: 0xf3d7bb, hair: 0xe8eef5, hairStyle: 0, height: 0.96, build: 0.92, gender: 'm' } },
+      { name: '三雲 修', role: '射手（戦術）', main: 'asteroid', sub: 'viper', opt: 'spider', look: { skin: 0xe8c3a2, hair: 0x232a36, hairStyle: 1, height: 1.0, build: 0.98, gender: 'm' } },
+      { name: '雨取 千佳', role: '射手（重火力）', main: 'hound', sub: 'meteora', opt: 'bagworm', look: { skin: 0xf6dcc4, hair: 0x5a3a2a, hairStyle: 2, height: 0.94, build: 0.9, gender: 'f' } },
+    ],
+  },
 };
-export const PRESET_ORDER = ['hakuyo', 'ninomiya'];
+export const PRESET_ORDER = ['hakuyo', 'ninomiya', 'ikoma', 'tamakoma2'];
 
 export function clonePreset(key) {
   const p = PRESETS[key];

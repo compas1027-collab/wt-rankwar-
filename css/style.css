@@ -9,6 +9,7 @@
   --ui: rgba(10, 16, 28, 0.62);
   --line: rgba(140, 200, 255, 0.35);
   --glow: #8fe0ff;
+  --btn-scale: 1;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
@@ -39,6 +40,7 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 #timer { font-size: 22px; font-variant-numeric: tabular-nums; padding: 0 10px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); letter-spacing: 1px; }
 #timer.warn { color: #ffcc44; animation: pulse 1s infinite; }
 @keyframes pulse { 50% { opacity: 0.55; } }
+#stageTag { font-size: 10px; color: #9fd8ff; letter-spacing: 1px; padding-left: 8px; border-left: 1px solid var(--line); white-space: nowrap; }
 
 #teamList { position: absolute; top: calc(8px + var(--st)); left: calc(8px + var(--sl)); width: 168px; display: flex; flex-direction: column; gap: 2px; }
 .tl { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto 3px; column-gap: 4px; background: var(--ui); padding: 2px 6px 3px; border-left: 3px solid var(--ally); font-size: 10.5px; border-radius: 3px; }
@@ -52,6 +54,15 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 .tl.enemy:nth-of-type(4) { margin-top: 4px; }
 
 #killfeed { position: absolute; top: calc(160px + var(--st)); right: calc(10px + var(--sr)); display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+
+/* ベイルアウト通知 */
+#bailoutFeed { position: absolute; top: calc(150px + var(--st)); left: calc(8px + var(--sl)); width: 268px; display: flex; flex-direction: column; gap: 4px; }
+.bnote { background: linear-gradient(90deg, rgba(20, 40, 70, 0.9), rgba(10, 18, 32, 0.7)); border-left: 3px solid var(--ally); border-radius: 4px; padding: 4px 8px; font-size: 12px; color: #dff0ff; transition: opacity .8s, transform .3s; animation: bnoteIn .25s ease-out; line-height: 1.35; white-space: normal; }
+.bnote.enemy { border-left-color: var(--enemy); }
+.bnote b { color: #fff; }
+.bnote small { color: #9fc0e0; font-size: 10px; }
+.bnote.out { opacity: 0; transform: translateX(-8px); }
+@keyframes bnoteIn { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
 .kf { background: var(--ui); padding: 3px 8px; font-size: 11.5px; border-radius: 4px; border: 1px solid var(--line); transition: opacity 1s; white-space: nowrap; }
 .kf.fade { opacity: 0; }
 .kf .ally { color: var(--ally); font-weight: 700; } .kf .enemy { color: var(--enemy); font-weight: 700; }
@@ -142,9 +153,10 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
   border: 2px solid rgba(160, 220, 255, 0.55); background: radial-gradient(circle at 40% 35%, rgba(60, 100, 150, 0.55), rgba(10, 20, 40, 0.6));
   color: #e8f6ff; font-size: 11px; font-weight: 700; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15;
   box-shadow: 0 0 10px rgba(0, 0, 0, 0.4); padding: 0;
+  transform: scale(var(--btn-scale, 1));
 }
 .btn .sm { font-size: 8px; color: #a8c4e0; }
-.btn.down { transform: scale(0.92); background: radial-gradient(circle, rgba(143, 224, 255, 0.6), rgba(40, 80, 120, 0.6)); }
+.btn.down { transform: scale(calc(var(--btn-scale, 1) * 0.92)); background: radial-gradient(circle, rgba(143, 224, 255, 0.6), rgba(40, 80, 120, 0.6)); }
 .btn.on { border-color: #ffdd33; box-shadow: 0 0 12px rgba(255, 221, 51, 0.6); }
 .btn.cd { opacity: 0.5; }
 .btn.big { width: 96px; height: 96px; font-size: 15px; border-color: rgba(255, 150, 120, 0.8); background: radial-gradient(circle at 40% 35%, rgba(170, 70, 60, 0.6), rgba(50, 10, 10, 0.6)); }
@@ -155,9 +167,23 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 #bSwap { right: calc(212px + var(--sr)); bottom: calc(22px + var(--sb)); width: 58px; height: 58px; }
 #bLock { right: calc(104px + var(--sr)); bottom: calc(176px + var(--sb)); width: 54px; height: 54px; border-color: rgba(255, 221, 51, 0.7); }
 #bDash { z-index: 5; left: calc(22px + var(--sl)); bottom: calc(170px + var(--sb)); width: 62px; height: 62px; border-color: rgba(255, 200, 100, 0.7); }
-#keyHelp { display: none; position: absolute; left: 50%; bottom: calc(118px + var(--sb)); transform: translateX(-50%); font-size: 10.5px; color: rgba(220, 235, 255, 0.55); white-space: nowrap; }
-body:not(.touch) #controls, body:not(.touch) #bDash, body:not(.touch) #stickZone .hint { display: none; }
+#keyHelp { display: none; position: absolute; left: 50%; bottom: calc(118px + var(--sb)); transform: translateX(-50%); font-size: 10.5px; color: rgba(220, 235, 255, 0.55); white-space: normal; text-align: center; line-height: 1.5; max-width: 76vw; text-shadow: 0 1px 2px #000; }
+body:not(.touch) #controls, body:not(.touch) #bDash, body:not(.touch) #stickZone .hint, body:not(.touch) #cmdPad { display: none; }
 body:not(.touch) #keyHelp { display: block; }
+
+/* 味方への指示パッド */
+#cmdPad { position: absolute; left: calc(14px + var(--sl)); bottom: calc(250px + var(--sb)); z-index: 5; pointer-events: auto; transform: scale(var(--btn-scale, 1)); transform-origin: left bottom; }
+#cmdState { font-size: 10px; color: #9fd8ff; text-shadow: 0 0 3px #000; margin-bottom: 3px; }
+.cmd-btns { display: flex; gap: 5px; }
+.cbtn { width: 50px; height: 40px; border-radius: 9px; border: 1px solid rgba(140, 200, 255, 0.45); background: rgba(10, 20, 36, 0.72); color: #dff0ff; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; padding: 0; }
+.cbtn b { font-size: 12px; }
+.cbtn small { font-size: 8px; color: #8fb0d0; }
+.cbtn.down { background: rgba(80, 150, 230, 0.7); }
+.cbtn.on { border-color: #ffdd33; box-shadow: 0 0 10px rgba(255, 221, 51, 0.5); color: #fff; }
+
+/* トースト（全画面案内など） */
+#toast { position: fixed; left: 50%; top: calc(14px + var(--st)); transform: translate(-50%, -12px); z-index: 95; max-width: min(560px, 92vw); padding: 8px 14px; font-size: 12.5px; line-height: 1.5; color: #eaf5ff; background: rgba(10, 22, 40, 0.94); border: 1px solid var(--line); border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; text-align: center; }
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* ---------- 画面 ---------- */
 .screen { position: fixed; inset: 0; display: none; z-index: 30; align-items: center; justify-content: center; padding: calc(10px + var(--st)) calc(14px + var(--sr)) calc(10px + var(--sb)) calc(14px + var(--sl)); background: radial-gradient(ellipse at 50% 30%, rgba(20, 30, 60, 0.35), rgba(5, 8, 16, 0.85)); }
@@ -179,6 +205,10 @@ h1 span { color: #8fe0ff; }
 
 h2 { margin: 0 0 8px; text-align: center; letter-spacing: 3px; }
 .form-wrap { width: min(980px, 100%); background: rgba(8, 12, 24, 0.82); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.form-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 2px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); margin-bottom: 6px; }
+.form-row .form-label { color: #8fe0ff; font-size: 12.5px; min-width: 96px; }
+.stage-desc { font-size: 11px; color: #8fa0ba; line-height: 1.4; flex: 1; min-width: 180px; }
+.member.me { background: rgba(80, 140, 255, 0.1); border-radius: 6px; box-shadow: inset 2px 0 0 #ffdd33; padding-left: 6px; }
 .form-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .form-col { background: rgba(255, 255, 255, 0.03); border-radius: 8px; padding: 8px; border-top: 3px solid var(--ally); }
 .form-col.enemy { border-top-color: var(--enemy); }
@@ -256,6 +286,10 @@ select { font-family: inherit; font-size: 13px; color: #e8f1ff; background: #162
   #minimap { width: 118px; height: 118px; }
   #topBtns, #fps { right: calc(136px + var(--sr)); }
   #killfeed { top: calc(132px + var(--st)); }
+  #bailoutFeed { top: calc(126px + var(--st)); width: 200px; }
+  .bnote { font-size: 10.5px; padding: 2px 6px; }
+  #cmdPad { bottom: calc(206px + var(--sb)); }
+  .cbtn { width: 44px; height: 34px; }
   .btn.big { width: 84px; height: 84px; }
   #bShield { bottom: calc(122px + var(--sb)); }
   #bLock { bottom: calc(160px + var(--sb)); }
