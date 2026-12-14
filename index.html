@@ -181,7 +181,7 @@
         <tr><th>Esc</th><td>ポーズ（この画面）</td></tr>
         <tr><th>M</th><td>ミュート切替</td></tr>
       </table>
-      <p class="hintline">タッチ端末では画面のスティック／ボタンで同じ操作ができます。左下の「集合／突撃／援護」で味方AIに指示できます。</p>
+      <p class="hintline">タッチ端末では画面のスティック／ボタンで同じ操作ができます。画面の何もない所をトンと叩いても射撃できます。左下の「集合／突撃／援護」で味方AIに指示できます。</p>
       <label class="srow" id="sTouchScaleRow">タッチボタンの大きさ <input id="sTouch" type="range" min="0.8" max="1.4" step="0.05" value="1"><span id="sTouchVal">1.00</span></label>
     </div>
 
@@ -205,8 +205,9 @@
         </select>
       </label>
       <label class="srow">解像度スケール <input id="sRenderScale" type="range" min="0.5" max="1.5" step="0.05" value="1"><span id="sRenderScaleVal">1.00</span></label>
-      <label class="srow">重いとき自動で画質を下げる <input id="sAutoQ" type="checkbox" checked></label>
+      <label class="srow">重いとき自動で画質を下げる <input id="sAutoQ" type="checkbox"></label>
       <label class="srow">FPS表示 <input id="sFps" type="checkbox"></label>
+      <p class="hintline">画質はここで選んだものが維持されます（自動では下がりません）。上のチェックを入れたときだけ、重い場合に一段ずつ下げます。</p>
       <p class="hintline" id="vidInfo"></p>
     </div>
 

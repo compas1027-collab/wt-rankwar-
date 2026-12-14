@@ -8,7 +8,8 @@ import { WeaponSystem } from './weapons.js';
 import { AIController } from './ai.js';
 import { PostFX } from './postfx.js';
 
-const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+const _pivot = new THREE.Vector3(), _back = new THREE.Vector3();
 const _trionC = new THREE.Color(0.45, 1.5, 2.2);
 
 // 雪粒の丸いテクスチャ（外部画像なし）
@@ -48,7 +49,7 @@ export class Game {
     this.qcfg = QUALITY[this.quality] || QUALITY.high;
     const r = this.renderer = new THREE.WebGLRenderer({
       canvas, antialias: false, powerPreference: 'high-performance',
-      desynchronized: true, stencil: false, alpha: false, depth: true,
+      stencil: false, alpha: false, depth: true,
     });
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.12;
@@ -126,7 +127,8 @@ export class Game {
     if (this.post.params) this.post.params.exposure = (S.exposure || 1.0) * (this.envExposure || 1);
     this.renderer.toneMappingExposure = 1.12 * (S.exposure || 1.0) * (this.envExposure || 1);
     for (let i = 0; i < this.roomLights.length; i++) this.roomLights[i].visible = i < (Q.pLight || 0);
-    if (!silent) this.resize(); else this.resize();
+    void silent;
+    this.resize();
   }
 
   resize() {
@@ -358,6 +360,8 @@ export class Game {
     this.ui.onMatchStart(this);
     if (skipCountdown) { this.phase = 'playing'; this.countdown = 0; }
     else { this.phase = 'countdown'; this.countdown = RULES.countdown + 0.99; this._lastCount = -1; }
+    // 初回発砲・武器切替・斬撃・シェーダコンパイルで起きる引っかかりを試合前につぶす
+    this.prewarm();
   }
 
   // ---------- 判定コールバック ----------
@@ -584,8 +588,10 @@ export class Game {
     if (I.walk) inp.speed = Math.min(inp.speed, BODY.walk);
     if (p.crouch) inp.speed *= BODY.crouchMul;
     if (p.ads) inp.speed *= 0.72;
-    inp.attack = I.attack;
+    // タップ（保持されている押下）はこのステップで必ず1回使う
+    inp.attack = I.attack || I.attackLatch; I.attackLatch = false;
     inp.shield = I.shield;
+    if (I.aimLatch) { I.aimLatch = false; p.anim.aimT = Math.max(p.anim.aimT, 0.35); }
     inp.jump = I.jumpPressed; I.jumpPressed = false;
     inp.dash = I.dashPressed; I.dashPressed = false;
     inp.opt = I.optPressed; I.optPressed = false;
@@ -595,7 +601,7 @@ export class Game {
     // 照準
     p.aimYaw = this.camYaw; p.aimPitch = this.camPitch;
     if (lt && !lt.dead) {
-      const c = lt.center(new THREE.Vector3());
+      const c = lt.center(_v4);
       const w = p.weapon;
       if (w.speed && !w.homing && !w.curve) c.addScaledVector(lt.vel, p.pos.distanceTo(lt.pos) / w.speed * 0.9);
       p.aimPoint.copy(c);
@@ -710,9 +716,9 @@ export class Game {
     let sh = 0.62;
     const hs = this.city.raycast(head, right, sh + 0.25);
     if (hs) sh = Math.max(0, hs.t - 0.25);
-    const pivot = head.clone().addScaledVector(right, sh);
+    const pivot = _pivot.copy(head).addScaledVector(right, sh);
     const fwd = _v3.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
-    const back = fwd.clone().negate();
+    const back = _back.copy(fwd).negate();
     const ads = this.player && this.player.ads;
     const wantDist = this.player && this.player.crouch ? this.camDist * 0.82 : ads ? this.camDist * 0.72 : this.camDist;
     let dist = wantDist;
@@ -763,11 +769,15 @@ export class Game {
     if (this._lightT <= 0) {
       this._lightT = 0.5;
       if (this.roomLights[0] && this.roomLights[0].visible) {
-        const spots = this.city.lightSpots.map(s => ({ s, d: (s.x - c.x) ** 2 + (s.y - c.y) ** 2 * 4 + (s.z - c.z) ** 2 })).sort((a, b) => a.d - b.d);
-        for (let i = 0; i < this.roomLights.length; i++) {
-          const sp = spots[i];
-          const l = this.roomLights[i];
-          if (sp && sp.d < 60 * 60) { l.position.set(sp.s.x, sp.s.y, sp.s.z); l.intensity = sp.d < 400 ? 34 : 20; }
+        const spots = this.city.lightSpots, n = spots.length;
+        let d = this._spotD;
+        if (!d || d.length !== n) d = this._spotD = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const s = spots[i]; d[i] = (s.x - c.x) ** 2 + (s.y - c.y) ** 2 * 4 + (s.z - c.z) ** 2; }
+        for (let k = 0; k < this.roomLights.length; k++) {
+          const l = this.roomLights[k];
+          let bi = -1, bd = 60 * 60;
+          for (let i = 0; i < n; i++) if (d[i] >= 0 && d[i] < bd) { bd = d[i]; bi = i; }
+          if (bi >= 0) { d[bi] = -1; const s = spots[bi]; l.position.set(s.x, s.y, s.z); l.intensity = bd < 400 ? 34 : 20; }
           else l.intensity = 0;
         }
       }
@@ -813,6 +823,7 @@ export class Game {
     if (this.player && !this.player.dead && this.phase !== 'result') this._playerControl(h);
     else {
       const I = this.ui.input; I.lookDX = 0; I.lookDY = 0;
+      I.attackLatch = false; I.aimLatch = false;
       if (this.player) { const inp = this.player.input; inp.attack = false; inp.shield = false; inp.mx = inp.mz = 0; inp.jump = inp.dash = inp.opt = false; inp.speed = 0; }
     }
     if (this.player && (!active || this.player.dead)) {
@@ -887,10 +898,11 @@ export class Game {
     this._lastUpd = t1 - t0; this._lastRen = performance.now() - t1;
   }
 
-  // 重いときに画質を自動で落とす（操作感は維持）
+  // 重いときに画質を自動で落とす（設定で明示的にONにしたときだけ動く）
+  // 既定はOFF。勝手に見た目・解像度は下がらない
   _autoQuality(dt) {
     const S = this.ui.settings;
-    if (!S.autoQuality) return;
+    if (S.autoQuality !== true) return;
     const A = this._autoQ;
     A.cool -= 0.5;
     if (A.cool > 0) return;
@@ -900,10 +912,28 @@ export class Game {
         const next = QUALITY_ORDER[i + 1];
         this.applyQuality(next);
         this.qualityAuto = next;
-        this.ui.flash(`負荷が高いため画質を「${next === 'high' ? '高' : next === 'mid' ? '中' : next === 'low' ? '低' : '最低'}」に下げました`, 2.4);
+        this.ui.flash(`設定どおり画質を「${next === 'high' ? '高' : next === 'mid' ? '中' : next === 'low' ? '低' : '最低'}」に下げました（設定でオフにできます）`, 2.8);
         A.cool = 4;
       }
     }
     void dt;
+  }
+
+  // 試合開始時に、初回発砲・武器切替・斬撃などで起きる生成／シェーダコンパイルのもたつきを先につぶす
+  prewarm() {
+    const p = this.player;
+    if (p) {
+      // プレイヤは全武器を切り替えられるので、モデルを先に作っておく
+      if (p.preloadWeapons) {
+        const keys = [];
+        for (const k in WEAPONS) if (k !== p.loadout.main && k !== p.loadout.sub) keys.push(k);
+        p.preloadWeapons(keys);
+      }
+      p.slot = 'sub'; p._shownWeapon = null; p._equipVisual();
+      p.slot = 'main'; p._shownWeapon = null; p._equipVisual();
+    }
+    this.weapons.prewarm();
+    // 全マテリアルのプログラムを先にコンパイル（初回描画のカクつき対策）
+    try { this.renderer.compile(this.scene, this.camera); } catch (e) { console.warn('prewarm compile skipped', e); }
   }
 }

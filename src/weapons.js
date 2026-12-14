@@ -3,10 +3,16 @@ import * as THREE from 'three';
 import { WEAPONS, OPTIONS, BODY } from './config.js';
 import { audio } from './audio.js';
 
-const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 const _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 const _c = new THREE.Color();
+
+function markRange(attr, count) {
+  if (attr.clearUpdateRanges) attr.clearUpdateRanges();
+  if (attr.addUpdateRange) attr.addUpdateRange(0, count);
+  attr.needsUpdate = true;
+}
 
 // ---------- パーティクル（Points + シェーダー） ----------
 class Particles {
@@ -70,7 +76,14 @@ class Particles {
       i++;
     }
     this.points.geometry.setDrawRange(0, this.n);
-    this.aPos.needsUpdate = true; this.aCol.needsUpdate = true; this.aSize.needsUpdate = true; this.aAlpha.needsUpdate = true;
+    // 使っている範囲だけGPUへ送る（使っていないときはアップロードしない）
+    this.points.visible = this.n > 0;
+    if (this.n > 0) {
+      markRange(this.aPos, this.n * 3);
+      markRange(this.aCol, this.n * 3);
+      markRange(this.aSize, this.n);
+      markRange(this.aAlpha, this.n);
+    }
   }
 }
 
@@ -550,11 +563,7 @@ export class WeaponSystem {
 
   _slashFx(a, w, step) {
     const s = this.slashes.find(x => x.t <= 0) || this.slashes[0];
-    if (!this.slashGeos[w.key]) {
-      const arc = THREE.MathUtils.degToRad(w.arc);
-      this.slashGeos[w.key] = new THREE.RingGeometry(w.range * 0.35, w.range + 0.2, 28, 1, Math.PI / 2 - arc / 2, arc).rotateX(-Math.PI / 2);
-    }
-    s.mesh.geometry = this.slashGeos[w.key];
+    s.mesh.geometry = this._slashGeo(w);
     s.t = s.dur = w.key === 'scorpion' ? 0.14 : 0.24;
     s.mesh.position.set(a.pos.x, a.pos.y + 1.15, a.pos.z);
     s.mesh.rotation.set(0, a.yaw, 0);
@@ -567,6 +576,26 @@ export class WeaponSystem {
       const ang = a.yaw + (Math.random() - 0.5) * THREE.MathUtils.degToRad(w.arc);
       const r = w.range * (0.6 + Math.random() * 0.4);
       this.particles.emit(a.pos.x - Math.sin(ang) * r, a.pos.y + 1.0 + Math.random() * 0.4, a.pos.z - Math.cos(ang) * r, f.x, 0.5, f.z, _c.set(w.color).multiplyScalar(1.5), 0.3, 0.2, 0, 2);
+    }
+  }
+
+  _slashGeo(w) {
+    let g = this.slashGeos[w.key];
+    if (!g) {
+      const arc = THREE.MathUtils.degToRad(w.arc);
+      g = this.slashGeos[w.key] = new THREE.RingGeometry(w.range * 0.35, w.range + 0.2, 28, 1, Math.PI / 2 - arc / 2, arc).rotateX(-Math.PI / 2);
+    }
+    return g;
+  }
+
+  // 初回の斬撃・爆発・ビームで起きるジオメトリ生成／コンパイルの引っかかりを先につぶす
+  prewarm() {
+    for (const k in WEAPONS) if (WEAPONS[k].kind === 'melee') this._slashGeo(WEAPONS[k]);
+    // パーティクル・弾・ビーム・爆発のバッファは生成済み。一度だけ描画しておく
+    if (this.particles.n === 0) {
+      _c.setRGB(1, 1, 1);
+      this.particles.emit(0, -50, 0, 0, 0, 0, _c, 0.01, 0.01, 0, 0, 0);
+      this.particles.update(0.02);
     }
   }
 
@@ -623,15 +652,22 @@ export class WeaponSystem {
     for (const w of this.wires) {
       this.wirePos[wi++] = w.a.x; this.wirePos[wi++] = w.a.y; this.wirePos[wi++] = w.a.z;
       this.wirePos[wi++] = w.b.x; this.wirePos[wi++] = w.b.y; this.wirePos[wi++] = w.b.z;
+      // 判定用の簡易AABB（全ワイヤーと全キャラの総当たりを避ける）
+      w.minX = Math.min(w.a.x, w.b.x) - 0.8; w.maxX = Math.max(w.a.x, w.b.x) + 0.8;
+      w.minY = Math.min(w.a.y, w.b.y) - 1.4; w.maxY = Math.max(w.a.y, w.b.y) + 2.2;
+      w.minZ = Math.min(w.a.z, w.b.z) - 0.8; w.maxZ = Math.max(w.a.z, w.b.z) + 0.8;
     }
     this.wireLines.geometry.setDrawRange(0, this.wires.length * 2);
-    this.wireAttr.needsUpdate = true;
+    this.wireLines.visible = this.wires.length > 0;
+    if (this.wires.length) markRange(this.wireAttr, this.wires.length * 6);
     // ワイヤーに掛かった敵を減速
     if (this.wires.length) for (const a of this.actors) {
       if (a.dead) continue;
       for (const w of this.wires) {
         if (w.team === a.team) continue;
-        if (segDist(a.pos, w.a, w.b) < 0.55) {
+        const p = a.pos;
+        if (p.x < w.minX || p.x > w.maxX || p.z < w.minZ || p.z > w.maxZ || p.y < w.minY || p.y > w.maxY) continue;
+        if (segDist(p, w.a, w.b) < 0.55) {
           if (a.slowT <= 0) { audio.play('wire', a.pos, 0.6); this.particles.burst(a.center(_v1), 8, _c.setRGB(1.5, 1.7, 2), 2, 0.4, 0.15); }
           a.slowT = 2.2; break;
         }
@@ -672,7 +708,7 @@ export class WeaponSystem {
       const segLen = seg.length();
       let removed = false;
       if (segLen > 1e-5) {
-        const dir = seg.clone().divideScalar(segLen);
+        const dir = _v4.copy(seg).divideScalar(segLen);
         const wh = city.raycast(prev, dir, segLen);
         const ah = this.rayActors(prev, dir, wh ? wh.t : segLen, p.owner, 0.42 + p.size);
         if (ah) {

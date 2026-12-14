@@ -287,10 +287,22 @@ export class Actor {
     this._equipVisual();
   }
 
+  // 武器モデルを事前に作っておく（切替時の生成でフレームが落ちないように）
+  preloadWeapons(keys) {
+    for (const k of keys) {
+      if (!k || this.weaponModels[k]) continue;
+      const m = makeWeaponModel(k);
+      m.visible = false;
+      this.J.weapon.add(m);
+      this.weaponModels[k] = m;
+    }
+  }
+
   // ---------- アニメーション ----------
   animate(dt, time, alpha = 1) {
     if (this.dead) { this.model.visible = false; return; }
-    this.model.visible = true;
+    // 画面外・遠距離のキャラは姿勢計算（IK）を省く。位置と向きだけ合わせる
+    if (!this.isPlayer && !this.model.visible) return;
     this._equipVisual();
     const J = this.J, A = this.anim;
     const w = this.weapon;
@@ -312,26 +324,30 @@ export class Actor {
     }
 
     const sp = Math.hypot(this.vel.x, this.vel.z);
-    const aimTarget = (A.aimT > 0 ? 1 : 0);
-    this.human.updatePose(dt, {
-      speed: sp, onGround: this.onGround, velY: this.vel.y,
-      crouch: this.crouch ? 1 : 0, aim: Math.max(aimTarget, this.ads ? 1 : 0),
-      pitch: this.aimPitch, recoil: A.recoil, hitT: A.hitT,
-      reloadT: this.reloadDur > 0 ? (1 - this.reloadT / this.reloadDur) : 0,
-      reloadK: this.reloadDur > 0 ? 1 : 0,
-      slashT: A.slashT, slashDur: A.slashDur, slashStep: A.slashStep,
-      dashT: this.dashT, landK: A.landK, melee: w.kind === 'melee',
-      guard: this.shieldOn, time,
-    });
+    const far = this.human.lod >= 2;
+    if (!far) {
+      const aimTarget = (A.aimT > 0 ? 1 : 0);
+      this.human.updatePose(dt, {
+        speed: sp, onGround: this.onGround, velY: this.vel.y,
+        crouch: this.crouch ? 1 : 0, aim: Math.max(aimTarget, this.ads ? 1 : 0),
+        pitch: this.aimPitch, recoil: A.recoil, hitT: A.hitT,
+        reloadT: this.reloadDur > 0 ? (1 - this.reloadT / this.reloadDur) : 0,
+        reloadK: this.reloadDur > 0 ? 1 : 0,
+        slashT: A.slashT, slashDur: A.slashDur, slashStep: A.slashStep,
+        dashT: this.dashT, landK: A.landK, melee: w.kind === 'melee',
+        guard: this.shieldOn, time,
+      });
+    }
 
     // シールド
-    this.shieldMesh.visible = this.shieldOn;
-    if (this.shieldOn) {
+    this.shieldMesh.visible = this.shieldOn && !far;
+    if (this.shieldOn && !far) {
       const pulse = 0.95 + Math.sin(time * 10) * 0.05;
       this.shieldMesh.scale.setScalar(pulse * (w.key === 'raygust' ? 1.35 : 1));
       this.shieldMesh.position.y = 1.15 - this.aimPitch * 0.4;
       this.shieldMesh.material.opacity = 0.2 + Math.max(0, this.shieldHP / BODY.shieldHP) * 0.25;
     }
+    if (far) return;
     // キューブの回転
     const wm = this.weaponModels[this.weaponKey];
     if (wm) {

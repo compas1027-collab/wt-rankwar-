@@ -7,21 +7,29 @@ import { WORLD_HALF, FLOOR_H } from './city.js';
 const $ = (id) => document.getElementById(id);
 const SETTINGS_KEY = 'wt3on3_settings_v2';
 const GUIDE_KEY = 'wt3on3_guide_seen_v1';
+// 保存形式の版。v3 で「重いとき自動で画質を下げる」を初期OFFにした
+const SETTINGS_VERSION = 3;
 
 const DEFAULTS = {
   sensitivity: 1.0, adsSensitivity: 0.6, invertY: false, fov: 66, cameraShake: 1.0, lockAssist: true,
-  quality: 'high', renderScale: 1.0, autoQuality: true, showFps: false,
+  // 画質は勝手に下げない。下げるのは設定で本人が選んだときだけ
+  quality: 'high', renderScale: 1.0, autoQuality: false, showFps: false,
   volume: 0.7, exposure: 1.0, respawn: false, muted: false, touchScale: 1.0,
+  _v: SETTINGS_VERSION,
 };
 
 export class UI {
   constructor() {
     let saved = {};
-    try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch { saved = {}; }
-    this.settings = { ...DEFAULTS, ...saved };
+    try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {}; } catch { saved = {}; }
+    // 旧版の保存値で意図せず画質が落ちないよう、移行時に自動画質低下を切る
+    if ((+saved._v || 0) < SETTINGS_VERSION) { saved.autoQuality = false; saved._v = SETTINGS_VERSION; }
+    this.settings = { ...DEFAULTS, ...saved, _v: SETTINGS_VERSION };
     this.input = {
       moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false,
       attack: false, aim: false, shield: false, walk: false, crouch: false,
+      // attackLatch: 連打・コマ落ち時でも1発は必ず出るように押下を保持する
+      attackLatch: false, aimLatch: false,
       jumpPressed: false, dashPressed: false, lockPressed: false, swapPressed: false, optPressed: false,
       reloadPressed: false, weaponPressed: null, commandPressed: null,
     };
@@ -175,7 +183,8 @@ export class UI {
       $('fps').style.display = S.showFps ? 'block' : 'none';
       $('perf').style.display = S.showFps ? 'block' : 'none';
       const Q = this.game ? this.game.qcfg : null;
-      $('vidInfo').textContent = this.game ? `現在: ${this.game.quality} / 描画倍率 ${this.game.pixelRatio.toFixed(2)}x / 影 ${Q.shadow || 'なし'}px` : '';
+      const auto = S.autoQuality ? 'オン' : 'オフ（画質を維持）';
+      $('vidInfo').textContent = this.game ? `現在: ${this.game.quality} / 描画倍率 ${this.game.pixelRatio.toFixed(2)}x / 影 ${Q.shadow || 'なし'}px / 自動低下: ${auto}` : '';
     };
     this._syncSettings = sync;
     const on = (id, key, fn, after) => {
@@ -318,7 +327,8 @@ export class UI {
   resetInput() {
     Object.assign(this.input, {
       moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false, attack: false, aim: false, shield: false,
-      walk: false, crouch: false, jumpPressed: false, dashPressed: false, lockPressed: false,
+      walk: false, crouch: false, attackLatch: false, aimLatch: false,
+      jumpPressed: false, dashPressed: false, lockPressed: false,
       swapPressed: false, optPressed: false, reloadPressed: false, weaponPressed: null, commandPressed: null,
     });
     this.keys.clear();
@@ -440,20 +450,27 @@ export class UI {
   }
 
   // ---------- タッチ操作 ----------
+  // すべての操作は pointerdown で即座に受ける。
+  // ・押下フラグは「次の1ステップで必ず1回使われる」まで保持（コマ落ち中でもタップを取りこぼさない）
+  // ・指ごとに pointerId を持つので、マルチタッチでも他の指の離しで止まらない
   _bindTouch() {
     const I = this.input;
+    const live = () => (this.game && this.game.phase === 'playing') || (this.game && this.game.phase === 'countdown');
     const stickZone = $('stickZone'), base = $('stickBase'), knob = $('stickKnob');
+    const lookIds = new Set();       // 視点操作中の指（lookZone / 射撃ボタンのドラッグ共通）
+    this._lookIds = lookIds;
     let stickId = null, ox = 0, oy = 0;
     const R = 62;
-    stickZone.addEventListener('pointerdown', (e) => {
-      if (stickId !== null || e.pointerType === 'mouse') return;
+    const stickDown = (e) => {
+      if (stickId !== null) return;
+      if (e.pointerType === 'mouse' && !this.isTouch) return;
       e.preventDefault(); audio.unlock();
       stickId = e.pointerId; ox = e.clientX; oy = e.clientY;
-      stickZone.setPointerCapture(e.pointerId);
+      try { stickZone.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       base.style.left = ox + 'px'; base.style.top = oy + 'px'; base.classList.add('on');
       knob.style.transform = 'translate(-50%,-50%)';
-    });
-    stickZone.addEventListener('pointermove', (e) => {
+    };
+    const stickMove = (e) => {
       if (e.pointerId !== stickId) return;
       e.preventDefault();
       let dx = e.clientX - ox, dy = e.clientY - oy;
@@ -466,54 +483,89 @@ export class UI {
       const ang = Math.atan2(dy, dx);
       I.moveX = Math.cos(ang) * mag; I.moveY = -Math.sin(ang) * mag;
       base.classList.toggle('run', mag > 0.65);
-    });
+    };
     const stickEnd = (e) => {
       if (e.pointerId !== stickId) return;
       stickId = null; I.moveX = 0; I.moveY = 0;
       base.classList.remove('on', 'run');
     };
-    stickZone.addEventListener('pointerup', stickEnd); stickZone.addEventListener('pointercancel', stickEnd);
+    stickZone.addEventListener('pointerdown', stickDown);
+    stickZone.addEventListener('pointermove', stickMove);
+    stickZone.addEventListener('pointerup', stickEnd);
+    stickZone.addEventListener('pointercancel', stickEnd);
+    stickZone.addEventListener('lostpointercapture', stickEnd);
 
-    // 視点（スワイプ）
+    // 視点（スワイプ）＋タップでの射撃
     const look = $('lookZone');
-    let lookId = null, lx = 0, ly = 0;
+    let lx = 0, ly = 0, lx0 = 0, ly0 = 0, lt0 = 0;
     look.addEventListener('pointerdown', (e) => {
-      if (lookId !== null || e.pointerType === 'mouse') return;
+      if (lookIds.has(e.pointerId)) return;
+      if (e.pointerType === 'mouse' && !this.isTouch) return;
       e.preventDefault(); audio.unlock();
-      lookId = e.pointerId; lx = e.clientX; ly = e.clientY; I.looking = true;
-      look.setPointerCapture(e.pointerId);
+      lookIds.add(e.pointerId);
+      I.looking = true;
+      // 押した時刻はイベントの timeStamp を使う（描画が重いフレームでも実際の指の時間で判定する）
+      if (lookIds.size === 1) { lx = lx0 = e.clientX; ly = ly0 = e.clientY; lt0 = e.timeStamp; }
+      try { look.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     });
     look.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== lookId) return;
+      if (!lookIds.has(e.pointerId)) return;
       const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
       if (this.game) this.game.applyLook(dx * 2.2, dy * 2.2);
     });
-    const lookEnd = (e) => { if (e.pointerId === lookId) { lookId = null; I.looking = false; } };
-    look.addEventListener('pointerup', lookEnd); look.addEventListener('pointercancel', lookEnd);
+    const lookEnd = (e) => {
+      if (!lookIds.delete(e.pointerId)) return;
+      if (!lookIds.size) I.looking = false;
+      // ほぼ動かずに短くタップ → 射撃（画面のどこを叩いても反応させる）
+      const moved = Math.hypot(e.clientX - lx0, e.clientY - ly0);
+      // 描画が詰まるとイベントの間隔が伸びるので、時間は広めに取り「動いていないこと」を主に見る
+      if (moved < 18 && (e.timeStamp - lt0) < 1200 && live()) this._tapFire();
+    };
+    look.addEventListener('pointerup', lookEnd);
+    look.addEventListener('pointercancel', lookEnd);
 
+    // 押している間だけ有効なボタン（射撃・シールド・しゃがみ）
     const hold = (id, key, dragLook = false) => {
       const el = $(id);
-      let pid = null, px = 0, py = 0;
+      if (!el) return;
+      const ids = new Set();
+      let dx = 0, dy = 0, dragId = null, moved = 0;
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault(); e.stopPropagation(); audio.unlock();
-        pid = e.pointerId; px = e.clientX; py = e.clientY;
-        el.setPointerCapture(e.pointerId); I[key] = true; el.classList.add('down');
-        if (dragLook) I.looking = true;
+        ids.add(e.pointerId);
+        I[key] = true;
+        if (key === 'attack') I.attackLatch = true;   // 一瞬のタップでも必ず1発出る
+        if (key === 'attack' || key === 'shield') I.aimLatch = true;
+        el.classList.add('down');
+        try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        if (dragLook && dragId === null) { dragId = e.pointerId; dx = e.clientX; dy = e.clientY; moved = 0; I.looking = true; lookIds.add(e.pointerId); }
       });
       el.addEventListener('pointermove', (e) => {
-        if (!dragLook || e.pointerId !== pid) return;
-        const dx = e.clientX - px, dy = e.clientY - py; px = e.clientX; py = e.clientY;
-        if (this.game) this.game.applyLook(dx * 1.6, dy * 1.6);
+        if (!dragLook || e.pointerId !== dragId) return;
+        const mx = e.clientX - dx, my = e.clientY - dy; dx = e.clientX; dy = e.clientY;
+        moved += Math.abs(mx) + Math.abs(my);
+        if (this.game) this.game.applyLook(mx * 1.6, my * 1.6);
       });
-      const end = (e) => { if (e.pointerId !== pid) return; pid = null; I[key] = false; el.classList.remove('down'); if (dragLook && lookId === null) I.looking = false; };
-      el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+      const end = (e) => {
+        if (!ids.delete(e.pointerId)) return;
+        if (!ids.size) { I[key] = false; el.classList.remove('down'); }
+        if (dragId === e.pointerId) {
+          dragId = null; lookIds.delete(e.pointerId);
+          if (!lookIds.size) I.looking = false;
+        }
+      };
+      el.addEventListener('pointerup', end);
+      el.addEventListener('pointercancel', end);
+      el.addEventListener('lostpointercapture', end);
     };
+    // 1回押すだけのボタン（次のステップで必ず消費される）
     const press = (id, key) => {
       const el = $(id);
+      if (!el) return;
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault(); e.stopPropagation(); audio.unlock();
         I[key] = true; el.classList.add('down');
-        setTimeout(() => el.classList.remove('down'), 120);
+        clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('down'), 130);
       });
     };
     hold('bAttack', 'attack', true);
@@ -525,6 +577,13 @@ export class UI {
     press('bOpt', 'optPressed');
     press('bReload', 'reloadPressed');
     press('bDash', 'dashPressed');
+  }
+
+  // タップ射撃：押下を保持して、必ず1回は攻撃として消費されるようにする
+  _tapFire() {
+    const I = this.input;
+    I.attackLatch = true;
+    I.aimLatch = true;
   }
 
   // ---------- キーボード ----------
@@ -584,6 +643,8 @@ export class UI {
     const isUI = (el) => !!(el && el.closest && el.closest('button, .screen, #pause, #guide, .mbtn, select, input, .scrollable'));
     document.addEventListener('mousedown', (e) => {
       if (isUI(e.target)) return;
+      // タッチから合成されたマウスイベントは無視（タップ射撃と二重になるため）
+      if (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return;
       audio.unlock();
       const ph = this.game.phase;
       if (ph !== 'playing' && ph !== 'countdown' && ph !== 'result') return;
@@ -626,11 +687,17 @@ export class UI {
   _bindGlobal() {
     window.addEventListener('resize', () => { this.game.resize(); this.checkOrientation(); });
     window.addEventListener('orientationchange', () => setTimeout(() => { this.game.resize(); this.checkOrientation(); }, 250));
-    document.addEventListener('touchmove', (e) => { if (!e.target.closest || !e.target.closest('.scrollable')) e.preventDefault(); }, { passive: false });
+    // スクロール防止はCSS（touch-action）で行う。touchmove の preventDefault は
+    // スクロール中に cancelable=false で失敗し、コンソールに警告が出るので使わない
     document.addEventListener('gesturestart', (e) => e.preventDefault());
     document.addEventListener('dblclick', (e) => e.preventDefault());
     document.addEventListener('visibilitychange', () => { if (document.hidden) { this.resetInput(); this.input.attack = this.input.aim = this.input.shield = false; } });
-    window.addEventListener('blur', () => { this.input.attack = false; this.input.aim = false; this.input.shield = false; this.keys.clear(); this.input.moveX = this.input.moveY = 0; });
+    window.addEventListener('blur', () => {
+      this.input.attack = this.input.aim = this.input.shield = false;
+      this.input.attackLatch = this.input.aimLatch = false;
+      this.keys.clear(); this.input.moveX = this.input.moveY = 0;
+      if (this._lookIds) this._lookIds.clear();
+    });
   }
 
   checkOrientation() {
@@ -714,6 +781,7 @@ export class UI {
 
   _drawMinimap(game) {
     const ctx = this.mmCtx, mm = ctx.canvas, W = mm.width, H = mm.height;
+    if (!this._mmA) { this._mmA = new THREE.Vector3(); this._mmB = new THREE.Vector3(); }
     const p = game.player && !game.player.dead ? game.player : (game.spectate || game.player);
     if (!p) return;
     const range = 75;
@@ -755,7 +823,7 @@ export class UI {
       // 敵はレーダー捕捉範囲内のみ表示。バッグワーム中は映らない
       const onRadar = !enemy || (!a.bagworm && dist <= radar);
       if (!onRadar) continue;
-      const spotted = enemy ? game.city.lineOfSight(p.eye(new THREE.Vector3()), a.center(new THREE.Vector3())) : true;
+      const spotted = enemy ? game.city.lineOfSight(p.eye(this._mmA), a.center(this._mmB)) : true;
       ctx.globalAlpha = enemy && !spotted ? 0.55 : 1;
       const [x, z] = toMM(a.pos.x, a.pos.z);
       const indoor = !!game.city.buildingAt(a.pos.x, a.pos.y, a.pos.z);
@@ -826,7 +894,6 @@ export class UI {
         this._set('ammoBox', 'class', now <= Math.ceil(w.mag * 0.25) ? 'low' : '');
         this._set('ammoNow', 'text', String(now));
         this._set('ammoMax', 'text', String(w.mag));
-        if (now <= Math.ceil(w.mag * 0.25)) $('ammoNow').classList.add('low'); else $('ammoNow').classList.remove('low');
       } else {
         this._set('ammoNow', 'text', '∞');
         this._set('ammoMax', 'text', '');
@@ -859,7 +926,8 @@ export class UI {
     const lb = $('lockBox');
     if (p && p.lockTarget && !p.lockTarget.dead) {
       game.camera.updateMatrixWorld();
-      const v = p.lockTarget.center(new THREE.Vector3()).project(game.camera);
+      if (!this._hv) this._hv = new THREE.Vector3();
+      const v = p.lockTarget.center(this._hv).project(game.camera);
       if (v.z < 1) {
         lb.style.display = 'block';
         lb.style.left = ((v.x + 1) / 2 * window.innerWidth) + 'px';

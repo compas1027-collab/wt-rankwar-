@@ -32,14 +32,19 @@ function boot() {
 
     let last = performance.now();
     const frameLog = [];
+    // 120Hz などの高リフレッシュ画面では1枚飛ばして約60fpsに合わせる
+    // （見た目の滑らかさはそのままに、GPU負荷と発熱を半分にする。90Hz以下はそのまま）
+    const MIN_RENDER_GAP = 10; // ms
     const loop = (now) => {
-      const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+      requestAnimationFrame(loop);
+      const elapsed = now - last;
+      if (elapsed < MIN_RENDER_GAP) return;
       last = now;
+      const dt = Math.min(0.1, Math.max(0, elapsed / 1000));
       frameLog.push(dt * 1000);
       if (frameLog.length > 600) frameLog.shift();
       window.__frameCount = (window.__frameCount || 0) + 1;
       game.update(dt);
-      requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
     loading.classList.add('done');
@@ -92,6 +97,22 @@ function exposeTestAPI(game, ui) {
         lastUpdate: +game._lastUpd.toFixed(2), lastRender: +game._lastRen.toFixed(2) };
     },
     frames() { const f = window.__frames || []; return f.slice(); },
+    // フレーム時間の統計（平均・95パーセンタイル・スパイク数）
+    perf() {
+      const f = (window.__frames || []).slice();
+      if (!f.length) return { n: 0 };
+      const s = f.slice().sort((a, b) => a - b);
+      const avg = f.reduce((x, y) => x + y, 0) / f.length;
+      const p = (q) => s[Math.min(s.length - 1, Math.floor(s.length * q))];
+      return {
+        n: f.length, avg: +avg.toFixed(2), p50: +p(0.5).toFixed(2), p95: +p(0.95).toFixed(2), max: +s[s.length - 1].toFixed(2),
+        spikes33: f.filter(x => x > 33).length, spikes50: f.filter(x => x > 50).length, spikes100: f.filter(x => x > 100).length,
+        fps: +(1000 / avg).toFixed(1), upd: +game._lastUpd.toFixed(2), ren: +game._lastRen.toFixed(2),
+        quality: game.quality, pixelRatio: +game.pixelRatio.toFixed(2),
+        calls: game.renderer.info.render.calls, triangles: game.renderer.info.render.triangles,
+      };
+    },
+    prewarm() { game.prewarm(); return true; },
     startMatch(preset = 'hakuyo', stage = 'city_day', enemy = null) {
       const key = PRESETS[preset] ? preset : (Object.keys(PRESETS).find(k => PRESETS[k].name === preset) || 'hakuyo');
       ui.setup = game.defaultSetup(key);

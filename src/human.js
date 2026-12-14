@@ -45,6 +45,25 @@ class GeoBuilder {
 }
 
 const TMP_Q = new THREE.Quaternion(), TMP_E = new THREE.Euler();
+
+// ---------- 毎フレーム使う作業用（GCを出さないため共有） ----------
+const _hv1 = new THREE.Vector3(), _hv2 = new THREE.Vector3(), _hv3 = new THREE.Vector3();
+const _hv4 = new THREE.Vector3(), _hv5 = new THREE.Vector3(), _hvG = new THREE.Vector3(), _hvG2 = new THREE.Vector3();
+const _hq1 = new THREE.Quaternion(), _hq2 = new THREE.Quaternion(), _hq3 = new THREE.Quaternion();
+const _hq4 = new THREE.Quaternion(), _hqHand = new THREE.Quaternion(), _hqW = new THREE.Quaternion();
+const _hmB = new THREE.Matrix4(), _hmC = new THREE.Matrix4();
+const _he1 = new THREE.Euler();
+const DOWN_AXIS = new THREE.Vector3(0, -1, 0);
+const POLE_R = new THREE.Vector3(-0.45, -1, -0.18).normalize();
+const POLE_L = new THREE.Vector3(0.45, -1, -0.15).normalize();
+const POLE_L_GUARD = new THREE.Vector3(0.4, -1, -0.2).normalize();
+const HAND_BASIS_M = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, -1, 0));
+const HAND_BASIS = new THREE.Quaternion().setFromRotationMatrix(HAND_BASIS_M);
+// 武器の持ち位置（エイム無し＝腰だめ／エイム＝頬付け）
+const CARRY = { x: -0.115, y: 1.02, z: 0.20, pitch: -0.62, yaw: 0.34, roll: 0.1 };
+const AIM_P = { x: -0.035, y: 1.30, z: 0.30, pitch: 0, yaw: 0.0, roll: 0.0 };
+
+function lp(o, p, v, k) { o[p] += (v - o[p]) * k; }
 function M(x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
   TMP_E.set(rx, ry, rz); TMP_Q.setFromEuler(TMP_E);
   return new THREE.Matrix4().compose(V3(x, y, z), TMP_Q, V3(sx, sy, sz));
@@ -462,7 +481,6 @@ export class Human {
     const cw = this.crouchW;
     const aim = this.aimW;
     const k = 1 - Math.exp(-dt * 16);
-    const L = (o, p, v) => { o[p] += (v - o[p]) * k; };
 
     // --- 脚 ---
     const thighAmp = 0.78 * amp * (1 - cw * 0.55);
@@ -491,37 +509,37 @@ export class Human {
     hipsRoll = s1 * 0.045 * amp;
     hipsYaw = -s1 * 0.07 * amp;
 
-    L(J.hips.position, 'y', hipsY);
-    L(J.hips.rotation, 'z', hipsRoll);
-    L(J.hips.rotation, 'y', hipsYaw);
-    L(J.thighL.rotation, 'x', thL + cw * -0.05);
-    L(J.thighR.rotation, 'x', thR + cw * -0.05);
-    L(J.thighL.rotation, 'z', 0.03);
-    L(J.thighR.rotation, 'z', -0.03);
-    L(J.shinL.rotation, 'x', knL);
-    L(J.shinR.rotation, 'x', knR);
-    L(J.ankleL.rotation, 'x', ftL + (this._gait % 1) * 0.02);
-    L(J.ankleR.rotation, 'x', ftR);
+    lp(J.hips.position, 'y', hipsY, k);
+    lp(J.hips.rotation, 'z', hipsRoll, k);
+    lp(J.hips.rotation, 'y', hipsYaw, k);
+    lp(J.thighL.rotation, 'x', thL + cw * -0.05, k);
+    lp(J.thighR.rotation, 'x', thR + cw * -0.05, k);
+    lp(J.thighL.rotation, 'z', 0.03, k);
+    lp(J.thighR.rotation, 'z', -0.03, k);
+    lp(J.shinL.rotation, 'x', knL, k);
+    lp(J.shinR.rotation, 'x', knR, k);
+    lp(J.ankleL.rotation, 'x', ftL + (this._gait % 1) * 0.02, k);
+    lp(J.ankleR.rotation, 'x', ftR, k);
 
     // --- 体幹 ---
     let torsoX = runK * 0.16 + amp * 0.06 + cw * 0.22;
     if (st.dashT > 0) torsoX += 0.28;
     let torsoY = s1 * 0.05 * amp;
     if (st.hitT > 0) torsoX -= st.hitT * 1.1;
-    L(J.spine.rotation, 'x', torsoX * 0.5);
-    L(J.spine.rotation, 'y', torsoY * 0.4);
-    L(J.chest.rotation, 'x', torsoX * 0.5 + aim * 0.06 - (st.recoil || 0) * 0.22);
-    L(J.chest.rotation, 'y', torsoY * 0.6);
-    L(J.chest.rotation, 'z', -hipsRoll * 0.5);
+    lp(J.spine.rotation, 'x', torsoX * 0.5, k);
+    lp(J.spine.rotation, 'y', torsoY * 0.4, k);
+    lp(J.chest.rotation, 'x', torsoX * 0.5 + aim * 0.06 - (st.recoil || 0) * 0.22, k);
+    lp(J.chest.rotation, 'y', torsoY * 0.6, k);
+    lp(J.chest.rotation, 'z', -hipsRoll * 0.5, k);
     // 呼吸
     const br = Math.sin(st.time * 1.7) * 0.012;
     J.chest.scale.setScalar(1 + br * 0.5 + cw * 0.02);
 
     // --- 頭 ---
     const headPitch = clamp((st.pitch || 0) * 0.55 - torsoX * 0.7, -0.6, 0.5) + (st.hitT > 0 ? -st.hitT * 0.9 : 0);
-    L(J.head.rotation, 'x', headPitch);
-    L(J.head.rotation, 'y', -torsoY * 1.4 + (this._idleLook || 0));
-    L(J.neck.rotation, 'x', headPitch * 0.35);
+    lp(J.head.rotation, 'x', headPitch, k);
+    lp(J.head.rotation, 'y', -torsoY * 1.4 + (this._idleLook || 0), k);
+    lp(J.neck.rotation, 'x', headPitch * 0.35, k);
 
     // --- 武器のポジション（モデル空間） ---
     this._poseWeapon(dt, st, aim, cw, runK);
@@ -532,11 +550,10 @@ export class Human {
 
   _poseWeapon(dt, st, aim, cw, runK) {
     const J = this.J;
-    // 目標：非エイム＝腰だめ、エイム＝頬付け
-    const carry = { x: -0.115, y: 1.02, z: 0.20, pitch: -0.62, yaw: 0.34, roll: 0.1 };
-    const aimP = { x: -0.035, y: 1.30, z: 0.30, pitch: st.pitch || 0, yaw: 0.0, roll: 0.0 };
+    // 目標：非エイム＝腰だめ、エイム＝頬付け（CARRY / AIM_P は共有の定数）
+    AIM_P.pitch = st.pitch || 0;
     const melee = st.melee;
-    let pos, pitch, yaw, roll;
+    let px, py, pz, pitch, yaw, roll;
     if (melee) {
       // 刀：右手の延長。斬撃中は振り抜く
       const sw = st.slashT > 0 ? 1 - st.slashT / Math.max(0.001, st.slashDur) : 0;
@@ -547,22 +564,20 @@ export class Human {
         else if (st.slashStep === 1) { sy = -1.05 + 2.2 * e; sp2 = -0.45 + 0.25 * e; sr = -0.5 + 1.3 * e; }
         else { sy = 0.1; sp2 = -1.4 + 1.9 * e; sr = 0.15; }
       } else if (st.guard) { sy = 0.2; sp2 = -0.1; sr = 0.15; }
-      pos = { x: -0.215, y: 0.99, z: 0.215 };
+      px = -0.215; py = 0.99; pz = 0.215;
       pitch = sp2 + (st.pitch || 0) * 0.4; yaw = sy; roll = sr;
     } else {
-      pos = {
-        x: lerp(carry.x, aimP.x, aim),
-        y: lerp(carry.y, aimP.y, aim) - cw * 0.06,
-        z: lerp(carry.z, aimP.z, aim),
-      };
-      pitch = lerp(carry.pitch, aimP.pitch, aim) - (st.recoil || 0) * 0.5;
-      yaw = lerp(carry.yaw, 0, aim);
-      roll = lerp(carry.roll, 0, aim) + (st.reloadT > 0 ? Math.sin(st.reloadT * 9) * 0.12 * (st.reloadK || 0) : 0);
+      px = lerp(CARRY.x, AIM_P.x, aim);
+      py = lerp(CARRY.y, AIM_P.y, aim) - cw * 0.06;
+      pz = lerp(CARRY.z, AIM_P.z, aim);
+      pitch = lerp(CARRY.pitch, AIM_P.pitch, aim) - (st.recoil || 0) * 0.5;
+      yaw = lerp(CARRY.yaw, 0, aim);
+      roll = lerp(CARRY.roll, 0, aim) + (st.reloadT > 0 ? Math.sin(st.reloadT * 9) * 0.12 * (st.reloadK || 0) : 0);
     }
     const kk = 1 - Math.exp(-dt * (aim > 0.5 ? 18 : 12));
-    this._wpos.x += (pos.x - this._wpos.x) * kk;
-    this._wpos.y += (pos.y - this._wpos.y) * kk;
-    this._wpos.z += (pos.z - this._wpos.z) * kk;
+    this._wpos.x += (px - this._wpos.x) * kk;
+    this._wpos.y += (py - this._wpos.y) * kk;
+    this._wpos.z += (pz - this._wpos.z) * kk;
     if (st.reloadT > 0) {
       // リロード中は銃を傾けて落とす
       const rk = Math.sin(clamp(st.reloadT, 0, 1) * Math.PI);
@@ -575,13 +590,13 @@ export class Human {
     J.weapon.rotation.set(this._wrot.x, Math.PI + this._wrot.y, this._wrot.z, 'YXZ');
   }
 
-  // 二人骨IK：肩→肘→手首
+  // 二人骨IK：肩→肘→手首（毎フレーム呼ぶので作業用オブジェクトは共有）
   _ik(side, targetLocal, pole, dt = 1 / 60, bendSign = 1) {
     const J = this.J;
-    const arm = J['arm' + side], elbow = J['elbow' + side], wrist = J['wrist' + side];
+    const arm = J['arm' + side], elbow = J['elbow' + side];
     const L1 = 0.285, L2 = 0.26;
-    const S = arm.position.clone(); // 肩関節位置（clavローカル）
-    const dir = new THREE.Vector3().subVectors(targetLocal, S);
+    const S = arm.position; // 肩関節位置（clavローカル）
+    const dir = _hv1.subVectors(targetLocal, S);
     let d = dir.length();
     if (d < 1e-4) return;
     d = clamp(d, Math.abs(L1 - L2) + 0.02, L1 + L2 - 0.004);
@@ -589,20 +604,20 @@ export class Human {
     // 肩の角度
     const ca = clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1);
     const alpha = Math.acos(ca);
-    const n = new THREE.Vector3().crossVectors(dir, pole);
+    const n = _hv2.crossVectors(dir, pole);
     if (n.lengthSq() < 1e-6) n.set(1, 0, 0);
     n.normalize();
-    const upper = dir.clone().applyAxisAngle(n, alpha);
+    const upper = _hv3.copy(dir).applyAxisAngle(n, alpha);
     // 腕の向き→クォータニオン（レストは -Y）
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), upper);
+    const q = _hq1.setFromUnitVectors(DOWN_AXIS, upper);
     // 肘のヒンジを n に合わせるロール
-    const xAfter = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
-    const xPerp = xAfter.clone().addScaledVector(upper, -xAfter.dot(upper));
-    if (xPerp.lengthSq() > 1e-6) {
-      xPerp.normalize();
-      const nPerp = n.clone().addScaledVector(upper, -n.dot(upper)).normalize();
-      const ang = Math.atan2(new THREE.Vector3().crossVectors(xPerp, nPerp).dot(upper), xPerp.dot(nPerp));
-      q.premultiply(new THREE.Quaternion().setFromAxisAngle(upper, ang));
+    const xAfter = _hv4.set(1, 0, 0).applyQuaternion(q);
+    xAfter.addScaledVector(upper, -xAfter.dot(upper));
+    if (xAfter.lengthSq() > 1e-6) {
+      xAfter.normalize();
+      const nPerp = _hv2.addScaledVector(upper, -n.dot(upper)).normalize();
+      const ang = Math.atan2(_hv5.crossVectors(xAfter, nPerp).dot(upper), xAfter.dot(nPerp));
+      q.premultiply(_hq2.setFromAxisAngle(upper, ang));
     }
     const sk = 1 - Math.exp(-dt * 26);
     arm.quaternion.slerp(q, sk);
@@ -610,42 +625,39 @@ export class Human {
     const beta = Math.acos(cb);
     const eb = -(Math.PI - beta) * bendSign;
     elbow.rotation.x += (eb - elbow.rotation.x) * sk;
-    void wrist;
   }
 
-  _solveArms(dt, st, aim) {
+  _solveArms(dt, st) {
     const J = this.J;
     this.root.updateMatrixWorld(true);
-    const wq = new THREE.Quaternion();
-    J.weapon.getWorldQuaternion(wq);
     // 手の向き：武器ローカル(-Zが銃口, +Yが上) → 手(-Yが指先, +Zが手の甲)
-    // 手のX→+Z_g, 手のY→-X_g, 手のZ→-Y_g（指を銃身と直交させて握る）
-    if (!this._handBasis) {
-      const b = new THREE.Matrix4().makeBasis(V3(0, 0, 1), V3(-1, 0, 0), V3(0, -1, 0));
-      this._handBasis = new THREE.Quaternion().setFromRotationMatrix(b);
-    }
-    const handQ = wq.clone().multiply(this._handBasis);
+    const wq = J.weapon.getWorldQuaternion(_hqW);
+    const handQ = _hqHand.copy(wq).multiply(HAND_BASIS);
     const melee = !!st.melee;
     // 右：銃把／柄（ワールド→clavローカル）
-    const gR = (melee ? J.weapon.localToWorld(V3(0, -0.01, 0.08)) : J.weapon.localToWorld(V3(0, -0.058, 0.085)));
-    const toLocalR = new THREE.Matrix4().copy(J.clavR.matrixWorld).invert();
-    this._ik('R', gR.applyMatrix4(toLocalR), V3(-0.45, -1, -0.18).normalize(), dt, 1);
+    const gR = J.weapon.localToWorld(melee ? _hvG.set(0, -0.01, 0.08) : _hvG.set(0, -0.058, 0.085));
+    gR.applyMatrix4(_hmB.copy(J.clavR.matrixWorld).invert());
+    this._ik('R', gR, POLE_R, dt, 1);
     // 左：フォアグリップ（刀は左手を添えない）
-    const toLocalL = new THREE.Matrix4().copy(J.clavL.matrixWorld).invert();
     if (melee) {
-      const guard = V3(0.06, -0.33, 0.13);   // clavローカルのオフセット
-      this._ik('L', guard, V3(0.4, -1, -0.2).normalize(), dt, 1);
+      this._ik('L', _hvG2.set(0.06, -0.33, 0.13), POLE_L_GUARD, dt, 1);
     } else {
       // 常にフォアグリップを握る（両手保持）
-      const gL = J.weapon.localToWorld(V3(0.035, -0.075, -0.235)).applyMatrix4(toLocalL);
-      this._ik('L', gL, V3(0.45, -1, -0.15).normalize(), dt, 1);
+      const gL = J.weapon.localToWorld(_hvG.set(0.035, -0.075, -0.235));
+      gL.applyMatrix4(_hmC.copy(J.clavL.matrixWorld).invert());
+      this._ik('L', gL, POLE_L, dt, 1);
     }
-    // 手首の向きを武器に合わせる
-    this.root.updateMatrixWorld(true);
+    // 手首の向きを武器に合わせる（肘のワールド回転は親の回転から直接求める：全階層の再計算を省く）
     const sk = 1 - Math.exp(-dt * 22);
-    const qr = J.elbowR.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(handQ);
-    J.wristR.quaternion.slerp(qr, sk);
-    const ql = J.elbowL.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(handQ);
-    J.wristL.quaternion.slerp(ql, sk);
+    J.clavR.getWorldQuaternion(_hq1);
+    _hq2.copy(_hq1).multiply(J.armR.quaternion);
+    _hq3.setFromEuler(_he1.set(J.elbowR.rotation.x, 0, 0));
+    _hq4.copy(_hq2).multiply(_hq3).invert().multiply(handQ);
+    J.wristR.quaternion.slerp(_hq4, sk);
+    J.clavL.getWorldQuaternion(_hq1);
+    _hq2.copy(_hq1).multiply(J.armL.quaternion);
+    _hq3.setFromEuler(_he1.set(J.elbowL.rotation.x, 0, 0));
+    _hq4.copy(_hq2).multiply(_hq3).invert().multiply(handQ);
+    J.wristL.quaternion.slerp(_hq4, sk);
   }
 }

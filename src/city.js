@@ -964,7 +964,8 @@ export class City {
     // 自動ドア / ガラス扉
     const door = { b, side, type, open: 0, panels: [], broken: false, tiles: [] };
     const half = (a1 - a0) / 2;
-    const glassMat = new THREE.MeshBasicMaterial({ map: this.texGlass[0], color: new THREE.Color(0.7, 0.85, 1.0), transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
+    const glassMat = this._doorGlassMat || (this._doorGlassMat = new THREE.MeshBasicMaterial({ map: this.texGlass[0], color: new THREE.Color(0.7, 0.85, 1.0), transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide }));
+    const frameMat = this._doorFrameMat || (this._doorFrameMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.8, roughness: 0.3 }));
     for (let k = 0; k < 2; k++) {
       const p0 = k === 0 ? a0 : am, p1 = k === 0 ? am : a1;
       const bx = this._sideBox(b, side, p0 + 0.02, p1 - 0.02, 0, headY, T * 0.4, T * 0.6);
@@ -986,7 +987,7 @@ export class City {
         pivot.position.set(cx, 0, cz); mesh.position.set(0, headY / 2, 0);
       }
       // 金属フレーム
-      const frameMesh = new THREE.Mesh(this.boxGeo, new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.8, roughness: 0.3 }));
+      const frameMesh = new THREE.Mesh(this.boxGeo, frameMat);
       frameMesh.scale.set(alongX ? 0.06 : sz * 1.3, headY, alongX ? sz * 1.3 : 0.06);
       frameMesh.position.copy(mesh.position);
       if (alongX) frameMesh.position.x += (k === 0 ? 1 : -1) * (sx / 2 - 0.03); else frameMesh.position.z += (k === 0 ? 1 : -1) * (sz / 2 - 0.03);
@@ -1466,7 +1467,7 @@ export class City {
   lineOfSight(a, b) {
     _v.subVectors(b, a); const dist = _v.length(); if (dist < 0.01) return true;
     _v.divideScalar(dist);
-    const h = this.raycast(a, _v.clone(), dist - 0.05);
+    const h = this.raycast(a, _v, dist - 0.05);
     return !h;
   }
 
