@@ -497,15 +497,18 @@ export class UI {
 
     // 視点（スワイプ）＋タップでの射撃
     const look = $('lookZone');
-    let lx = 0, ly = 0, lx0 = 0, ly0 = 0, lt0 = 0;
+    let lx = 0, ly = 0, lx0 = 0, ly0 = 0, lt0 = 0, ltWall = 0;
     look.addEventListener('pointerdown', (e) => {
       if (lookIds.has(e.pointerId)) return;
       if (e.pointerType === 'mouse' && !this.isTouch) return;
       e.preventDefault(); audio.unlock();
       lookIds.add(e.pointerId);
       I.looking = true;
-      // 押した時刻はイベントの timeStamp を使う（描画が重いフレームでも実際の指の時間で判定する）
-      if (lookIds.size === 1) { lx = lx0 = e.clientX; ly = ly0 = e.clientY; lt0 = e.timeStamp; }
+      // 押していた時間はゲーム内の時計で測る（描画が詰まっても実際に触れていた長さで判定できる）
+      if (lookIds.size === 1) {
+        lx = lx0 = e.clientX; ly = ly0 = e.clientY;
+        lt0 = this.game ? this.game.time : 0; ltWall = e.timeStamp;
+      }
       try { look.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     });
     look.addEventListener('pointermove', (e) => {
@@ -516,10 +519,10 @@ export class UI {
     const lookEnd = (e) => {
       if (!lookIds.delete(e.pointerId)) return;
       if (!lookIds.size) I.looking = false;
-      // ほぼ動かずに短くタップ → 射撃（画面のどこを叩いても反応させる）
+      // ほぼ動かさずにタップ → 射撃（画面のどこを叩いても反応させる）
       const moved = Math.hypot(e.clientX - lx0, e.clientY - ly0);
-      // 描画が詰まるとイベントの間隔が伸びるので、時間は広めに取り「動いていないこと」を主に見る
-      if (moved < 18 && (e.timeStamp - lt0) < 1200 && live()) this._tapFire();
+      const held = this.game ? (this.game.time - lt0) : (e.timeStamp - ltWall) / 1000;
+      if (moved < 18 && held < 0.6 && live()) this._tapFire();
     };
     look.addEventListener('pointerup', lookEnd);
     look.addEventListener('pointercancel', lookEnd);

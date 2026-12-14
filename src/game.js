@@ -361,7 +361,9 @@ export class Game {
     if (skipCountdown) { this.phase = 'playing'; this.countdown = 0; }
     else { this.phase = 'countdown'; this.countdown = RULES.countdown + 0.99; this._lastCount = -1; }
     // 初回発砲・武器切替・斬撃・シェーダコンパイルで起きる引っかかりを試合前につぶす
-    this.prewarm();
+    // （カウントダウン中の1フレームで済ませるため、開始処理そのものは止めない）
+    if (this._prewarmTimer) clearTimeout(this._prewarmTimer);
+    this._prewarmTimer = setTimeout(() => { this._prewarmTimer = 0; this.prewarm(); }, 30);
   }
 
   // ---------- 判定コールバック ----------
