@@ -57,8 +57,8 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 .kf .ally { color: var(--ally); font-weight: 700; } .kf .enemy { color: var(--enemy); font-weight: 700; }
 .kf i { color: #ddd; font-style: normal; font-size: 9px; } .kf small { color: #9ab; margin-left: 4px; }
 
-#minimap { position: absolute; top: calc(8px + var(--st)); right: calc(10px + var(--sr)); width: 144px; height: 144px; border-radius: 50%; box-shadow: 0 0 12px rgba(0, 0, 0, 0.6); }
-#topBtns { position: absolute; top: calc(8px + var(--st)); right: calc(162px + var(--sr)); display: flex; gap: 6px; pointer-events: auto; }
+#minimap { z-index: 5; position: absolute; top: calc(8px + var(--st)); right: calc(10px + var(--sr)); width: 144px; height: 144px; border-radius: 50%; box-shadow: 0 0 12px rgba(0, 0, 0, 0.6); }
+#topBtns { z-index: 5; position: absolute; top: calc(8px + var(--st)); right: calc(162px + var(--sr)); display: flex; gap: 6px; pointer-events: auto; }
 .ibtn { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: var(--ui); color: #fff; font-size: 17px; line-height: 1; }
 .ibtn.off { opacity: 0.6; }
 #fps { position: absolute; top: calc(52px + var(--st)); right: calc(162px + var(--sr)); font-size: 11px; color: #9f9; display: none; }
@@ -107,8 +107,9 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 #flash.show { opacity: 1; }
 
 #status {
+  z-index: 5;
   position: absolute; left: 50%; bottom: calc(8px + var(--sb)); transform: translateX(-50%);
-  width: min(30vw, 300px); display: flex; flex-direction: column; gap: 3px;
+  width: min(32vw, 320px); display: flex; flex-direction: column; gap: 3px;
 }
 #statusTags { font-size: 11px; color: #ffd36a; text-align: center; min-height: 14px; text-shadow: 0 0 3px #000; }
 .bar { display: grid; grid-template-columns: 52px 1fr 28px; align-items: center; gap: 5px; font-size: 10px; }
@@ -128,14 +129,14 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 .wslot.cd { opacity: 0.55; }
 
 /* ---------- タッチ操作 ---------- */
-#lookZone { position: absolute; top: 0; right: 0; width: 58%; height: 100%; pointer-events: auto; }
-#stickZone { position: absolute; left: 0; bottom: 0; width: 42%; height: 72%; pointer-events: auto; }
+#lookZone { position: absolute; top: 0; right: 0; width: 58%; height: 100%; pointer-events: auto; z-index: 1; }
+#stickZone { position: absolute; left: 0; bottom: 0; width: 42%; height: 72%; pointer-events: auto; z-index: 1; }
 #stickZone .hint { position: absolute; left: calc(40px + var(--sl)); bottom: calc(30px + var(--sb)); font-size: 11px; color: rgba(255, 255, 255, 0.35); }
 #stickBase { position: absolute; width: 124px; height: 124px; border-radius: 50%; transform: translate(-50%, -50%); background: radial-gradient(circle, rgba(143, 224, 255, 0.12), rgba(143, 224, 255, 0.04)); border: 2px solid rgba(143, 224, 255, 0.35); display: none; }
 #stickBase.on { display: block; }
 #stickBase.run { border-color: rgba(255, 210, 100, 0.7); }
 #stickKnob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; border-radius: 50%; transform: translate(-50%, -50%); background: rgba(200, 240, 255, 0.55); box-shadow: 0 0 12px rgba(143, 224, 255, 0.6); }
-#controls { position: absolute; inset: 0; pointer-events: none; }
+#controls { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
 .btn {
   position: absolute; pointer-events: auto; border-radius: 50%; width: 64px; height: 64px;
   border: 2px solid rgba(160, 220, 255, 0.55); background: radial-gradient(circle at 40% 35%, rgba(60, 100, 150, 0.55), rgba(10, 20, 40, 0.6));
@@ -153,7 +154,7 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 #bOpt { right: calc(118px + var(--sr)); bottom: calc(102px + var(--sb)); width: 58px; height: 58px; border-color: rgba(100, 255, 150, 0.7); }
 #bSwap { right: calc(212px + var(--sr)); bottom: calc(22px + var(--sb)); width: 58px; height: 58px; }
 #bLock { right: calc(104px + var(--sr)); bottom: calc(176px + var(--sb)); width: 54px; height: 54px; border-color: rgba(255, 221, 51, 0.7); }
-#bDash { left: calc(22px + var(--sl)); bottom: calc(170px + var(--sb)); width: 62px; height: 62px; border-color: rgba(255, 200, 100, 0.7); }
+#bDash { z-index: 5; left: calc(22px + var(--sl)); bottom: calc(170px + var(--sb)); width: 62px; height: 62px; border-color: rgba(255, 200, 100, 0.7); }
 #keyHelp { display: none; position: absolute; left: 50%; bottom: calc(118px + var(--sb)); transform: translateX(-50%); font-size: 10.5px; color: rgba(220, 235, 255, 0.55); white-space: nowrap; }
 body:not(.touch) #controls, body:not(.touch) #bDash, body:not(.touch) #stickZone .hint { display: none; }
 body:not(.touch) #keyHelp { display: block; }
@@ -204,10 +205,43 @@ select { font-family: inherit; font-size: 13px; color: #e8f1ff; background: #162
 #resTable tr.ally td:first-child { color: var(--ally); } #resTable tr.enemy td:first-child { color: var(--enemy); }
 #resTable tr.me td { color: #ffe27a; }
 
-.set-wrap { width: min(440px, 100%); background: rgba(8, 12, 24, 0.92); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
-.srow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.07); font-size: 14px; }
-.srow input[type=range] { flex: 1; }
-.srow input[type=checkbox] { width: 22px; height: 22px; }
+.set-wrap { width: min(760px, 100%); background: rgba(8, 12, 24, 0.94); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+.srow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.07); font-size: 13.5px; }
+.srow.center { justify-content: center; }
+.srow input[type=range] { flex: 1; max-width: 210px; }
+.srow input[type=checkbox] { width: 20px; height: 20px; }
+.tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.tab { flex: 1; padding: 7px 4px; font-size: 12.5px; color: #9fb6d8; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(140, 200, 255, 0.25); border-radius: 6px; cursor: pointer; }
+.tab.on { color: #fff; background: rgba(60, 120, 220, 0.35); border-color: #8fe0ff; }
+.tabpane { display: none; }
+.tabpane.on { display: block; }
+.keys { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.keys th { text-align: left; width: 34%; color: #8fe0ff; font-weight: 700; padding: 3px 6px; white-space: nowrap; }
+.keys td { padding: 3px 6px; color: #cfe0f6; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.hintline { color: #8fa0ba; font-size: 11.5px; margin: 8px 0 0; line-height: 1.6; }
+
+/* ---------- 弾薬 ---------- */
+#ammoBox { position: relative; align-self: flex-end; display: flex; align-items: baseline; gap: 3px; font-variant-numeric: tabular-nums; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
+#ammoBox b { font-size: 26px; font-weight: 800; color: #fff; }
+#ammoBox b.low { color: #ff9a5a; }
+#ammoBox .sep { color: #7f93b3; font-size: 13px; }
+#ammoBox.melee .sep { display: none; }
+#ammoBox.melee b { font-size: 20px; color: #9fd8ff; }
+#ammoBox i { font-size: 14px; color: #9fb6d8; font-style: normal; }
+#reloadBar { position: absolute; left: 0; right: 0; bottom: -5px; height: 3px; background: rgba(255, 255, 255, 0.15); border-radius: 2px; opacity: 0; transition: opacity .12s; }
+#reloadBar.on { opacity: 1; }
+#reloadBar i { display: block; height: 100%; width: 0%; background: #8fe0ff; border-radius: 2px; }
+#perf { position: absolute; top: calc(68px + var(--st)); right: calc(162px + var(--sr)); font-size: 10px; color: #9fd8ff; display: none; font-variant-numeric: tabular-nums; }
+
+/* ---------- ガイド ---------- */
+.guide-wrap { width: min(760px, 100%); background: rgba(8, 12, 24, 0.94); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+.guide-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.guide-wrap h3 { margin: 10px 0 2px; font-size: 13px; color: #8fe0ff; letter-spacing: 1px; }
+.guide-wrap p { margin: 0 0 4px; font-size: 12.5px; color: #cfe0f6; line-height: 1.65; }
+.guide-wrap b { color: #fff; }
+.guide-wrap .small { color: #8fa0ba; font-size: 11.5px; }
+#bCrouch { right: calc(212px + var(--sr)); bottom: calc(96px + var(--sb)); width: 54px; height: 54px; border-color: rgba(160, 200, 255, 0.5); }
+#bReload { right: calc(22px + var(--sr)); bottom: calc(210px + var(--sb)); width: 54px; height: 54px; border-color: rgba(255, 220, 140, 0.6); }
 
 /* ---------- 縦持ち ---------- */
 #rotate { position: fixed; inset: 0; z-index: 90; display: none; flex-direction: column; align-items: center; justify-content: center; background: #070a12; color: #cfe6ff; text-align: center; padding: var(--st) var(--sr) var(--sb) var(--sl); }

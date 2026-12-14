@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { UI } from './ui.js';
 import { Game } from './game.js';
-import { WEAPONS, PRESETS } from './config.js';
+import { WEAPONS, PRESETS, WEAPON_ORDER } from './config.js';
 import { audio } from './audio.js';
 
 function boot() {
@@ -13,16 +13,26 @@ function boot() {
     ui.init(game);
     window.__game = game;
     exposeTestAPI(game, ui);
+
+    // コンテキストロスト対策（タブ復帰やGPUリセット時に落とさない）
+    const canvas = game.renderer.domElement;
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); console.warn('WebGL context lost'); }, false);
+    canvas.addEventListener('webglcontextrestored', () => { console.info('WebGL context restored'); game.resize(); }, false);
+
     let last = performance.now();
+    const frameLog = [];
     const loop = (now) => {
-      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
+      frameLog.push(dt * 1000);
+      if (frameLog.length > 600) frameLog.shift();
       game.update(dt);
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
     loading.classList.add('done');
     setTimeout(() => loading.remove(), 600);
+    window.__frames = frameLog;
   } catch (err) {
     console.error(err);
     loading.querySelector('p').textContent = '起動に失敗しました: ' + err.message;
@@ -31,24 +41,39 @@ function boot() {
 
 function exposeTestAPI(game, ui) {
   const v = (p) => ({ x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2) });
-  const actorInfo = (a, i) => ({ i, name: a.name, team: a.team, isPlayer: a.isPlayer, hp: +a.hp.toFixed(1), trion: +a.trion.toFixed(1), dead: a.dead,
-    pos: v(a.pos), weapon: a.weaponKey, slot: a.slot, loadout: { ...a.loadout }, bagworm: a.bagworm, shield: a.shieldOn, slowT: +Math.max(0, a.slowT).toFixed(2), weightT: +Math.max(0, a.weightT).toFixed(2), stats: { ...a.stats } });
+  const actorInfo = (a, i) => ({
+    i, name: a.name, team: a.team, isPlayer: a.isPlayer, hp: +a.hp.toFixed(1), trion: +a.trion.toFixed(1), dead: a.dead,
+    pos: v(a.pos), weapon: a.weaponKey, slot: a.slot, loadout: { ...a.loadout }, ammo: a.mag[a.weaponKey], reloadT: +a.reloadT.toFixed(2),
+    bagworm: a.bagworm, shield: a.shieldOn, ads: !!a.ads, crouch: !!a.crouch, lod: a.human ? a.human.lod : -1,
+    slowT: +Math.max(0, a.slowT).toFixed(2), weightT: +Math.max(0, a.weightT).toFixed(2), stats: { ...a.stats },
+  });
   window.__wt = {
+    get game() { return game; },
+    get ui() { return ui; },
     get state() {
       const p = game.player;
       return {
         phase: game.phase, time: +game.matchTime.toFixed(2), score: [...game.score],
         teams: game.teams ? game.teams.map(t => t.name) : [],
         player: p ? actorInfo(p, 0) : null,
-        camYaw: +game.camYaw.toFixed(3), lock: p && p.lockTarget ? p.lockTarget.name : null,
+        camYaw: +game.camYaw.toFixed(3), camPitch: +game.camPitch.toFixed(3), lock: p && p.lockTarget ? p.lockTarget.name : null,
         actors: game.actors.map(actorInfo),
         enemies: game.actors.filter(a => a.team === 1).map(actorInfo),
         projectiles: game.weapons.projs.length,
         brokenTiles: game.city.stats.broken,
         tiles: game.city.tiles.length, buildings: game.city.buildings.length,
         fps: +game.fps.toFixed(1), result: game.result,
+        quality: game.quality, pixelRatio: +game.pixelRatio.toFixed(2),
+        hitstop: +game.hitstop.toFixed(3),
       };
     },
+    stats() {
+      const i = game.renderer.info;
+      return { calls: i.render.calls, triangles: i.render.triangles, points: i.render.points, lines: i.render.lines,
+        programs: i.programs ? i.programs.length : 0, geometries: i.memory.geometries, textures: i.memory.textures,
+        lastUpdate: +game._lastUpd.toFixed(2), lastRender: +game._lastRen.toFixed(2) };
+    },
+    frames() { const f = window.__frames || []; return f.slice(); },
     startMatch(preset = 'hakuyo') {
       const key = PRESETS[preset] ? preset : (Object.keys(PRESETS).find(k => PRESETS[k].name === preset) || 'hakuyo');
       ui.setup = game.defaultSetup(key);
@@ -56,6 +81,9 @@ function exposeTestAPI(game, ui) {
       ui.showScreen(null);
       return this.state;
     },
+    setQuality(q) { ui.settings.quality = q; game.applyQuality(q); return game.quality; },
+    setSetting(k, val) { ui.settings[k] = val; if (k === 'quality') game.applyQuality(val); if (k === 'renderScale' || k === 'exposure') game.applyQuality(ui.settings.quality); if (k === 'volume') audio.setVolume(val); if (k === 'respawn') game.ruleOptions.respawn = val; return ui.settings[k]; },
+    get settings() { return { ...ui.settings }; },
     teleport(x, z, y) {
       const p = game.player; if (!p) return null;
       const yy = y !== undefined ? y : game.city.groundHeight(x, z, 0.2, 0.6);
@@ -64,9 +92,30 @@ function exposeTestAPI(game, ui) {
     },
     setYaw(a) { game.camYaw = a; if (game.player) { game.player.yaw = game.player.aimYaw = a; } return a; },
     setPitch(a) { game.camPitch = a; return a; },
+    look(dx, dy) { game.applyLook(dx, dy); return { yaw: game.camYaw, pitch: game.camPitch }; },
+    // 入力の直接操作（ヘッドレステスト用）
+    input(patch) { Object.assign(ui.input, patch); return { ...ui.input }; },
+    key(code, down = true) {
+      ui.keys[down ? 'add' : 'delete'](code);
+      const I = ui.input;
+      if (down) {
+        if (code === 'ShiftLeft') I.dashPressed = true;
+        if (code === 'Space') I.jumpPressed = true;
+        if (code === 'KeyC') I.crouch = !I.crouch;
+        if (code === 'KeyR') I.reloadPressed = true;
+        if (code === 'KeyF') I.shield = true;
+        if (code === 'KeyQ') I.swapPressed = true;
+      } else if (code === 'KeyF') I.shield = false;
+      const k = ui.keys;
+      const x = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
+      const y = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
+      const l = Math.hypot(x, y) || 1;
+      I.moveX = x / l; I.moveY = y / l;
+      return { moveX: I.moveX, moveY: I.moveY };
+    },
     fire() {
       const p = game.player; if (!p) return false;
-      game._updateCamera(0); game._playerControl(0);
+      game._playerControl(0);
       p.cooldown = 0; p.meleeCd = 0;
       return game.weapons.tryAttack(p, true);
     },
@@ -76,17 +125,15 @@ function exposeTestAPI(game, ui) {
       p.meleeCd = 0;
       return game.weapons.melee(p, w, true);
     },
+    reload() { const p = game.player; if (!p) return false; p.reloadT = 0; return game.weapons.startReload(p); },
     breakNearestWall() {
       const p = game.player; if (!p) return null;
       const t = game.city.nearestWallTile(p.pos);
       if (!t) return null;
       const c = t.center.clone();
-      const before = { alive: t.alive, colliders: t.colliders.filter(c => c.active).length };
       game.city.breakTile(t, c);
-      // 穴を通れるか（タイル中心を通るレイが通過するか）
-      const o = new THREE.Vector3(c.x, Math.min(c.y, t.min.y + 1.2), c.z);
       const passable = t.colliders.every(col => !col.active);
-      return { id: t.id, type: t.type, center: v(c), before, after: { alive: t.alive, colliders: t.colliders.filter(c => c.active).length }, passable, probe: v(o) };
+      return { id: t.id, type: t.type, center: v(c), passable };
     },
     damageEnemy(i, n) {
       const e = game.actors.filter(a => a.team === 1)[i];
@@ -95,23 +142,61 @@ function exposeTestAPI(game, ui) {
       return { name: e.name, hp: e.hp, dead: e.dead, score: [...game.score] };
     },
     setTime(s) { game.matchTime = s; return s; },
-    selectWeapon(key) {
-      const p = game.player; if (!p || !WEAPONS[key]) return false;
-      if (p.loadout.main === key) p.slot = 'main';
-      else if (p.loadout.sub === key) p.slot = 'sub';
-      else p.setLoadout(p.slot, key);
-      return p.weaponKey;
-    },
+    selectWeapon(key) { game.selectWeapon(key); return game.player.weaponKey; },
     setOption(key) { const p = game.player; if (p) p.loadout.opt = key; return key; },
     useOption() { const p = game.player; if (!p) return false; game._updateCamera(0); game._playerControl(0); p.optCd = 0; return game.weapons.useOption(p); },
     lock() { game.toggleLock(); return game.player && game.player.lockTarget ? game.player.lockTarget.name : null; },
     doors() {
       return game.city.doors.map((d, i) => ({ i, x: +d.x.toFixed(2), z: +d.z.toFixed(2), side: d.side, type: d.type, bx: +d.b.cx.toFixed(2), bz: +d.b.cz.toFixed(2), floors: d.b.floors }));
     },
-    // テスト用：描画なしで高速に時間を進める
-    step(sec = 1, dt = 1 / 30) { const n = Math.round(sec / dt); for (let i = 0; i < n; i++) game.update(dt, false); return this.state; },
+    // 描画なしで時間を進める（ロジック計測用）
+    step(sec = 1, dt = 1 / 60) { const n = Math.round(sec / dt); for (let i = 0; i < n; i++) game.update(dt, false); return this.state; },
     freezeAI(on = true) { game._freezeAI = on; return on; },
+    // スクショ用：指定キャラを正面から撮るためのカメラ配置
+    freeCam(x, y, z, tx, ty, tz) {
+      const c = game.camera; c.position.set(x, y, z); c.lookAt(tx, ty, tz); game.freeCam = true; return { x, y, z };
+    },
+    autoCam() { game.freeCam = false; return true; },
+    faceActor(i = 0, dist = 2.2, height = 1.45, angle = 0) {
+      const a = game.actors[i]; if (!a) return null;
+      a.model.visible = true;
+      a.yaw = a.aimYaw = Math.PI + angle;
+      const p = a.pos;
+      const tx = p.x, ty = p.y + height, tz = p.z;
+      game.freeCam = true;
+      game.camera.position.set(tx + Math.sin(angle) * dist, p.y + height + 0.15, tz + Math.cos(angle) * dist);
+      game.camera.lookAt(tx, ty, tz);
+      return { name: a.name, pos: v(a.pos), lod: a.human.lod };
+    },
+    setAds(on) { if (game.player) game.player.ads = !!on; return on; },
+    armDebug(i = 0) {
+      const p = game.actors[i]; if (!p) return null;
+      p.human.root.updateMatrixWorld(true);
+      const T = THREE;
+      const w = (o, x = 0, y = 0, z = 0) => { const v = new T.Vector3(x, y, z); o.localToWorld(v); return { x: +v.x.toFixed(3), y: +v.y.toFixed(3), z: +v.z.toFixed(3) }; };
+      const J = p.human.J;
+      const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z).toFixed(3);
+      const o = {
+        shoulderL: w(J.armL), wristL: w(J.wristL), shoulderR: w(J.armR), wristR: w(J.wristR),
+        weapon: w(J.weapon), gripR: w(J.weapon, 0, -0.058, 0.085), gripL: w(J.weapon, 0, -0.07, -0.24),
+      };
+      o.errR = d(o.wristR, o.gripR); o.errL = d(o.wristL, o.gripL);
+      o.armRotR = [J.armR.rotation.x, J.armR.rotation.y, J.armR.rotation.z].map(v => +v.toFixed(2));
+      o.elbowR = +J.elbowR.rotation.x.toFixed(2); o.elbowL = +J.elbowL.rotation.x.toFixed(2);
+      o.modelPos = { x: +p.pos.x.toFixed(2), y: +p.pos.y.toFixed(2), z: +p.pos.z.toFixed(2) };
+      return o;
+    },
+    pose(name) {
+      const a = game.player; if (!a) return null;
+      if (name === 'aim') { a.anim.aimT = 2; a.ads = true; }
+      if (name === 'shoot') { a.anim.shootT = 0.2; a.anim.recoil = 1; a.anim.aimT = 2; }
+      if (name === 'slash') { a.anim.slashT = 0.2; a.anim.slashDur = 0.25; a.anim.slashStep = 0; }
+      if (name === 'reload') { a.reloadT = a.reloadDur = 1; }
+      return name;
+    },
     audio,
+    THREE,
+    WEAPON_ORDER,
   };
 }
 

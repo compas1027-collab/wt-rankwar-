@@ -1,28 +1,37 @@
-// ===== HUD・タッチ操作・画面遷移・設定 =====
+// ===== HUD・操作（キーボード/マウス/タッチ）・画面遷移・設定 =====
 import * as THREE from 'three';
 import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset } from './config.js';
 import { audio } from './audio.js';
 import { WORLD_HALF, FLOOR_H } from './city.js';
 
 const $ = (id) => document.getElementById(id);
-const SETTINGS_KEY = 'wt3on3_settings_v1';
+const SETTINGS_KEY = 'wt3on3_settings_v2';
+const GUIDE_KEY = 'wt3on3_guide_seen_v1';
+
+const DEFAULTS = {
+  sensitivity: 1.0, adsSensitivity: 0.6, invertY: false, fov: 66, cameraShake: 1.0, lockAssist: true,
+  quality: 'high', renderScale: 1.0, autoQuality: true, showFps: false,
+  volume: 0.7, exposure: 1.0, respawn: false, muted: false,
+};
 
 export class UI {
   constructor() {
-    const def = { sensitivity: 1.0, quality: 'mid', muted: false, invertY: false, showFps: false };
-    try { this.settings = { ...def, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; } catch { this.settings = def; }
-    if (!localStorage.getItem(SETTINGS_KEY)) {
-      // 初期画質：モバイルは中、PCは高
-      this.settings.quality = matchMedia('(pointer:coarse)').matches ? 'mid' : 'high';
-    }
-    this.input = { moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false, attack: false, shield: false, walk: false,
-      jumpPressed: false, dashPressed: false, lockPressed: false, swapPressed: false, optPressed: false };
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch { saved = {}; }
+    this.settings = { ...DEFAULTS, ...saved };
+    this.input = {
+      moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false,
+      attack: false, aim: false, shield: false, walk: false, crouch: false,
+      jumpPressed: false, dashPressed: false, lockPressed: false, swapPressed: false, optPressed: false,
+      reloadPressed: false, weaponPressed: null,
+    };
     this.keys = new Set();
     this.isTouch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
     document.body.classList.toggle('touch', this.isTouch);
     this._msgT = 0; this._flashT = 0; this._hitT = 0; this._dmgT = 0;
     this._cache = {};
     this.setup = null;
+    this.pausedByUser = false;
   }
 
   saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch { /* ignore */ } }
@@ -31,11 +40,14 @@ export class UI {
     this.game = game;
     this.setup = game.defaultSetup('hakuyo');
     this._bindScreens();
+    this._bindSettings();
     this._bindTouch();
     this._bindKeyboard();
+    this._bindMouse();
     this._bindGlobal();
     this._buildMinimapBase();
     audio.setMuted(this.settings.muted);
+    audio.setVolume(this.settings.volume);
     this._syncMute();
     this.checkOrientation();
     this.showScreen('title');
@@ -46,6 +58,7 @@ export class UI {
     for (const id of ['title', 'formation', 'result']) $(id).classList.toggle('show', id === name);
     document.body.classList.toggle('in-menu', name !== null);
     $('hud').classList.toggle('show', name === null);
+    if (name !== null) this._exitLock();
   }
 
   _requestFullscreen() {
@@ -57,43 +70,125 @@ export class UI {
     try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch { /* ignore */ }
   }
 
+  _exitLock() { if (document.pointerLockElement) document.exitPointerLock(); }
+
   _bindScreens() {
     const click = (id, fn) => $(id).addEventListener('click', (e) => { e.preventDefault(); audio.unlock(); audio.play('ui'); fn(); });
     click('btnToFormation', () => { this._requestFullscreen(); this.buildFormation(); this.showScreen('formation'); });
-    click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this.startGame(); });
+    click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this._startOrGuide(); });
     click('btnBackTitle', () => this.showScreen('title'));
-    click('btnStart', () => { this._requestFullscreen(); this.startGame(); });
+    click('btnStart', () => { this._requestFullscreen(); this._startOrGuide(); });
     click('btnAgain', () => this.startGame());
     click('btnToForm', () => { this.buildFormation(); this.showScreen('formation'); });
-    click('bSettings', () => this.openSettings());
+    click('bSettings', () => this.openSettings(true));
     click('btnCloseSettings', () => this.closeSettings());
     click('btnQuit', () => { this.closeSettings(); this.game.phase = 'menu'; for (const a of this.game.actors) a.model.visible = false; this.showScreen('title'); });
+    click('btnSettingsTitle', () => this.openSettings(false));
+    click('btnGuide', () => this.openGuide(false));
+    click('btnGuideClose', () => { this.closeGuide(); });
     click('bMute', () => { this.settings.muted = !this.settings.muted; audio.setMuted(this.settings.muted); this._syncMute(); this.saveSettings(); });
-    const sens = $('sSens');
-    sens.addEventListener('input', () => { this.settings.sensitivity = parseFloat(sens.value); $('sSensVal').textContent = sens.value; this.saveSettings(); });
-    $('sQuality').addEventListener('change', (e) => { this.settings.quality = e.target.value; this.game.applyQuality(e.target.value); this.saveSettings(); });
-    $('sInvert').addEventListener('change', (e) => { this.settings.invertY = e.target.checked; this.saveSettings(); });
-    $('sFps').addEventListener('change', (e) => { this.settings.showFps = e.target.checked; $('fps').style.display = e.target.checked ? 'block' : 'none'; this.saveSettings(); });
-    $('fps').style.display = this.settings.showFps ? 'block' : 'none';
+    $('sNoGuide').addEventListener('change', (e) => { try { localStorage.setItem(GUIDE_KEY, e.target.checked ? '1' : '0'); } catch { /* ignore */ } });
+    // タブ
+    for (const tab of document.querySelectorAll('#pause .tab')) {
+      tab.addEventListener('click', () => {
+        audio.play('ui');
+        for (const t of document.querySelectorAll('#pause .tab')) t.classList.toggle('on', t === tab);
+        for (const p of document.querySelectorAll('#pause .tabpane')) p.classList.toggle('on', p.dataset.pane === tab.dataset.tab);
+      });
+    }
+  }
+
+  // ---------- 設定 ----------
+  _bindSettings() {
+    const S = this.settings;
+    const sync = () => {
+      $('sSens').value = S.sensitivity; $('sSensVal').textContent = (+S.sensitivity).toFixed(2);
+      $('sAdsSens').value = S.adsSensitivity; $('sAdsSensVal').textContent = (+S.adsSensitivity).toFixed(2);
+      $('sInvert').checked = S.invertY;
+      $('sFov').value = S.fov; $('sFovVal').textContent = S.fov;
+      $('sShake').value = S.cameraShake; $('sShakeVal').textContent = (+S.cameraShake).toFixed(2);
+      $('sLockAssist').checked = S.lockAssist;
+      $('sQuality').value = S.quality;
+      $('sRenderScale').value = S.renderScale; $('sRenderScaleVal').textContent = (+S.renderScale).toFixed(2);
+      $('sAutoQ').checked = S.autoQuality;
+      $('sFps').checked = S.showFps;
+      $('sVol').value = S.volume; $('sVolVal').textContent = (+S.volume).toFixed(2);
+      $('sExp').value = S.exposure; $('sExpVal').textContent = (+S.exposure).toFixed(2);
+      $('sRespawn').checked = S.respawn;
+      $('fps').style.display = S.showFps ? 'block' : 'none';
+      $('perf').style.display = S.showFps ? 'block' : 'none';
+      const Q = this.game ? this.game.qcfg : null;
+      $('vidInfo').textContent = this.game ? `現在: ${this.game.quality} / 描画倍率 ${this.game.pixelRatio.toFixed(2)}x / 影 ${Q.shadow || 'なし'}px` : '';
+    };
+    this._syncSettings = sync;
+    const on = (id, key, fn, after) => {
+      const el = $(id);
+      el.addEventListener('input', () => { this.settings[key] = fn(el); if (after) after(); this.saveSettings(); sync(); });
+      el.addEventListener('change', () => { this.settings[key] = fn(el); if (after) after(); this.saveSettings(); sync(); });
+    };
+    on('sSens', 'sensitivity', e => +e.value);
+    on('sAdsSens', 'adsSensitivity', e => +e.value);
+    on('sInvert', 'invertY', e => e.checked);
+    on('sFov', 'fov', e => +e.value, () => { this.game.camera.fov = this.settings.fov; this.game.camera.updateProjectionMatrix(); });
+    on('sShake', 'cameraShake', e => +e.value);
+    on('sLockAssist', 'lockAssist', e => e.checked);
+    on('sQuality', 'quality', e => e.value, () => this.game.applyQuality(this.settings.quality));
+    on('sRenderScale', 'renderScale', e => +e.value, () => this.game.applyQuality(this.settings.quality));
+    on('sAutoQ', 'autoQuality', e => e.checked);
+    on('sFps', 'showFps', e => e.checked);
+    on('sVol', 'volume', e => +e.value, () => audio.setVolume(this.settings.volume));
+    on('sExp', 'exposure', e => +e.value, () => this.game.applyQuality(this.settings.quality));
+    on('sRespawn', 'respawn', e => e.checked, () => { this.game.ruleOptions.respawn = this.settings.respawn; });
+  }
+
+  openSettings(pause = true) {
+    this._syncSettings && this._syncSettings();
+    $('pauseTitle').textContent = pause ? 'ポーズ' : '設定';
+    $('pause').classList.add('show');
+    if (pause) { this.pausedByUser = true; this.game.paused = true; this._exitLock(); this.resetInput(); }
+  }
+  closeSettings() {
+    $('pause').classList.remove('show');
+    this.pausedByUser = false;
+    this.game.paused = false;
+    this.game.ruleOptions.respawn = this.settings.respawn;
+    this.checkOrientation();
+    if (this.game.phase === 'playing' || this.game.phase === 'countdown') this._requestLock();
+  }
+
+  openGuide(startAfter = true) {
+    this._guideStarts = startAfter;
+    $('guide').classList.add('show');
+    $('sNoGuide').checked = localStorage.getItem(GUIDE_KEY) === '1';
+    this.game.paused = true;
+    this._exitLock();
+  }
+  closeGuide() {
+    $('guide').classList.remove('show');
+    this.game.paused = false;
+    if (this._guideStarts) this.startGame();
+  }
+
+  _startOrGuide() {
+    const hide = localStorage.getItem(GUIDE_KEY) === '1';
+    if (hide) this.startGame(); else this.openGuide(true);
   }
 
   _syncMute() { $('bMute').textContent = this.settings.muted ? '🔇' : '🔊'; $('bMute').classList.toggle('off', this.settings.muted); }
 
-  openSettings() {
-    $('sSens').value = this.settings.sensitivity; $('sSensVal').textContent = this.settings.sensitivity;
-    $('sQuality').value = this.settings.quality; $('sInvert').checked = this.settings.invertY; $('sFps').checked = this.settings.showFps;
-    $('settings').classList.add('show');
-    this._settingsPaused = true; this.game.paused = true;
-    if (document.pointerLockElement) document.exitPointerLock();
-  }
-  closeSettings() {
-    $('settings').classList.remove('show');
-    this._settingsPaused = false; this.checkOrientation();
-  }
-
   startGame() {
+    this.game.ruleOptions.respawn = this.settings.respawn;
     this.game.startMatch(this.setup);
     this.showScreen(null);
+    this._requestLock();
+  }
+
+  _requestLock() {
+    if (this.isTouch) return;
+    const canvas = this.game.renderer.domElement;
+    if (!document.pointerLockElement && canvas.requestPointerLock) {
+      try { const p = canvas.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(() => { try { canvas.requestPointerLock(); } catch { /* ignore */ } }); } catch { /* ignore */ }
+    }
   }
 
   onMatchStart(game) {
@@ -106,7 +201,11 @@ export class UI {
   }
 
   resetInput() {
-    Object.assign(this.input, { moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false, attack: false, shield: false, jumpPressed: false, dashPressed: false, lockPressed: false, swapPressed: false, optPressed: false });
+    Object.assign(this.input, {
+      moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false, attack: false, aim: false, shield: false,
+      walk: false, crouch: false, jumpPressed: false, dashPressed: false, lockPressed: false,
+      swapPressed: false, optPressed: false, reloadPressed: false, weaponPressed: null,
+    });
     this.keys.clear();
   }
 
@@ -165,12 +264,14 @@ export class UI {
     t.className = res.winner === 0 ? 'win' : res.winner === 1 ? 'lose' : 'draw';
     $('resReason').textContent = `${res.reason}${res.survivor >= 0 ? `（${teams[res.survivor].name} 生存点+2）` : res.reason === '時間切れ' ? '（生存点なし）' : ''}`;
     $('resScore').innerHTML = `<span style="color:${teams[0].secondary}">${teams[0].name}</span> <b>${res.score[0]}</b> - <b>${res.score[1]}</b> <span style="color:${teams[1].secondary}">${teams[1].name}</span>`;
+    const mvp = res.rows.slice().sort((a, b) => (b.kills * 100 + b.dmg) - (a.kills * 100 + a.dmg))[0];
+    $('resMvp').textContent = mvp ? `MVP：${mvp.name}（撃破 ${mvp.kills} ／ 与ダメ ${mvp.dmg}）` : '';
     let html = '<tr><th>隊</th><th>名前</th><th>撃破</th><th>被撃破</th><th>与ダメージ</th><th>状態</th></tr>';
     for (const r of res.rows) {
       html += `<tr class="${r.team === 0 ? 'ally' : 'enemy'}${r.isPlayer ? ' me' : ''}"><td>${teams[r.team].name}</td><td>${r.name}${r.isPlayer ? '（あなた）' : ''}</td><td>${r.kills}</td><td>${r.deaths}</td><td>${r.dmg}</td><td>${r.alive ? '生存' : '緊急脱出'}</td></tr>`;
     }
     $('resTable').innerHTML = html;
-    if (document.pointerLockElement) document.exitPointerLock();
+    this._exitLock();
     this.showScreen('result');
   }
 
@@ -209,7 +310,7 @@ export class UI {
     };
     stickZone.addEventListener('pointerup', stickEnd); stickZone.addEventListener('pointercancel', stickEnd);
 
-    // 視点
+    // 視点（スワイプ）
     const look = $('lookZone');
     let lookId = null, lx = 0, ly = 0;
     look.addEventListener('pointerdown', (e) => {
@@ -220,12 +321,12 @@ export class UI {
     });
     look.addEventListener('pointermove', (e) => {
       if (e.pointerId !== lookId) return;
-      I.lookDX += e.clientX - lx; I.lookDY += e.clientY - ly; lx = e.clientX; ly = e.clientY;
+      const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
+      if (this.game) this.game.applyLook(dx * 2.2, dy * 2.2);
     });
     const lookEnd = (e) => { if (e.pointerId === lookId) { lookId = null; I.looking = false; } };
     look.addEventListener('pointerup', lookEnd); look.addEventListener('pointercancel', lookEnd);
 
-    // ボタン
     const hold = (id, key, dragLook = false) => {
       const el = $(id);
       let pid = null, px = 0, py = 0;
@@ -237,7 +338,8 @@ export class UI {
       });
       el.addEventListener('pointermove', (e) => {
         if (!dragLook || e.pointerId !== pid) return;
-        I.lookDX += e.clientX - px; I.lookDY += e.clientY - py; px = e.clientX; py = e.clientY;
+        const dx = e.clientX - px, dy = e.clientY - py; px = e.clientX; py = e.clientY;
+        if (this.game) this.game.applyLook(dx * 1.6, dy * 1.6);
       });
       const end = (e) => { if (e.pointerId !== pid) return; pid = null; I[key] = false; el.classList.remove('down'); if (dragLook && lookId === null) I.looking = false; };
       el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
@@ -252,14 +354,16 @@ export class UI {
     };
     hold('bAttack', 'attack', true);
     hold('bShield', 'shield', true);
+    hold('bCrouch', 'crouch');
     press('bJump', 'jumpPressed');
     press('bLock', 'lockPressed');
     press('bSwap', 'swapPressed');
     press('bOpt', 'optPressed');
+    press('bReload', 'reloadPressed');
     press('bDash', 'dashPressed');
   }
 
-  // ---------- キーボード・マウス ----------
+  // ---------- キーボード ----------
   _bindKeyboard() {
     const I = this.input;
     const updateMove = () => {
@@ -268,22 +372,35 @@ export class UI {
       const y = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
       const l = Math.hypot(x, y) || 1;
       I.moveX = x / l; I.moveY = y / l;
-      I.walk = k.has('KeyC') || k.has('ControlLeft');
+      I.walk = k.has('AltLeft');
     };
     window.addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
       audio.unlock();
-      if (e.repeat) return;
       this.keys.add(e.code);
-      switch (e.code) {
-        case 'Space': I.jumpPressed = true; e.preventDefault(); break;
-        case 'ShiftLeft': case 'ShiftRight': I.dashPressed = true; break;
-        case 'KeyQ': I.swapPressed = true; break;
-        case 'KeyE': I.optPressed = true; break;
-        case 'KeyR': case 'Tab': I.lockPressed = true; e.preventDefault(); break;
-        case 'KeyF': I.shield = true; break;
-        case 'KeyM': $('bMute').click(); break;
-        case 'Escape': if (this.game.phase === 'playing' || this.game.phase === 'countdown') { if ($('settings').classList.contains('show')) this.closeSettings(); else this.openSettings(); } break;
+      if (!e.repeat) {
+        switch (e.code) {
+          case 'Space': I.jumpPressed = true; e.preventDefault(); break;
+          case 'ShiftLeft': case 'ShiftRight': I.dashPressed = true; break;
+          case 'KeyC': I.crouch = !I.crouch; break;
+          case 'KeyR': I.reloadPressed = true; break;
+          case 'KeyQ': I.swapPressed = true; break;
+          case 'KeyE': I.optPressed = true; break;
+          case 'Tab': I.lockPressed = true; e.preventDefault(); break;
+          case 'KeyF': I.shield = true; break;
+          case 'Escape':
+            if ($('pause').classList.contains('show')) this.closeSettings();
+            else if ($('guide').classList.contains('show')) this.closeGuide();
+            else this.openSettings(true);
+            break;
+          case 'KeyM': $('bMute').click(); break;
+          case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5':
+          case 'Digit6': case 'Digit7': case 'Digit8': case 'Digit9': case 'Digit0': {
+            const idx = (+e.code.slice(5) + 9) % 10; // 1→0 ... 0→9
+            I.weaponPressed = WEAPON_ORDER[idx];
+            break;
+          }
+        }
       }
       updateMove();
     });
@@ -292,42 +409,67 @@ export class UI {
       if (e.code === 'KeyF') I.shield = false;
       updateMove();
     });
+  }
+
+  // ---------- マウス ----------
+  _bindMouse() {
     const canvas = this.game.renderer.domElement;
-    const look = $('lookZone');
-    const onDown = (e) => {
-      if (e.pointerType !== 'mouse') return;
+    const isUI = (el) => !!(el && el.closest && el.closest('button, .screen, #pause, #guide, .mbtn, select, input, .scrollable'));
+    document.addEventListener('mousedown', (e) => {
+      if (isUI(e.target)) return;
       audio.unlock();
-      if (this.game.phase === 'playing' || this.game.phase === 'countdown') {
-        if (!document.pointerLockElement && canvas.requestPointerLock) { try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ } }
-        if (e.button === 0) I.attack = true;
-        if (e.button === 2) I.shield = true;
-        if (e.button === 1) I.lockPressed = true;
+      const ph = this.game.phase;
+      if (ph !== 'playing' && ph !== 'countdown' && ph !== 'result') return;
+      if (!document.pointerLockElement && !this.isTouch && !this.lockFailed) {
+        // ロック取得のクリックは射撃しない（誤射防止）。ロック不可の環境では通常操作にフォールバック
+        this._requestLock();
+        return;
       }
-    };
-    look.addEventListener('mousedown', (e) => onDown({ pointerType: 'mouse', button: e.button }));
-    stickZoneMouse(this, onDown);
-    window.addEventListener('mouseup', (e) => { if (e.button === 0) I.attack = false; if (e.button === 2) I.shield = false; });
-    window.addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement) { I.lookDX += e.movementX * 0.6; I.lookDY += e.movementY * 0.6; }
+      if (e.button === 0) this.input.attack = true;
+      else if (e.button === 2) this.input.aim = true;
+      else if (e.button === 1) { this.input.lockPressed = true; e.preventDefault(); }
+      else if (e.button === 3 || e.button === 4) this.input.shield = true;
     });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.input.attack = false;
+      if (e.button === 2) this.input.aim = false;
+      if (e.button === 3 || e.button === 4) this.input.shield = false;
+    });
+    // 生の移動量（Pointer Lock）
+    const raw = 'onpointerrawupdate' in window;
+    const onMove = (e) => {
+      if (!document.pointerLockElement && !this.lockFailed) return;
+      const mx = e.movementX || 0, my = e.movementY || 0;
+      if (mx || my) this.game.applyLook(mx, my);
+    };
+    if (raw) document.addEventListener('pointerrawupdate', onMove, { passive: true });
+    else window.addEventListener('mousemove', onMove, { passive: true });
     window.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.addEventListener('pointerlockchange', () => {
+      const locked = !!document.pointerLockElement;
+      document.body.classList.toggle('locked', locked);
+      if (!locked && !this.pausedByUser && !this.game.paused && (this.game.phase === 'playing' || this.game.phase === 'countdown')) {
+        // ロック解除（Esc等）はポーズ扱い
+        if (!document.pointerLockElement && !this.isTouch) this.openSettings(true);
+      }
+    });
+    document.addEventListener('pointerlockerror', () => { this.lockFailed = true; document.body.classList.add('nolock'); });
   }
 
   _bindGlobal() {
     window.addEventListener('resize', () => { this.game.resize(); this.checkOrientation(); });
     window.addEventListener('orientationchange', () => setTimeout(() => { this.game.resize(); this.checkOrientation(); }, 250));
-    // スクロール・ピンチ・長押し抑止
     document.addEventListener('touchmove', (e) => { if (!e.target.closest || !e.target.closest('.scrollable')) e.preventDefault(); }, { passive: false });
     document.addEventListener('gesturestart', (e) => e.preventDefault());
     document.addEventListener('dblclick', (e) => e.preventDefault());
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.resetInput(); });
-    window.addEventListener('blur', () => this.resetInput());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.resetInput(); this.input.attack = this.input.aim = this.input.shield = false; } });
+    window.addEventListener('blur', () => { this.input.attack = false; this.input.aim = false; this.input.shield = false; this.keys.clear(); this.input.moveX = this.input.moveY = 0; });
   }
 
   checkOrientation() {
     const portrait = window.innerHeight > window.innerWidth && this.isTouch;
     $('rotate').classList.toggle('show', portrait);
-    if (this.game) this.game.paused = portrait || !!this._settingsPaused;
+    if (this.game) this.game.paused = portrait || this.pausedByUser;
     if (portrait) this.resetInput();
   }
 
@@ -337,7 +479,7 @@ export class UI {
     const el = $('bigMsg'); el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
     this._msgT = dur;
   }
-  flash(text) { const el = $('flash'); el.textContent = text; el.classList.add('show'); this._flashT = 1.0; }
+  flash(text, dur = 1.0) { const el = $('flash'); el.textContent = text; el.classList.add('show'); this._flashT = dur; }
   hitMarker(blocked, kill) {
     const el = $('hitmarker');
     el.className = kill ? 'kill show' : blocked ? 'blocked show' : 'show';
@@ -346,8 +488,7 @@ export class UI {
   damageFlash(dir, camYaw) {
     this._dmgT = 0.5;
     if (dir) {
-      // 攻撃が来た方向
-      const ang = Math.atan2(-dir.x, -dir.z); // ワールドでの来た方向
+      const ang = Math.atan2(-dir.x, -dir.z);
       const rel = ang - camYaw;
       const deg = -rel * 180 / Math.PI + 180;
       $('dmgArrow').style.transform = `translate(-50%,-50%) rotate(${deg}deg)`;
@@ -391,10 +532,8 @@ export class UI {
       g.fillStyle = '#3a4456'; g.fillRect(P(b.x0), P(b.z0), b.w / W * S, b.d / W * S);
       g.fillStyle = '#4b5870'; g.fillRect(P(b.x0) + 3, P(b.z0) + 3, b.w / W * S - 6, b.d / W * S - 6);
       g.strokeStyle = '#9fb3d4'; g.lineWidth = 2.5; g.strokeRect(P(b.x0), P(b.z0), b.w / W * S, b.d / W * S);
-      // 入口
       g.fillStyle = '#7dffb0';
       g.beginPath(); g.arc(P(b.doorPos.x), P(b.doorPos.z), 4, 0, 7); g.fill();
-      // 階数
       g.fillStyle = '#c8d4ea'; g.font = 'bold 18px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(b.floors + 'F', P(b.cx), P(b.cz));
     }
@@ -410,7 +549,7 @@ export class UI {
     const ctx = this.mmCtx, mm = ctx.canvas, W = mm.width, H = mm.height;
     const p = game.player && !game.player.dead ? game.player : (game.spectate || game.player);
     if (!p) return;
-    const range = 75; // 半径m
+    const range = 75;
     const k = (W / 2) / range;
     ctx.save();
     ctx.clearRect(0, 0, W, H);
@@ -422,10 +561,8 @@ export class UI {
     ctx.translate(-(p.pos.x + 130) * this.mmScale, -(p.pos.z + 130) * this.mmScale);
     ctx.drawImage(this.mmBase, 0, 0);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    // ワールド→ミニマップ
     const cy = Math.cos(game.camYaw), sy = Math.sin(game.camYaw);
     const toMM = (x, z) => { const dx = (x - p.pos.x) * k, dz = (z - p.pos.z) * k; return [W / 2 + dx * cy - dz * sy, H / 2 + dx * sy + dz * cy]; };
-    // プレイヤーがいる建物を強調
     const pb = game.city.buildingAt(p.pos.x, p.pos.y, p.pos.z);
     if (pb) {
       ctx.strokeStyle = '#ffd36a'; ctx.lineWidth = 2 * (W / 150);
@@ -434,7 +571,6 @@ export class UI {
       ctx.closePath(); ctx.stroke();
     }
     const u = W / 150;
-    // 視界コーン
     ctx.fillStyle = 'rgba(120,200,255,0.18)';
     ctx.beginPath(); ctx.moveTo(W / 2, H / 2); ctx.arc(W / 2, H / 2, 40 * u, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55); ctx.closePath(); ctx.fill();
     for (const a of game.actors) {
@@ -449,7 +585,6 @@ export class UI {
         ctx.beginPath(); ctx.moveTo(x, z - 7 * u); ctx.lineTo(x + 5 * u, z + 5 * u); ctx.lineTo(x, z + 2.5 * u); ctx.lineTo(x - 5 * u, z + 5 * u); ctx.closePath(); ctx.fill();
       } else {
         ctx.beginPath(); ctx.arc(x, z, 4 * u, 0, 7); ctx.fill();
-        // 向き
         const fx = -Math.sin(a.yaw), fz = -Math.cos(a.yaw);
         const [x2, z2] = toMM(a.pos.x + fx * 6, a.pos.z + fz * 6);
         ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1.5 * u; ctx.beginPath(); ctx.moveTo(x, z); ctx.lineTo(x2, z2); ctx.stroke();
@@ -464,7 +599,6 @@ export class UI {
     }
     ctx.restore();
     ctx.strokeStyle = 'rgba(160,200,255,0.6)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(W / 2, H / 2, W / 2 - 1, 0, 7); ctx.stroke();
-    // 方位
     const nx = W / 2 + Math.sin(-game.camYaw) * (W / 2 - 9 * u), nz = H / 2 - Math.cos(-game.camYaw) * (W / 2 - 9 * u);
     ctx.fillStyle = '#ffcf5a'; ctx.font = `bold ${9 * u}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('N', nx, nz);
   }
@@ -475,7 +609,8 @@ export class UI {
     if (this._cache[key] === val) return;
     this._cache[key] = val;
     const el = $(id);
-    if (prop === 'text') el.textContent = val; else if (prop === 'html') el.innerHTML = val; else if (prop === 'width') el.style.width = val; else if (prop === 'class') el.className = val;
+    if (prop === 'text') el.textContent = val; else if (prop === 'html') el.innerHTML = val; else if (prop === 'width') el.style.width = val;
+    else if (prop === 'class') el.className = val; else if (prop === 'opacity') el.style.opacity = val;
   }
 
   updateHUD(game, dt) {
@@ -502,17 +637,37 @@ export class UI {
       this._set('bAttackLabel', 'text', p.weapon.kind === 'melee' ? '斬撃' : p.weapon.kind === 'sniper' ? '狙撃' : '射撃');
       this._set('bOpt', 'class', 'btn' + (p.optCd > 0 && op.key !== 'bagworm' ? ' cd' : '') + (p.bagworm ? ' on' : ''));
       this._set('bLock', 'class', 'btn' + (p.lockTarget ? ' on' : ''));
-      this._set('crosshair', 'class', p.weapon.kind === 'melee' ? 'melee' : p.weapon.kind === 'sniper' ? 'sniper' : '');
+      this._set('bCrouch', 'class', 'btn' + (p.crouch ? ' on' : ''));
+      this._set('crosshair', 'class', (p.weapon.kind === 'melee' ? 'melee' : p.weapon.kind === 'sniper' ? 'sniper' : '') + (p.ads ? ' ads' : ''));
+      // 弾薬
+      const w = p.weapon;
+      if (w.mag) {
+        const now = p.mag[p.weaponKey] !== undefined ? p.mag[p.weaponKey] : w.mag;
+        this._set('ammoBox', 'class', now <= Math.ceil(w.mag * 0.25) ? 'low' : '');
+        this._set('ammoNow', 'text', String(now));
+        this._set('ammoMax', 'text', String(w.mag));
+        if (now <= Math.ceil(w.mag * 0.25)) $('ammoNow').classList.add('low'); else $('ammoNow').classList.remove('low');
+      } else {
+        this._set('ammoNow', 'text', '∞');
+        this._set('ammoMax', 'text', '');
+        this._set('ammoBox', 'class', 'melee');
+      }
+      const rb = $('reloadBar');
+      if (p.reloadT > 0) {
+        rb.classList.add('on');
+        rb.firstElementChild.style.width = ((1 - p.reloadT / p.reloadDur) * 100).toFixed(0) + '%';
+      } else rb.classList.remove('on');
       const status = [];
       if (p.slowT > 0) status.push('ワイヤー減速');
       if (p.weightT > 0) status.push('鉛弾 重量');
       if (p.bagworm) status.push('バッグワーム');
       if (p.shieldOn) status.push('シールド');
+      if (p.crouch) status.push('しゃがみ');
+      if (p.ads) status.push('エイム');
       const b = game.city.buildingAt(p.pos.x, p.pos.y, p.pos.z);
       if (b) { const fl = Math.floor((p.pos.y + 0.5) / FLOOR_H); status.push(fl >= b.floors ? '屋上' : `屋内 ${fl + 1}F`); }
       this._set('statusTags', 'text', status.join('　'));
     }
-    // チームリスト
     if (this._teamRows) for (const r of this._teamRows) {
       const hp = r.a.dead ? 0 : Math.ceil(r.a.hp);
       if (hp !== r.last) {
@@ -521,7 +676,6 @@ export class UI {
         r.row.classList.toggle('dead', r.a.dead);
       }
     }
-    // ロックオン
     const lb = $('lockBox');
     if (p && p.lockTarget && !p.lockTarget.dead) {
       game.camera.updateMatrixWorld();
@@ -534,17 +688,15 @@ export class UI {
         $('lockDist').textContent = d.toFixed(0) + 'm';
       } else lb.style.display = 'none';
     } else lb.style.display = 'none';
-    // タイマー類
     if (this._hitT > 0) { this._hitT -= dt; if (this._hitT <= 0) $('hitmarker').classList.remove('show'); }
     if (this._flashT > 0) { this._flashT -= dt; if (this._flashT <= 0) $('flash').classList.remove('show'); }
     if (this._msgT > 0) { this._msgT -= dt; if (this._msgT <= 0) $('bigMsg').classList.remove('show'); }
     if (this._dmgT > 0) { this._dmgT -= dt; const o = Math.max(0, this._dmgT * 1.6); $('dmgVignette').style.opacity = o.toFixed(2); $('dmgArrow').style.opacity = Math.min(1, o).toFixed(2); }
-    if (this.settings.showFps) this._set('fps', 'text', `${game.fps.toFixed(0)} fps`);
+    if (this.settings.showFps) {
+      this._set('fps', 'text', `${game.fps.toFixed(0)} fps`);
+      this._set('perf', 'text', `更新 ${game._lastUpd ? game._lastUpd.toFixed(1) : '-'}ms / 描画 ${game._lastRen ? game._lastRen.toFixed(1) : '-'}ms / ${game.quality}`);
+    }
     this._mmT = (this._mmT || 0) - dt;
     if (this._mmT <= 0) { this._mmT = 1 / 30; this._drawMinimap(game); }
   }
-}
-
-function stickZoneMouse(ui, onDown) {
-  $('stickZone').addEventListener('mousedown', (e) => { if (!ui.isTouch) onDown({ pointerType: 'mouse', button: e.button }); });
 }

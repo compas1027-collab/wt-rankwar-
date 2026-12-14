@@ -17,7 +17,7 @@ class AudioSys {
       if (!AC) return;
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.7;
+      this.master.gain.value = this.muted ? 0 : (this.volume === undefined ? 0.7 : this.volume);
       const comp = this.ctx.createDynamicsCompressor();
       comp.threshold.value = -14; comp.ratio.value = 6;
       this.master.connect(comp); comp.connect(this.ctx.destination);
@@ -38,7 +38,12 @@ class AudioSys {
 
   setMuted(m) {
     this.muted = m;
-    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.7, this.ctx.currentTime, 0.05);
+    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : (this.volume === undefined ? 0.7 : this.volume), this.ctx.currentTime, 0.05);
+  }
+
+  setVolume(v) {
+    this.volume = v;
+    if (this.master && !this.muted) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
   }
 
   setListener(x, y, z) { this.listener.x = x; this.listener.y = y; this.listener.z = z; }
@@ -289,6 +294,25 @@ class AudioSys {
   _s_swap(v) {
     const o = this._out(v * 0.3, 0);
     this._osc('triangle', 500, 900, 0.07, 0.4, o);
+  }
+  // マガジン排出→装填の2段音
+  _s_reload(v) {
+    const o = this._out(v * 0.5, 0.1);
+    this._noise(0.05, 0.5, o, 'bandpass', 2200, 1200, 3, 0.0);
+    this._osc('square', 320, 180, 0.05, 0.22, o, 0.0);
+    this._noise(0.06, 0.55, o, 'bandpass', 1500, 900, 3, 0.28);
+    this._osc('square', 260, 420, 0.06, 0.25, o, 0.3);
+  }
+  _s_reloadEnd(v) {
+    const o = this._out(v * 0.45, 0.1);
+    this._osc('triangle', 700, 1200, 0.08, 0.3, o);
+    this._noise(0.05, 0.4, o, 'highpass', 3000, 1500, 2);
+  }
+  // トリガー発動（武器切替の発光）
+  _s_trigger(v) {
+    const o = this._out(v * 0.35, 0.2);
+    this._osc('sine', 1400, 2200, 0.12, 0.3, o);
+    this._osc('triangle', 700, 1100, 0.12, 0.2, o);
   }
 
   _startAmbience() {

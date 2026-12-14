@@ -44,9 +44,10 @@
   <canvas id="minimap"></canvas>
   <div id="topBtns">
     <button id="bMute" class="ibtn" aria-label="ミュート">🔊</button>
-    <button id="bSettings" class="ibtn" aria-label="設定">⚙</button>
+    <button id="bSettings" class="ibtn" aria-label="ポーズ">⏸</button>
   </div>
   <div id="fps"></div>
+  <div id="perf"></div>
 
   <div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
   <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
@@ -58,6 +59,7 @@
 
   <div id="status">
     <div id="statusTags"></div>
+    <div id="ammoBox"><b id="ammoNow">30</b><span class="sep">/</span><i id="ammoMax">30</i><div id="reloadBar"><i></i></div></div>
     <div class="bar hp"><label>HP</label><div class="track"><div id="hpBar" class="fill"></div></div><span id="hpText">100</span></div>
     <div class="bar trion"><label>トリオン</label><div class="track"><div id="trionBar" class="fill"></div></div><span id="trionText">100</span></div>
     <div class="bar shield"><label>シールド</label><div class="track"><div id="shieldBar" class="fill"></div></div></div>
@@ -74,9 +76,11 @@
     <button id="bLock" class="btn"><span>LOCK</span></button>
     <button id="bSwap" class="btn"><span class="sm">MAIN/SUB</span><span id="bSwapLabel"></span></button>
     <button id="bOpt" class="btn"><span class="sm">OPT</span><span id="bOptLabel"></span></button>
+    <button id="bCrouch" class="btn"><span class="sm">CROUCH</span></button>
+    <button id="bReload" class="btn"><span class="sm">RELOAD</span></button>
   </div>
   <button id="bDash" class="btn"><span>ダッシュ</span></button>
-  <div id="keyHelp">WASD:移動 マウス:視点 左クリック:攻撃 右クリック/F:シールド Space:ジャンプ Shift:ダッシュ Q:MAIN/SUB E:OPT R:LOCK C:歩き Esc:設定</div>
+  <div id="keyHelp">WASD 移動 ／ マウス 視点 ／ 左クリック 射撃 ／ 右クリック エイム ／ F シールド ／ Space ジャンプ ／ Shift ダッシュ ／ C しゃがみ ／ R リロード ／ 1-0 武器切替 ／ Q MAIN/SUB ／ E オプション ／ Tab ロックオン ／ Esc ポーズ</div>
 </div>
 
 <!-- ===== タイトル ===== -->
@@ -88,8 +92,10 @@
     <div class="menu-btns">
       <button id="btnToFormation" class="mbtn primary">部隊編成して開始</button>
       <button id="btnQuick" class="mbtn">クイック対戦（白鷹隊 vs 二宮隊）</button>
+      <button id="btnGuide" class="mbtn">操作説明</button>
+      <button id="btnSettingsTitle" class="mbtn">設定</button>
     </div>
-    <p class="note">横画面でプレイしてください。左スティックで移動、右側ドラッグで視点、LOCKで敵をロックオン。</p>
+    <p class="note">PC推奨：クリックでマウス視点（Pointer Lock）が有効になります。WASDで移動、右クリックでエイム、Escでポーズ。</p>
   </div>
 </div>
 
@@ -114,6 +120,7 @@
     <div id="resTitle">勝利</div>
     <div id="resReason"></div>
     <div id="resScore"></div>
+    <div id="resMvp"></div>
     <table id="resTable"></table>
     <div class="menu-btns row">
       <button id="btnToForm" class="mbtn">編成に戻る</button>
@@ -122,20 +129,102 @@
   </div>
 </div>
 
-<!-- ===== 設定 ===== -->
-<div id="settings" class="screen overlay">
+<!-- ===== ポーズ／設定 ===== -->
+<div id="pause" class="screen overlay">
   <div class="set-wrap scrollable">
-    <h2>設定</h2>
-    <label class="srow">視点感度 <input id="sSens" type="range" min="0.2" max="2.5" step="0.1" value="1"><span id="sSensVal">1</span></label>
-    <label class="srow">画質
-      <select id="sQuality"><option value="high">高（影2048）</option><option value="mid">中（影1024）</option><option value="low">低（影512）</option><option value="off">最低（影なし）</option></select>
-    </label>
-    <label class="srow">上下反転 <input id="sInvert" type="checkbox"></label>
-    <label class="srow">FPS表示 <input id="sFps" type="checkbox"></label>
-    <div class="menu-btns row">
-      <button id="btnQuit" class="mbtn">タイトルへ</button>
-      <button id="btnCloseSettings" class="mbtn primary">閉じる</button>
+    <h2 id="pauseTitle">ポーズ</h2>
+    <div class="tabs">
+      <button class="tab on" data-tab="ctl">操作</button>
+      <button class="tab" data-tab="cam">視点・感度</button>
+      <button class="tab" data-tab="vid">画質</button>
+      <button class="tab" data-tab="audio">音・その他</button>
     </div>
+
+    <div class="tabpane on" data-pane="ctl">
+      <table class="keys">
+        <tr><th>W A S D</th><td>移動（前後左右）</td></tr>
+        <tr><th>マウス</th><td>視点（クリックでロック／Escで解除）</td></tr>
+        <tr><th>左クリック</th><td>射撃・斬撃</td></tr>
+        <tr><th>右クリック</th><td>エイム（ズーム＋精度向上）</td></tr>
+        <tr><th>F / マウスサイド</th><td>シールド</td></tr>
+        <tr><th>Space</th><td>ジャンプ</td></tr>
+        <tr><th>Shift</th><td>ダッシュ（瞬発）</td></tr>
+        <tr><th>C</th><td>しゃがみ（押している間）</td></tr>
+        <tr><th>R</th><td>リロード</td></tr>
+        <tr><th>1 〜 0</th><td>武器切替（弧月〜アイビス）</td></tr>
+        <tr><th>Q</th><td>MAIN / SUB 切替</td></tr>
+        <tr><th>E</th><td>オプション（グラスホッパー等）</td></tr>
+        <tr><th>Tab / マウス中ボタン</th><td>ロックオン</td></tr>
+        <tr><th>Esc</th><td>ポーズ（この画面）</td></tr>
+        <tr><th>M</th><td>ミュート切替</td></tr>
+      </table>
+      <p class="hintline">タッチ端末では画面のスティック／ボタンで同じ操作ができます。</p>
+    </div>
+
+    <div class="tabpane" data-pane="cam">
+      <label class="srow">マウス感度 <input id="sSens" type="range" min="0.15" max="4" step="0.05" value="1"><span id="sSensVal">1.00</span></label>
+      <label class="srow">エイム中の感度倍率 <input id="sAdsSens" type="range" min="0.2" max="1.5" step="0.05" value="0.6"><span id="sAdsSensVal">0.60</span></label>
+      <label class="srow">垂直反転 <input id="sInvert" type="checkbox"></label>
+      <label class="srow">視野角（FOV） <input id="sFov" type="range" min="55" max="100" step="1" value="66"><span id="sFovVal">66</span></label>
+      <label class="srow">カメラの揺れ <input id="sShake" type="range" min="0" max="1.5" step="0.05" value="1"><span id="sShakeVal">1.00</span></label>
+      <label class="srow">ロックオン追従 <input id="sLockAssist" type="checkbox" checked></label>
+    </div>
+
+    <div class="tabpane" data-pane="vid">
+      <label class="srow">画質プリセット
+        <select id="sQuality">
+          <option value="high">高（影2048・ブルーム）</option>
+          <option value="mid">中（影1024）</option>
+          <option value="low">低（影512・軽量）</option>
+          <option value="off">最低（影なし）</option>
+        </select>
+      </label>
+      <label class="srow">解像度スケール <input id="sRenderScale" type="range" min="0.5" max="1.5" step="0.05" value="1"><span id="sRenderScaleVal">1.00</span></label>
+      <label class="srow">重いとき自動で画質を下げる <input id="sAutoQ" type="checkbox" checked></label>
+      <label class="srow">FPS表示 <input id="sFps" type="checkbox"></label>
+      <p class="hintline" id="vidInfo"></p>
+    </div>
+
+    <div class="tabpane" data-pane="audio">
+      <label class="srow">音量 <input id="sVol" type="range" min="0" max="1" step="0.05" value="0.7"><span id="sVolVal">0.70</span></label>
+      <label class="srow">画面の明るさ <input id="sExp" type="range" min="0.6" max="1.6" step="0.05" value="1"><span id="sExpVal">1.00</span></label>
+      <label class="srow">練習モード（撃破後6秒で復帰） <input id="sRespawn" type="checkbox"></label>
+      <p class="hintline">ランク戦ルールでは撃破されたら試合終了まで復帰しません。練習モードは設定したときだけ有効です。</p>
+      <div class="menu-btns row">
+        <button id="btnQuit" class="mbtn">タイトルへ</button>
+      </div>
+    </div>
+
+    <div class="menu-btns row">
+      <button id="btnCloseSettings" class="mbtn primary">再開する</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 初回ガイド ===== -->
+<div id="guide" class="screen overlay">
+  <div class="guide-wrap">
+    <h2>操作ガイド</h2>
+    <div class="guide-cols">
+      <div>
+        <h3>移動</h3>
+        <p><b>WASD</b> 移動　<b>Shift</b> ダッシュ　<b>Space</b> ジャンプ　<b>C</b> しゃがみ</p>
+        <h3>視点・射撃</h3>
+        <p><b>マウス</b> 視点（クリックでロック）　<b>左クリック</b> 射撃　<b>右クリック</b> エイム</p>
+        <p><b>R</b> リロード　<b>F</b> シールド　<b>Tab</b> ロックオン</p>
+      </div>
+      <div>
+        <h3>武器</h3>
+        <p><b>1〜0</b> 武器切替　<b>Q</b> MAIN/SUB　<b>E</b> オプション</p>
+        <h3>その他</h3>
+        <p><b>Esc</b> ポーズ／設定　<b>M</b> ミュート</p>
+        <p class="small">3分間・撃破1点。全滅させると生存点+2。</p>
+      </div>
+    </div>
+    <div class="menu-btns row">
+      <button id="btnGuideClose" class="mbtn primary">はじめる</button>
+    </div>
+    <label class="srow center">次回から表示しない <input id="sNoGuide" type="checkbox"></label>
   </div>
 </div>
 

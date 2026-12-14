@@ -154,37 +154,65 @@ export class WeaponSystem {
 
   // ---------- 攻撃 ----------
   muzzle(a, out = new THREE.Vector3()) {
+    // 実際の武器位置から出す（見た目とトレーサーのズレを防ぐ）
+    a.J.weapon.getWorldPosition(out);
     const f = a.aimForward(_v3);
-    return out.set(a.pos.x + Math.cos(a.aimYaw) * 0.28 + f.x * 0.45, a.pos.y + 1.38, a.pos.z - Math.sin(a.aimYaw) * 0.28 + f.z * 0.45);
+    return out.set(out.x + f.x * 0.55, out.y + 0.02, out.z + f.z * 0.55);
+  }
+
+  startReload(a) {
+    const w = a.weapon;
+    if (!w.mag || a.reloadT > 0 || a.dead) return false;
+    if ((a.mag[a.weaponKey] || 0) >= w.mag) return false;
+    a.reloadT = a.reloadDur = w.reload;
+    audio.play('reload', a.pos, a.isPlayer ? 1 : 0.7);
+    if (a.isPlayer) this.game.ui.flash('リロード');
+    return true;
   }
 
   tryAttack(a, force = false) {
     if (a.dead) return false;
     const w = a.weapon;
     if (a.bagworm) { this.game.toggleBagworm(a, false); }
+    if (w.kind !== 'melee' && a.reloadT > 0) return false;
     return w.kind === 'melee' ? this.melee(a, w, force) : this.shoot(a, w, force);
   }
 
   shoot(a, w, force = false) {
     if (!force && a.cooldown > 0) return false;
+    if (a.reloadT > 0) return false;
+    const key = a.weaponKey;
+    if (w.mag && !force) {
+      if ((a.mag[key] || 0) <= 0) { this.startReload(a); return false; }
+    }
     if (a.trion < w.cost) { if (a.isPlayer) this.game.ui.flash('トリオン不足'); a.cooldown = 0.3; return false; }
     a.cooldown = 1 / w.rate;
     a.trion -= w.cost;
+    if (w.mag && !force) a.mag[key] = Math.max(0, (a.mag[key] || 0) - 1);
     a.anim.shootT = w.kind === 'sniper' ? 0.25 : 0.1; a.anim.aimT = 1.2;
+    a.anim.recoil = Math.min(1.2, (a.anim.recoil || 0) + (w.kind === 'sniper' ? 0.95 : w.model === 'cannon' ? 1.1 : 0.5));
+    if (a.isPlayer) {
+      this.game.camKick = Math.min(1.6, this.game.camKick + (w.kind === 'sniper' ? 1.1 : 0.32));
+      this.game.camKickP = Math.min(1.2, this.game.camKickP + (w.kind === 'sniper' ? 0.9 : 0.22));
+    }
     const o = this.muzzle(a, new THREE.Vector3());
     const dir = new THREE.Vector3().subVectors(a.aimPoint, o);
     if (dir.lengthSq() < 0.01) a.aimForward(dir);
     dir.normalize();
-    if (w.spread) {
-      dir.x += (Math.random() - 0.5) * w.spread * 2; dir.y += (Math.random() - 0.5) * w.spread * 2; dir.z += (Math.random() - 0.5) * w.spread * 2;
+    // 拡散：エイム中は精度向上、移動・空中では悪化
+    let spread = w.spread || 0;
+    if (spread) {
+      const moving = Math.hypot(a.vel.x, a.vel.z) > 1.8;
+      spread *= (a.ads ? 0.32 : 1) * (moving ? 1.7 : 1) * (a.onGround ? 1 : 1.8) * (a.crouch ? 0.72 : 1);
+      dir.x += (Math.random() - 0.5) * spread * 2; dir.y += (Math.random() - 0.5) * spread * 2; dir.z += (Math.random() - 0.5) * spread * 2;
       dir.normalize();
     }
     audio.play(w.sound, o);
-    // マズルフラッシュ
     this.particles.burst(o, 4, _c.set(w.color).multiplyScalar(1.5), 2, 0.12, 0.25);
     if (w.beam) this._beamShot(a, w, o, dir);
     else if (w.hitscan) this._hitscan(a, w, o, dir);
     else this._spawnProj(a, w, o, dir);
+    if (w.mag && !force && (a.mag[key] || 0) <= 0) this.startReload(a);
     return true;
   }
 
