@@ -161,6 +161,8 @@ cd work/tools/wt-probe
 python3 v2_full.py      # PC 1280x720 / スマホ横 844x390 の画面・機能・コンソールエラー確認
 python3 v2_gameplay.py  # AIの挙動・指示の効果・レーダー・経路の検証
 python3 v2_shots.py     # 代表スクリーンショット（work/screenshots/wt-rankwar-pro-v2/）
+python3 v3_touch_verify.py     # タッチ操作（全ボタン・タップ射撃・マルチタッチ）
+python3 v3_stick_fix_verify.py # 移動スティックの固着（要素外リリース・blur・ポーズ復帰・リング座標）
 ```
 
 （Chromiumは `LD_LIBRARY_PATH=/workspace/chromedeps/root/usr/lib/x86_64-linux-gnu` で起動しています）

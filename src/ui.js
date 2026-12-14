@@ -332,6 +332,9 @@ export class UI {
       swapPressed: false, optPressed: false, reloadPressed: false, weaponPressed: null, commandPressed: null,
     });
     this.keys.clear();
+    // タッチの保持状態（スティックの指・押しっぱなしの指）も必ず解放する。
+    // ここを残すとポーズや画面遷移のあと「スティックが二度と効かない」固着になる。
+    if (this._resetTouch) this._resetTouch();
   }
 
   // ---------- 編成画面 ----------
@@ -446,6 +449,7 @@ export class UI {
     }
     $('resTable').innerHTML = html;
     this._exitLock();
+    this.resetInput();
     this.showScreen('result');
   }
 
@@ -453,27 +457,71 @@ export class UI {
   // すべての操作は pointerdown で即座に受ける。
   // ・押下フラグは「次の1ステップで必ず1回使われる」まで保持（コマ落ち中でもタップを取りこぼさない）
   // ・指ごとに pointerId を持つので、マルチタッチでも他の指の離しで止まらない
+  // ・move / up / cancel は要素ではなく window で受ける。iOS Safari は指が要素の外へ出たときや
+  //   画面下端（ホームバー）付近でジェスチャーに奪われたときに setPointerCapture が効かず、
+  //   要素へ pointerup が届かないことがある。要素に頼らず window で拾えばそこで必ず解放できる。
+  // ・それでも解放イベント自体が来なかった場合に備え、新しい指がスティックに触れたら古い指を
+  //   捨てて必ず受け付ける（＝永久に固着しない）。指が全部離れたときも総解放する。
   _bindTouch() {
     const I = this.input;
     const live = () => (this.game && this.game.phase === 'playing') || (this.game && this.game.phase === 'countdown');
     const stickZone = $('stickZone'), base = $('stickBase'), knob = $('stickKnob');
-    const lookIds = new Set();       // 視点操作中の指（lookZone / 射撃ボタンのドラッグ共通）
-    this._lookIds = lookIds;
-    let stickId = null, ox = 0, oy = 0;
-    const R = 62;
-    const stickDown = (e) => {
-      if (stickId !== null) return;
-      if (e.pointerType === 'mouse' && !this.isTouch) return;
-      e.preventDefault(); audio.unlock();
-      stickId = e.pointerId; ox = e.clientX; oy = e.clientY;
-      try { stickZone.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-      base.style.left = ox + 'px'; base.style.top = oy + 'px'; base.classList.add('on');
+    const look = $('lookZone');
+    const R = 62;        // スティックの可動半径（＝表示リングの半径 62px）
+    const EDGE = 6;      // 画面端からの余白
+    const isTouchPointer = (e) => !(e.pointerType === 'mouse' && !this.isTouch);
+    const kick = () => { try { audio.unlock(); } catch { /* ignore */ } };
+
+    // 指の状態はすべてこの関数の中に集約し、resetTouch() 一発で必ず解放できるようにする
+    let stickId = null;            // スティックを操作している指
+    let sox = 0, soy = 0;          // その指の原点（clientX / clientY）
+    const lookPts = new Map();     // 視点ドラッグ中の指: pointerId -> {x,y,x0,y0,t0,tw}
+    const holds = [];              // 押している間だけ有効なボタン
+    let dragLookId = null;         // 射撃/シールドボタンで視点も動かしている指
+    this._lookIds = lookPts;
+
+    const stickVisualOff = () => {
+      base.classList.remove('on', 'run');
       knob.style.transform = 'translate(-50%,-50%)';
+    };
+    const updateLooking = () => { I.looking = lookPts.size > 0 || dragLookId !== null; };
+
+    // すべてのタッチ入力を強制解放（ポーズ・画面遷移・blur・visibilitychange・全指離脱）
+    const resetTouch = () => {
+      stickId = null;
+      I.moveX = 0; I.moveY = 0;
+      stickVisualOff();
+      lookPts.clear();
+      dragLookId = null;
+      for (const h of holds) { h.ids.clear(); h.dragId = null; h.el.classList.remove('down'); I[h.key] = false; }
+      updateLooking();
+    };
+    this._resetTouch = resetTouch;
+
+    // リングの表示位置：clientX/Y を stickZone のローカル座標へ直し、画面外へはみ出さないよう寄せる
+    const placeStick = (cx, cy) => {
+      const zr = stickZone.getBoundingClientRect();
+      const x = Math.min(Math.max(cx, R + EDGE), window.innerWidth - R - EDGE);
+      const y = Math.min(Math.max(cy, R + EDGE), window.innerHeight - R - EDGE);
+      base.style.left = (x - zr.left) + 'px';
+      base.style.top = (y - zr.top) + 'px';
+    };
+    const stickDown = (e) => {
+      if (!isTouchPointer(e)) return;
+      e.preventDefault();
+      // 前の指の pointerup を取りこぼしていても、ここで必ず乗り換えて操作を受け付ける
+      stickId = e.pointerId; sox = e.clientX; soy = e.clientY;
+      I.moveX = 0; I.moveY = 0;
+      placeStick(sox, soy);
+      base.classList.add('on'); base.classList.remove('run');
+      knob.style.transform = 'translate(-50%,-50%)';
+      try { stickZone.setPointerCapture(e.pointerId); } catch { /* iOS で失敗しても window 側で拾う */ }
+      kick();
     };
     const stickMove = (e) => {
       if (e.pointerId !== stickId) return;
-      e.preventDefault();
-      let dx = e.clientX - ox, dy = e.clientY - oy;
+      if (e.cancelable) e.preventDefault();
+      let dx = e.clientX - sox, dy = e.clientY - soy;
       const len = Math.hypot(dx, dy);
       if (len > R) { dx = dx / len * R; dy = dy / len * R; }
       knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
@@ -487,79 +535,77 @@ export class UI {
     const stickEnd = (e) => {
       if (e.pointerId !== stickId) return;
       stickId = null; I.moveX = 0; I.moveY = 0;
-      base.classList.remove('on', 'run');
+      stickVisualOff();
     };
     stickZone.addEventListener('pointerdown', stickDown);
-    stickZone.addEventListener('pointermove', stickMove);
-    stickZone.addEventListener('pointerup', stickEnd);
-    stickZone.addEventListener('pointercancel', stickEnd);
-    stickZone.addEventListener('lostpointercapture', stickEnd);
 
-    // 視点（スワイプ）＋タップでの射撃
-    const look = $('lookZone');
-    let lx = 0, ly = 0, lx0 = 0, ly0 = 0, lt0 = 0, ltWall = 0;
-    look.addEventListener('pointerdown', (e) => {
-      if (lookIds.has(e.pointerId)) return;
-      if (e.pointerType === 'mouse' && !this.isTouch) return;
-      e.preventDefault(); audio.unlock();
-      lookIds.add(e.pointerId);
-      I.looking = true;
-      // 押していた時間はゲーム内の時計で測る（描画が詰まっても実際に触れていた長さで判定できる）
-      if (lookIds.size === 1) {
-        lx = lx0 = e.clientX; ly = ly0 = e.clientY;
-        lt0 = this.game ? this.game.time : 0; ltWall = e.timeStamp;
-      }
+    // 視点（スワイプ）＋タップでの射撃（指ごとに原点を持つので2本指で触れても暴れない）
+    const lookDown = (e) => {
+      if (!isTouchPointer(e)) return;
+      if (lookPts.has(e.pointerId)) return;
+      e.preventDefault();
+      lookPts.set(e.pointerId, {
+        x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY,
+        // 押していた時間はゲーム内の時計で測る（描画が詰まっても実際に触れていた長さで判定できる）
+        t0: this.game ? this.game.time : 0, tw: e.timeStamp,
+      });
+      updateLooking();
       try { look.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-    });
-    look.addEventListener('pointermove', (e) => {
-      if (!lookIds.has(e.pointerId)) return;
-      const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
+      kick();
+    };
+    const lookMove = (e) => {
+      const p = lookPts.get(e.pointerId);
+      if (!p) return;
+      const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
       if (this.game) this.game.applyLook(dx * 2.2, dy * 2.2);
-    });
+    };
     const lookEnd = (e) => {
-      if (!lookIds.delete(e.pointerId)) return;
-      if (!lookIds.size) I.looking = false;
+      const p = lookPts.get(e.pointerId);
+      if (!p) return;
+      lookPts.delete(e.pointerId);
+      updateLooking();
       // ほぼ動かさずにタップ → 射撃（画面のどこを叩いても反応させる）
-      const moved = Math.hypot(e.clientX - lx0, e.clientY - ly0);
-      const held = this.game ? (this.game.time - lt0) : (e.timeStamp - ltWall) / 1000;
+      const moved = Math.hypot(e.clientX - p.x0, e.clientY - p.y0);
+      const held = this.game ? (this.game.time - p.t0) : (e.timeStamp - p.tw) / 1000;
       if (moved < 18 && held < 0.6 && live()) this._tapFire();
     };
-    look.addEventListener('pointerup', lookEnd);
-    look.addEventListener('pointercancel', lookEnd);
+    look.addEventListener('pointerdown', lookDown);
 
     // 押している間だけ有効なボタン（射撃・シールド・しゃがみ）
     const hold = (id, key, dragLook = false) => {
       const el = $(id);
       if (!el) return;
-      const ids = new Set();
-      let dx = 0, dy = 0, dragId = null, moved = 0;
+      const h = { el, key, ids: new Set(), dragId: null, dx: 0, dy: 0 };
+      holds.push(h);
       el.addEventListener('pointerdown', (e) => {
-        e.preventDefault(); e.stopPropagation(); audio.unlock();
-        ids.add(e.pointerId);
+        e.preventDefault(); e.stopPropagation();
+        // 古い指の解放を取りこぼしていても、押し直しで必ず戻せるようにする
+        if (h.ids.size && !h.ids.has(e.pointerId)) h.ids.clear();
+        h.ids.add(e.pointerId);
         I[key] = true;
         if (key === 'attack') I.attackLatch = true;   // 一瞬のタップでも必ず1発出る
         if (key === 'attack' || key === 'shield') I.aimLatch = true;
         el.classList.add('down');
         try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-        if (dragLook && dragId === null) { dragId = e.pointerId; dx = e.clientX; dy = e.clientY; moved = 0; I.looking = true; lookIds.add(e.pointerId); }
-      });
-      el.addEventListener('pointermove', (e) => {
-        if (!dragLook || e.pointerId !== dragId) return;
-        const mx = e.clientX - dx, my = e.clientY - dy; dx = e.clientX; dy = e.clientY;
-        moved += Math.abs(mx) + Math.abs(my);
-        if (this.game) this.game.applyLook(mx * 1.6, my * 1.6);
-      });
-      const end = (e) => {
-        if (!ids.delete(e.pointerId)) return;
-        if (!ids.size) { I[key] = false; el.classList.remove('down'); }
-        if (dragId === e.pointerId) {
-          dragId = null; lookIds.delete(e.pointerId);
-          if (!lookIds.size) I.looking = false;
+        if (dragLook && dragLookId === null) {
+          dragLookId = h.dragId = e.pointerId; h.dx = e.clientX; h.dy = e.clientY; updateLooking();
         }
-      };
-      el.addEventListener('pointerup', end);
-      el.addEventListener('pointercancel', end);
-      el.addEventListener('lostpointercapture', end);
+        kick();
+      });
+    };
+    const holdMove = (e) => {
+      for (const h of holds) {
+        if (h.dragId !== e.pointerId) continue;
+        const mx = e.clientX - h.dx, my = e.clientY - h.dy; h.dx = e.clientX; h.dy = e.clientY;
+        if (this.game) this.game.applyLook(mx * 1.6, my * 1.6);
+      }
+    };
+    const holdEnd = (e) => {
+      for (const h of holds) {
+        if (!h.ids.delete(e.pointerId)) continue;
+        if (!h.ids.size) { I[h.key] = false; h.el.classList.remove('down'); }
+        if (h.dragId === e.pointerId) { h.dragId = null; if (dragLookId === e.pointerId) dragLookId = null; updateLooking(); }
+      }
     };
     // 1回押すだけのボタン（次のステップで必ず消費される）
     const press = (id, key) => {
@@ -580,6 +626,27 @@ export class UI {
     press('bOpt', 'optPressed');
     press('bReload', 'reloadPressed');
     press('bDash', 'dashPressed');
+
+    // ---- 要素に届かなかった move / up / cancel を window 側で拾う ----
+    // （内部では pointerId を照合するので、要素側と二重に適用されることはない）
+    const onAnyMove = (e) => { if (!isTouchPointer(e)) return; stickMove(e); lookMove(e); holdMove(e); };
+    const onAnyEnd = (e) => { if (!isTouchPointer(e)) return; stickEnd(e); lookEnd(e); holdEnd(e); };
+    window.addEventListener('pointermove', onAnyMove, { passive: false });
+    window.addEventListener('pointerup', onAnyEnd, true);
+    window.addEventListener('pointercancel', onAnyEnd, true);
+    window.addEventListener('lostpointercapture', onAnyEnd, true);
+    // 指が全部離れたときは、解放イベントをどこかで取りこぼしていてもスティックとボタンを必ず戻す
+    const onTouchAllUp = (e) => {
+      if (!e.touches || e.touches.length) return;
+      if (stickId !== null) { stickId = null; I.moveX = 0; I.moveY = 0; stickVisualOff(); }
+      for (const h of holds) {
+        if (!h.ids.size) continue;
+        h.ids.clear(); h.dragId = null; h.el.classList.remove('down'); I[h.key] = false;
+      }
+      if (dragLookId !== null) { dragLookId = null; updateLooking(); }
+    };
+    window.addEventListener('touchend', onTouchAllUp, { passive: true });
+    window.addEventListener('touchcancel', onTouchAllUp, { passive: true });
   }
 
   // タップ射撃：押下を保持して、必ず1回は攻撃として消費されるようにする
@@ -694,13 +761,10 @@ export class UI {
     // スクロール中に cancelable=false で失敗し、コンソールに警告が出るので使わない
     document.addEventListener('gesturestart', (e) => e.preventDefault());
     document.addEventListener('dblclick', (e) => e.preventDefault());
-    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.resetInput(); this.input.attack = this.input.aim = this.input.shield = false; } });
-    window.addEventListener('blur', () => {
-      this.input.attack = this.input.aim = this.input.shield = false;
-      this.input.attackLatch = this.input.aimLatch = false;
-      this.keys.clear(); this.input.moveX = this.input.moveY = 0;
-      if (this._lookIds) this._lookIds.clear();
-    });
+    // 画面が隠れた・別アプリへ移った・電話が来た等でタッチの解放が届かなくなるので、入力は総解放する
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.resetInput(); });
+    window.addEventListener('blur', () => this.resetInput());
+    window.addEventListener('pagehide', () => this.resetInput());
   }
 
   checkOrientation() {
