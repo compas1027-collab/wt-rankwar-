@@ -12,8 +12,8 @@ const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vecto
 
 // 画質プリセット（操作感を落とさない範囲で見た目を落とす）
 export const QUALITY = {
-  high: { prCap: 2.0, renderScale: 1.0, shadow: 2048, shadowFov: 46, samples: 2, post: true, bloom: 0.55, vignette: 0.5, grain: 0.012, shadowEvery: 1, lodFar: 55, lodMid: 20, pLight: 4 },
-  mid: { prCap: 1.5, renderScale: 0.9, shadow: 1024, shadowFov: 42, samples: 2, post: true, bloom: 0.4, vignette: 0.45, grain: 0.009, shadowEvery: 2, lodFar: 45, lodMid: 16, pLight: 2 },
+  high: { prCap: 2.0, renderScale: 1.0, shadow: 2048, shadowFov: 46, samples: 2, post: true, bloom: 0.55, vignette: 0.5, grain: 0.012, shadowEvery: 1, lodFar: 55, lodMid: 20, pLight: 6 },
+  mid: { prCap: 1.5, renderScale: 0.9, shadow: 1024, shadowFov: 42, samples: 2, post: true, bloom: 0.4, vignette: 0.45, grain: 0.009, shadowEvery: 2, lodFar: 45, lodMid: 16, pLight: 3 },
   low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.0, vignette: 0.35, grain: 0.0, shadowEvery: 3, lodFar: 38, lodMid: 12, pLight: 0 },
   off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 10, pLight: 0 },
 };
@@ -133,7 +133,7 @@ export class Game {
     this.camFill = new THREE.DirectionalLight(0xdfe8ff, 0.5);
     s.add(this.camFill); s.add(this.camFill.target);
     this.roomLights = [];
-    for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffd9a8, 0, 16, 1.6); s.add(l); this.roomLights.push(l); }
+    for (let i = 0; i < 6; i++) { const l = new THREE.PointLight(0xffd9a8, 0, 24, 1.35); s.add(l); this.roomLights.push(l); }
     this._lightT = 0;
   }
 
@@ -580,7 +580,7 @@ export class Game {
         for (let i = 0; i < this.roomLights.length; i++) {
           const sp = spots[i];
           const l = this.roomLights[i];
-          if (sp && sp.d < 50 * 50) { l.position.set(sp.s.x, sp.s.y, sp.s.z); l.intensity = 11; }
+          if (sp && sp.d < 60 * 60) { l.position.set(sp.s.x, sp.s.y, sp.s.z); l.intensity = sp.d < 400 ? 34 : 20; }
           else l.intensity = 0;
         }
       }
