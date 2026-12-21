@@ -167,6 +167,12 @@ export class WeaponSystem {
 
   // ---------- 攻撃 ----------
   muzzle(a, out = new THREE.Vector3()) {
+    // FPS視点のプレイヤー：カメラ（目）の位置から発射し、クロスヘア中心へ正確に飛ばす
+    if (a.isPlayer && this.game.viewMode === 'fps' && !this.game.freeCam) {
+      const cam = this.game.camera;
+      const f = a.aimForward(_v3);
+      return out.copy(cam.position).addScaledVector(f, 0.35);
+    }
     // 実際の武器位置から出す（見た目とトレーサーのズレを防ぐ）
     a.J.weapon.getWorldPosition(out);
     const f = a.aimForward(_v3);
@@ -187,6 +193,7 @@ export class WeaponSystem {
     if (a.dead) return false;
     const w = a.weapon;
     if (a.bagworm) { this.game.toggleBagworm(a, false); }
+    if (a.chameleon) { this.game.toggleChameleon(a, false); }
     if (w.kind !== 'melee' && a.reloadT > 0) return false;
     return w.kind === 'melee' ? this.melee(a, w, force) : this.shoot(a, w, force);
   }
@@ -250,7 +257,7 @@ export class WeaponSystem {
       const dist = o.distanceTo(tgt);
       const mid = new THREE.Vector3().addVectors(o, tgt).multiplyScalar(0.5);
       const side = new THREE.Vector3().crossVectors(dir, UP).normalize();
-      const off = Math.min(14, Math.max(4, dist * 0.38));
+      const off = Math.min(14, Math.max(3.5, dist * (w.curveOff || 0.38)));
       a._viperSide = -(a._viperSide || 1);
       let chosen = null;
       for (const sgn of [a._viperSide, -a._viperSide]) {
@@ -258,8 +265,10 @@ export class WeaponSystem {
         if (this.city.lineOfSight(o, c) && this.city.lineOfSight(c, tgt)) { chosen = c; break; }
       }
       if (!chosen) { chosen = mid.clone().addScaledVector(side, off * a._viperSide); chosen.y += 1.5; }
-      const len = dist * 1.25;
+      const len = dist * 1.25 + off * 0.5;
       p.curve = { s: o.clone(), c: chosen, e: tgt, t: 0, dt: w.speed / Math.max(1, len) };
+      // 曲がり切るまでに寿命が尽きないようにする
+      p.life = Math.max(p.life, 1.15 / p.curve.dt + 0.5);
     }
     this.projs.push(p);
   }
@@ -276,11 +285,12 @@ export class WeaponSystem {
     return best;
   }
 
-  // レイ vs キャラ（縦カプセル近似）
-  rayActors(o, d, maxT, owner, rad = 0.45) {
+  // レイ vs キャラ（縦カプセル近似）skip: 貫通弾が命中済みのキャラを集合でスキップ
+  rayActors(o, d, maxT, owner, rad = 0.45, skip = null) {
     let best = null, bt = maxT;
     for (const a of this.actors) {
       if (a.dead || a === owner || (owner && a.team === owner.team)) continue;
+      if (skip && skip.has(a)) continue;
       const t = this._rayOne(o, d, bt, a, rad);
       if (t !== null && t < bt) { bt = t; best = a; }
     }
@@ -385,7 +395,37 @@ export class WeaponSystem {
     }
     audio.play(step === 2 || w.key === 'raygust' ? 'slashHeavy' : 'slash', a.pos);
     this.pending.push({ t: 0.08, fn: () => this._meleeHit(a, w, step) });
+    // 旋空弧月：斬撃波を前方へ飛ばす（トリオン消費）
+    if (w.wave) {
+      const wc = w.waveCost || 0;
+      if (a.trion >= wc) {
+        a.trion -= wc;
+        this.pending.push({ t: 0.06, fn: () => this._spawnWave(a, w) });
+      } else if (a.isPlayer) this.game.ui.flash('トリオン不足（斬撃波）');
+    }
     return true;
+  }
+
+  _spawnWave(a, w) {
+    if (a.dead) return;
+    const ww = this._waveWeapon || (this._waveWeapon = {
+      key: 'senkuWave', name: w.name, kind: 'shooter', model: 'wave', color: w.color,
+      dmg: w.waveDmg, speed: w.waveSpeed, range: w.waveRange, wallDmg: w.waveWallDmg, size: w.waveSize,
+      shieldPierce: w.wavePierce || 0.3, explosive: false, homing: false, curve: false, gravity: 0,
+    });
+    const cp = Math.cos(a.aimPitch || 0);
+    const dir = new THREE.Vector3(-Math.sin(a.aimYaw) * cp, Math.sin(a.aimPitch || 0), -Math.cos(a.aimYaw) * cp).normalize();
+    const fpsSelf = a.isPlayer && this.game.viewMode === 'fps' && !this.game.freeCam;
+    const o = a.center(new THREE.Vector3()); o.y += 0.25; o.addScaledVector(dir, fpsSelf ? 1.7 : 0.7);
+    if (this.projs.length >= this.projCap) this.projs.shift();
+    const p = {
+      w: ww, owner: a, pos: o, vel: dir.multiplyScalar(ww.speed), life: ww.range / ww.speed, age: 0,
+      color: new THREE.Color(w.color).multiplyScalar(1.35), size: ww.size, lead: false,
+      target: null, curve: null, gravity: 0, wave: true, hitSet: new Set(),
+    };
+    this.projs.push(p);
+    audio.play('senkuWave', o);
+    this.particles.burst(o, 6, _c.set(w.color).multiplyScalar(1.2), 2.5, 0.2, 0.14, 0, 1);
   }
 
   _meleeHit(a, w, step) {
@@ -480,6 +520,21 @@ export class WeaponSystem {
     if (!o) return false;
     if (a.optCd > 0) return false;
     if (o.key === 'bagworm') { this.game.toggleBagworm(a, !a.bagworm); a.optCd = o.cooldown; return true; }
+    if (o.key === 'chameleon') {
+      if (!a.chameleon) {
+        if (a.trion < o.cost) { if (a.isPlayer) this.game.ui.flash('トリオン不足'); return false; }
+        a.trion -= o.cost;
+      }
+      this.game.toggleChameleon(a, !a.chameleon); a.optCd = o.cooldown; return true;
+    }
+    if (o.key === 'teleporter') {
+      if (!this._teleport(a, o)) return false;
+      a.trion -= o.cost; a.optCd = o.cooldown; return true;
+    }
+    if (o.key === 'escudo') {
+      if (!this._escudo(a, o)) return false;
+      a.trion -= o.cost; a.optCd = o.cooldown; return true;
+    }
     if (a.trion < o.cost) { if (a.isPlayer) this.game.ui.flash('トリオン不足'); return false; }
     a.trion -= o.cost; a.optCd = o.cooldown;
     if (o.key === 'grasshopper') {
@@ -507,6 +562,50 @@ export class WeaponSystem {
       return true;
     }
     return false;
+  }
+
+  // テレポーター：視線方向へ最大 range の短距離ワープ
+  _teleport(a, o) {
+    const game = this.game;
+    const eye = a.eye(new THREE.Vector3());
+    let yaw = a.aimYaw, pitch = a.aimPitch || 0;
+    if (a.isPlayer && !game.freeCam) { yaw = game.camYaw; pitch = game.camPitch; }
+    const cp = Math.cos(pitch);
+    const dir = new THREE.Vector3(-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp).normalize();
+    const hit = this.city.raycast(eye, dir, o.range);
+    const dist = Math.min(o.range, hit ? hit.t - 0.7 : o.range);
+    if (dist < 2.5) { if (a.isPlayer) game.ui.flash('テレポート先がふさがれている'); a.optCd = 0.4; return false; }
+    const dest = eye.clone().addScaledVector(dir, dist);
+    let ny = dest.y - 1.62;
+    const gy = this.city.groundHeight(dest.x, dest.z, 0.25, ny + 0.6);
+    if (ny < gy) ny = gy;
+    const start = a.center(new THREE.Vector3());
+    a.pos.set(dest.x, ny, dest.z); a.prevPos.copy(a.pos);
+    a.vel.set(0, 0, 0); a.onGround = false;
+    a.anim.shootT = 0.15;
+    audio.play('teleport', a.pos);
+    this.particles.burst(start, 26, _c.setRGB(1.1, 0.7, 2.0), 6, 0.45, 0.3);
+    this.particles.burst(a.center(_v1), 22, _c.setRGB(1.2, 0.8, 2.2), 5, 0.4, 0.28);
+    this._beamFx(start, a.center(new THREE.Vector3()), 0xb28cff, 0.1, 0.25);
+    if (a.isPlayer) game.ui.flash('テレポーター！');
+    return true;
+  }
+
+  // エスクード：前方に破壊可能な物理シールド壁を展開
+  _escudo(a, o) {
+    const f = a.aimForward(new THREE.Vector3());
+    const cx = a.pos.x + f.x * 2.1, cz = a.pos.z + f.z * 2.1;
+    const alongX = Math.abs(f.z) >= Math.abs(f.x); // 主にZ方向を向くなら壁はX方向に広がる
+    const tile = this.city.spawnEscudo(a, cx, a.pos.y, cz, alongX, o);
+    if (!tile) { if (a.isPlayer) this.game.ui.flash('エスクードを展開できない'); a.optCd = 0.5; return false; }
+    audio.play('escudo', tile.center);
+    const c = tile.center;
+    for (let i = 0; i < 18; i++) {
+      const t = Math.random() * 2 - 1;
+      this.particles.emit(c.x + (alongX ? t * o.width * 0.5 : 0), a.pos.y + 0.1 + Math.random() * o.height, c.z + (alongX ? 0 : t * o.width * 0.5), 0, 0.8 + Math.random(), 0, _c.setRGB(0.5, 1.5, 2.0), 0.5, 0.25, 0, 1);
+    }
+    if (a.isPlayer) this.game.ui.flash('エスクード展開');
+    return true;
   }
 
   _placeWeb(a) {
@@ -565,17 +664,30 @@ export class WeaponSystem {
     const s = this.slashes.find(x => x.t <= 0) || this.slashes[0];
     s.mesh.geometry = this._slashGeo(w);
     s.t = s.dur = w.key === 'scorpion' ? 0.14 : 0.24;
-    s.mesh.position.set(a.pos.x, a.pos.y + 1.15, a.pos.z);
-    s.mesh.rotation.set(0, a.yaw, 0);
-    s.mesh.rotation.z = step === 2 ? 1.35 : step === 0 ? 0.25 : -0.25;
-    s.mesh.material.color.set(w.color).multiplyScalar(w.key === 'kogetsu' ? 2.2 : 1.6);
+    const fpsSelf = a.isPlayer && this.game.viewMode === 'fps' && !this.game.freeCam;
+    if (fpsSelf) {
+      // FPS：カメラの目の前に小さな斬撃アークを出す（体を囲む大きなリングは出さない）
+      const fx = -Math.sin(a.yaw), fz = -Math.cos(a.yaw);
+      const ey = a.crouch ? 1.08 : 1.62;
+      s.mesh.position.set(a.pos.x + fx * 1.25, a.pos.y + ey - 0.42, a.pos.z + fz * 1.25);
+      s.mesh.rotation.set(Math.PI / 2, a.yaw, step === 1 ? 0.7 : step === 2 ? 0 : -0.7);
+      s.baseScale = 0.13;
+    } else {
+      s.mesh.position.set(a.pos.x, a.pos.y + 1.15, a.pos.z);
+      s.mesh.rotation.set(0, a.yaw, step === 2 ? 1.35 : step === 0 ? 0.25 : -0.25);
+      s.baseScale = 1;
+    }
+    s.mesh.scale.setScalar(s.baseScale);
+    s.mesh.material.color.set(w.color).multiplyScalar(w.key === 'kogetsu' || w.key === 'senku' ? (fpsSelf ? 1.2 : 2.0) : 1.6);
     s.mesh.visible = true;
     // 刀身の残光
     const f = a.forward(_v1);
-    for (let k = 0; k < (w.key === 'kogetsu' ? 14 : 8); k++) {
-      const ang = a.yaw + (Math.random() - 0.5) * THREE.MathUtils.degToRad(w.arc);
-      const r = w.range * (0.6 + Math.random() * 0.4);
-      this.particles.emit(a.pos.x - Math.sin(ang) * r, a.pos.y + 1.0 + Math.random() * 0.4, a.pos.z - Math.cos(ang) * r, f.x, 0.5, f.z, _c.set(w.color).multiplyScalar(1.5), 0.3, 0.2, 0, 2);
+    if (!fpsSelf) {
+      for (let k = 0; k < (w.key === 'kogetsu' || w.key === 'senku' ? 14 : 8); k++) {
+        const ang = a.yaw + (Math.random() - 0.5) * THREE.MathUtils.degToRad(w.arc);
+        const r = w.range * (0.6 + Math.random() * 0.4);
+        this.particles.emit(a.pos.x - Math.sin(ang) * r, a.pos.y + 1.0 + Math.random() * 0.4, a.pos.z - Math.cos(ang) * r, f.x, 0.5, f.z, _c.set(w.color).multiplyScalar(1.5), 0.3, 0.2, 0, 2);
+      }
     }
   }
 
@@ -633,7 +745,7 @@ export class WeaponSystem {
     }
     for (const s of this.slashes) if (s.t > 0) {
       s.t -= dt; const k = Math.max(0, s.t / s.dur);
-      s.mesh.material.opacity = k; s.mesh.scale.setScalar(0.85 + (1 - k) * 0.25);
+      s.mesh.material.opacity = k; s.mesh.scale.setScalar((s.baseScale || 1) * (0.85 + (1 - k) * 0.25));
       if (s.t <= 0) s.mesh.visible = false;
     }
     for (const b of this.blasts) if (b.t > 0) {
@@ -710,13 +822,20 @@ export class WeaponSystem {
       if (segLen > 1e-5) {
         const dir = _v4.copy(seg).divideScalar(segLen);
         const wh = city.raycast(prev, dir, segLen);
-        const ah = this.rayActors(prev, dir, wh ? wh.t : segLen, p.owner, 0.42 + p.size);
+        const ah = this.rayActors(prev, dir, wh ? wh.t : segLen, p.owner, 0.42 + p.size, p.hitSet || null);
         if (ah) {
           const pt = prev.clone().addScaledVector(dir, ah.t);
-          if (p.w.explosive && !p.lead) this.explode(pt, p.w, p.owner);
-          else if (p.lead) { this.hitActor(ah.actor, 3, p.owner, dir, { ignoreShield: true, weight: true, point: pt }); this.particles.burst(pt, 14, _c.setRGB(0.15, 0.15, 0.15), 3, 0.6, 0.3); }
-          else { this.hitActor(ah.actor, p.w.dmg, p.owner, dir, { pierce: p.w.shieldPierce || 0, point: pt }); this._impactFx(pt, p.w.color, dir, 4); }
-          removed = true;
+          if (p.wave) {
+            // 斬撃波は敵を貫通する（同じ相手には1回だけ）
+            p.hitSet.add(ah.actor);
+            this.hitActor(ah.actor, p.w.dmg, p.owner, dir, { pierce: p.w.shieldPierce || 0, point: pt });
+            this._impactFx(pt, p.w.color, dir, 8);
+          } else {
+            if (p.w.explosive && !p.lead) this.explode(pt, p.w, p.owner);
+            else if (p.lead) { this.hitActor(ah.actor, 3, p.owner, dir, { ignoreShield: true, weight: true, point: pt }); this.particles.burst(pt, 14, _c.setRGB(0.15, 0.15, 0.15), 3, 0.6, 0.3); }
+            else { this.hitActor(ah.actor, p.w.dmg, p.owner, dir, { pierce: p.w.shieldPierce || 0, point: pt }); this._impactFx(pt, p.w.color, dir, 4); }
+            removed = true;
+          }
         } else if (wh) {
           const pt = wh.point;
           if (p.w.explosive && !p.lead) { this.explode(pt.addScaledVector(dir, -0.2), p.w, p.owner); removed = true; }
@@ -725,6 +844,8 @@ export class WeaponSystem {
             const broke = wh.tile ? city.damageTile(wh.tile, p.lead ? 4 : p.w.wallDmg, pt) : false;
             if (broke && wh.tile && (wh.tile.type === 'glass' || wh.tile.type === 'door')) {
               p.pos.copy(pt).addScaledVector(dir, 0.1); // ガラスを割って貫通
+            } else if (p.wave && broke && wh.tile && (wh.tile.type === 'cover' || wh.tile.type === 'partition' || wh.tile.type === 'escudo')) {
+              p.pos.copy(pt).addScaledVector(dir, 0.15); // 壊した遮蔽物は抜けて進む
             } else removed = true;
           }
         }
@@ -734,6 +855,10 @@ export class WeaponSystem {
         removed = true;
       }
       if (removed) { this.projs.splice(i, 1); continue; }
+      // 斬撃波の残光
+      if (p.wave) {
+        this.particles.emit(p.pos.x + (Math.random() - 0.5) * 0.4, p.pos.y + (Math.random() - 0.5) * 1.0, p.pos.z + (Math.random() - 0.5) * 0.4, 0, 0, 0, p.color, 0.2, 0.3, 0, 0, 1.0);
+      }
       // ハウンドの軌跡
       if (p.w.homing && Math.random() < 0.6) this.particles.emit(p.pos.x, p.pos.y, p.pos.z, 0, 0, 0, p.color, 0.35, 0.18, 0, 0, 1);
       if (p.w.explosive && !p.lead) this.particles.emit(p.pos.x, p.pos.y, p.pos.z, (Math.random() - 0.5), (Math.random() - 0.5), (Math.random() - 0.5), _c.setRGB(2, 0.8, 0.2), 0.3, 0.35, 0, 0, 1.5);
@@ -741,7 +866,7 @@ export class WeaponSystem {
         _m.makeScale(p.size, p.size, p.size).setPosition(p.pos);
         this.coreMesh.setMatrixAt(n, _m); this.coreMesh.setColorAt(n, p.color);
         const sp = p.vel.length();
-        const tl = Math.min(p.lead ? 1 : 6, sp * 0.035) + 0.2;
+        const tl = Math.min(p.wave ? 1.5 : (p.lead ? 1 : 6), sp * 0.035) + 0.2;
         _v3.copy(p.vel).negate().normalize();
         _q.setFromUnitVectors(UP, _v3);
         _m.compose(p.pos, _q, _s.set(p.size * 1.6, tl, p.size * 1.6));

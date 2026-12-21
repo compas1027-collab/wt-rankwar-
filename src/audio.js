@@ -159,6 +159,46 @@ class AudioSys {
     this._osc('square', 260, 60, 0.2, 0.4, o);
     this._noise(0.15, 0.35, o, 'lowpass', 900, 200);
   }
+  // ---- 新トリガー ----
+  _s_senku(v) {
+    if (this._throttle('snk', 50)) return;
+    const o = this._out(v * 0.7, 0.35);
+    this._noise(0.2, 0.8, o, 'bandpass', 5200, 800, 2);
+    this._osc('sine', 3200, 1600, 0.22, 0.22, o);
+  }
+  _s_senkuWave(v) {
+    if (this._throttle('snw', 60)) return;
+    const o = this._out(v * 0.75, 0.4);
+    this._osc('sawtooth', 1800, 420, 0.24, 0.28, o);
+    this._noise(0.26, 0.75, o, 'bandpass', 3800, 600, 2.5);
+    this._osc('sine', 900, 240, 0.2, 0.3, o, 0.03);
+  }
+  _s_tomahawk(v) {
+    if (this._throttle('tmh', 50)) return;
+    const o = this._out(v * 0.75, 0.35);
+    this._osc('sawtooth', 520, 180, 0.14, 0.35, o);
+    this._osc('triangle', 900, 300, 0.18, 0.3, o, 0.03);
+    this._noise(0.16, 0.45, o, 'bandpass', 2400, 700, 1.8);
+  }
+  _s_salamander(v) {
+    if (this._throttle('slm', 60)) return;
+    const o = this._out(v * 0.85, 0.45);
+    this._osc('sine', 150, 42, 0.3, 0.8, o);
+    this._osc('sawtooth', 380, 120, 0.22, 0.3, o);
+    this._noise(0.28, 0.55, o, 'lowpass', 1600, 180);
+  }
+  _s_escudo(v) {
+    const o = this._out(v * 0.6, 0.4);
+    this._osc('sine', 240, 720, 0.28, 0.45, o);
+    this._osc('triangle', 480, 1440, 0.24, 0.28, o);
+    this._noise(0.2, 0.35, o, 'bandpass', 1800, 3600, 4);
+  }
+  _s_teleport(v) {
+    const o = this._out(v * 0.65, 0.5);
+    this._osc('sine', 220, 2600, 0.2, 0.45, o);
+    this._osc('square', 1800, 240, 0.16, 0.15, o, 0.12);
+    this._noise(0.2, 0.45, o, 'bandpass', 900, 4200, 2);
+  }
 
   // ---- その他 ----
   _s_explosion(v) {

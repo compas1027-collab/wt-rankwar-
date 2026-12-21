@@ -71,6 +71,8 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 #minimap { z-index: 5; position: absolute; top: calc(8px + var(--st)); right: calc(10px + var(--sr)); width: 144px; height: 144px; border-radius: 50%; box-shadow: 0 0 12px rgba(0, 0, 0, 0.6); }
 #topBtns { z-index: 5; position: absolute; top: calc(8px + var(--st)); right: calc(162px + var(--sr)); display: flex; gap: 6px; pointer-events: auto; }
 .ibtn { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: var(--ui); color: #fff; font-size: 17px; line-height: 1; }
+.ibtn.wide { width: auto; min-width: 70px; padding: 0 10px; border-radius: 19px; font-size: 11.5px; font-weight: 700; letter-spacing: .5px; white-space: nowrap; }
+.ibtn.wide.fps { border-color: #ffb84d; color: #ffe2a8; box-shadow: 0 0 10px rgba(255, 170, 60, 0.5); }
 .ibtn.off { opacity: 0.6; }
 #fps { position: absolute; top: calc(52px + var(--st)); right: calc(162px + var(--sr)); font-size: 11px; color: #9f9; display: none; }
 
@@ -116,6 +118,18 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 #bigSub { font-size: 15px; color: #bfe6ff; letter-spacing: 2px; }
 #flash { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 14px; color: #ffcf66; text-shadow: 0 0 4px #000; opacity: 0; transition: opacity .2s; }
 #flash.show { opacity: 1; }
+
+/* FPSスコープ（スナイパーADS）：周囲を黒く隈取る */
+#fpsScope { position: absolute; inset: 0; display: none; pointer-events: none; z-index: 3; }
+#hud.fps-scope #fpsScope { display: block; }
+#hud.fps-scope #crosshair, #hud.fps-scope #lockBox { display: none !important; }
+#fpsScope::before { content: ''; position: absolute; left: 50%; top: 50%; width: min(78vh, 78vw); height: min(78vh, 78vw); transform: translate(-50%, -50%); border-radius: 50%; box-shadow: 0 0 0 200vmax #020305, inset 0 0 40px 10px rgba(0, 0, 0, 0.85); border: 3px solid #05070a; }
+#fpsScope i { position: absolute; left: 50%; top: 50%; width: min(78vh, 78vw); height: 2px; transform: translate(-50%, -50%); background: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.85) 12%, rgba(0,0,0,.85) 46%, transparent 46%, transparent 54%, rgba(0,0,0,.85) 54%, rgba(0,0,0,.85) 88%, transparent 100%); }
+#fpsScope b { position: absolute; left: 50%; top: 50%; width: 2px; height: min(78vh, 78vw); transform: translate(-50%, -50%); background: linear-gradient(180deg, transparent 0%, rgba(0,0,0,.85) 12%, rgba(0,0,0,.85) 46%, transparent 46%, transparent 54%, rgba(0,0,0,.85) 54%, rgba(0,0,0,.85) 88%, transparent 100%); }
+#fpsScope i::after { content: ''; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #ff4a3a; box-shadow: 0 0 6px #ff4a3a; }
+/* FPS中にシールド展開したときの前面シールド */
+#fpsShield { position: absolute; inset: 0; display: none; pointer-events: none; background: radial-gradient(ellipse at 50% 55%, rgba(120, 210, 255, 0.22) 0%, rgba(90, 170, 255, 0.12) 38%, rgba(60, 120, 255, 0.04) 60%, transparent 75%); box-shadow: inset 0 0 120px rgba(120, 210, 255, 0.35); }
+#hud.fps-shield #fpsShield { display: block; }
 
 #status {
   z-index: 5;
@@ -194,7 +208,15 @@ body:not(.touch) #keyHelp { display: block; }
 .logo-sub { font-size: 12px; letter-spacing: 6px; color: #8fb8e0; }
 h1 { margin: 6px 0 4px; font-size: clamp(34px, 7vw, 64px); font-weight: 900; letter-spacing: 4px; color: #fff; text-shadow: 0 0 22px rgba(90, 170, 255, 0.85), 0 3px 0 #0a1830; }
 h1 span { color: #8fe0ff; }
-.lead { color: #bcd2ee; margin: 0 0 18px; font-size: 14px; }
+.lead { color: #bcd2ee; margin: 0 0 12px; font-size: 14px; }
+.diff-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 6px; }
+.diff-title { font-size: 12.5px; color: #8fe0ff; font-weight: 700; letter-spacing: 2px; }
+.diff-btns { display: flex; gap: 6px; }
+.dbtn { min-width: 72px; padding: 8px 14px; font-size: 14px; font-weight: 700; color: #cfe2fa; background: rgba(20, 32, 58, 0.8); border: 1px solid rgba(140, 200, 255, 0.4); border-radius: 8px; cursor: pointer; }
+.dbtn.on[data-diff="beginner"] { color: #dfffe8; border-color: #7dff9a; background: rgba(50, 150, 90, 0.45); box-shadow: 0 0 12px rgba(120, 255, 150, 0.4); }
+.dbtn.on[data-diff="normal"] { color: #e8f6ff; border-color: #8fe0ff; background: rgba(50, 120, 220, 0.45); box-shadow: 0 0 12px rgba(140, 224, 255, 0.45); }
+.dbtn.on[data-diff="hard"] { color: #ffe4d8; border-color: #ff8a5a; background: rgba(190, 80, 40, 0.45); box-shadow: 0 0 12px rgba(255, 140, 90, 0.45); }
+.diff-desc { font-size: 11.5px; color: #9fb6d8; margin: 0 0 12px; min-height: 16px; }
 .note { color: #8296b5; font-size: 12px; margin-top: 16px; }
 .menu-btns { display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .menu-btns.row { flex-direction: row; justify-content: center; margin-top: 12px; }
@@ -272,6 +294,10 @@ select { font-family: inherit; font-size: 13px; color: #e8f1ff; background: #162
 .guide-wrap .small { color: #8fa0ba; font-size: 11.5px; }
 #bCrouch { right: calc(212px + var(--sr)); bottom: calc(96px + var(--sb)); width: 54px; height: 54px; border-color: rgba(160, 200, 255, 0.5); }
 #bReload { right: calc(22px + var(--sr)); bottom: calc(210px + var(--sb)); width: 54px; height: 54px; border-color: rgba(255, 220, 140, 0.6); }
+#bViewTouch { right: calc(212px + var(--sr)); bottom: calc(160px + var(--sb)); width: 54px; height: 54px; border-color: rgba(255, 190, 110, 0.75); }
+#bViewTouch.on { border-color: #ffb84d; box-shadow: 0 0 12px rgba(255, 170, 60, 0.6); color: #ffe2a8; }
+body:not(.touch) #bViewTouch { display: none; }
+body.touch #bView { display: none; }
 
 /* ---------- 縦持ち ---------- */
 #rotate { position: fixed; inset: 0; z-index: 90; display: none; flex-direction: column; align-items: center; justify-content: center; background: #070a12; color: #cfe6ff; text-align: center; padding: var(--st) var(--sr) var(--sb) var(--sl); }
@@ -281,11 +307,25 @@ select { font-family: inherit; font-size: 13px; color: #e8f1ff; background: #162
 .phone { width: 46px; height: 80px; border: 3px solid #8fe0ff; border-radius: 9px; animation: rot 1.8s ease-in-out infinite; }
 @keyframes rot { 0%, 20% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
 
+@media (max-width: 900px) {
+  #stageTag { display: none; }
+}
 @media (max-height: 420px) {
   #teamList { width: 140px; } .tl { font-size: 9.5px; padding: 1px 5px 2px; }
   #minimap { width: 118px; height: 118px; }
   #topBtns, #fps { right: calc(136px + var(--sr)); }
+  .ibtn.wide { min-width: 58px; padding: 0 7px; font-size: 10px; height: 34px; }
+  #topBtns .ibtn { width: 34px; height: 34px; font-size: 15px; }
+  .diff-row { margin-bottom: 4px; } .dbtn { padding: 5px 10px; font-size: 12px; min-width: 56px; }
+  .diff-desc { margin-bottom: 8px; font-size: 10.5px; }
+  .logo-sub { font-size: 9px; letter-spacing: 4px; }
+  .title-wrap h1 { font-size: 30px; margin: 2px 0 0; }
+  .title-wrap .lead { font-size: 11.5px; margin-bottom: 6px; }
+  .title-wrap .menu-btns { gap: 6px; }
+  .title-wrap .mbtn { padding: 7px 16px; font-size: 13px; min-width: 210px; }
+  .title-wrap .note { display: none; }
   #killfeed { top: calc(132px + var(--st)); }
+  #bViewTouch { right: calc(212px + var(--sr)); bottom: calc(158px + var(--sb)); width: 50px; height: 50px; }
   #bailoutFeed { top: calc(126px + var(--st)); width: 200px; }
   .bnote { font-size: 10.5px; padding: 2px 6px; }
   #cmdPad { bottom: calc(206px + var(--sb)); }

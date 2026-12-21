@@ -1,6 +1,6 @@
 // ===== HUD・操作（キーボード/マウス/タッチ）・画面遷移・設定 =====
 import * as THREE from 'three';
-import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset, STAGES, STAGE_ORDER, COMMANDS, COMMAND_ORDER, LOADOUT_PRESETS } from './config.js';
+import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset, STAGES, STAGE_ORDER, COMMANDS, COMMAND_ORDER, LOADOUT_PRESETS, DIFFICULTY, DIFFICULTY_ORDER } from './config.js';
 import { audio } from './audio.js';
 import { WORLD_HALF, FLOOR_H } from './city.js';
 
@@ -15,6 +15,7 @@ const DEFAULTS = {
   // 画質は勝手に下げない。下げるのは設定で本人が選んだときだけ
   quality: 'high', renderScale: 1.0, autoQuality: false, showFps: false,
   volume: 0.7, exposure: 1.0, respawn: false, muted: false, touchScale: 1.0,
+  view: 'tps', difficulty: 'normal',
   _v: SETTINGS_VERSION,
 };
 
@@ -25,16 +26,18 @@ export class UI {
     // 旧版の保存値で意図せず画質が落ちないよう、移行時に自動画質低下を切る
     if ((+saved._v || 0) < SETTINGS_VERSION) { saved.autoQuality = false; saved._v = SETTINGS_VERSION; }
     this.settings = { ...DEFAULTS, ...saved, _v: SETTINGS_VERSION };
+    this.isTouch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
+    // タッチ端末は初回からモバイル軽量を既定に（60fps維持を優先）
+    if (this.isTouch && !saved.quality) this.settings.quality = 'mobile';
     this.input = {
       moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false,
       attack: false, aim: false, shield: false, walk: false, crouch: false,
       // attackLatch: 連打・コマ落ち時でも1発は必ず出るように押下を保持する
       attackLatch: false, aimLatch: false,
       jumpPressed: false, dashPressed: false, lockPressed: false, swapPressed: false, optPressed: false,
-      reloadPressed: false, weaponPressed: null, commandPressed: null,
+      reloadPressed: false, weaponPressed: null, commandPressed: null, viewPressed: false,
     };
     this.keys = new Set();
-    this.isTouch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
     document.body.classList.toggle('touch', this.isTouch);
     this._msgT = 0; this._flashT = 0; this._hitT = 0; this._dmgT = 0;
     this._cache = {};
@@ -50,6 +53,7 @@ export class UI {
     this.setup.stage = 'city_day';
     this._bindScreens();
     this._bindSettings();
+    this._bindDifficulty();
     this._bindTouch();
     this._bindCommands();
     this._bindKeyboard();
@@ -61,8 +65,45 @@ export class UI {
     this._applyTouchScale();
     this._syncMute();
     this._syncFullscreenBtn();
+    this.syncViewUI();
+    this.syncDifficultyUI();
     this.checkOrientation();
     this.showScreen('title');
+  }
+
+  // ---------- 難易度・視点 ----------
+  _bindDifficulty() {
+    for (const el of document.querySelectorAll('#titleDiff .dbtn')) {
+      el.addEventListener('click', (e) => {
+        e.preventDefault(); audio.unlock(); audio.play('ui');
+        this.setDifficulty(el.dataset.diff);
+      });
+    }
+  }
+  setDifficulty(key) {
+    if (!DIFFICULTY[key]) return;
+    this.settings.difficulty = key;
+    this.saveSettings();
+    if (this.game) this.game.setDifficulty(key);
+    this.syncDifficultyUI();
+  }
+  syncDifficultyUI() {
+    const key = DIFFICULTY[this.settings.difficulty] ? this.settings.difficulty : 'normal';
+    const D = DIFFICULTY[key];
+    for (const el of document.querySelectorAll('#titleDiff .dbtn')) el.classList.toggle('on', el.dataset.diff === key);
+    if ($('titleDiffDesc')) $('titleDiffDesc').textContent = D.desc;
+    if ($('sDifficulty')) $('sDifficulty').value = key;
+    const sel = $('diffSel');
+    if (sel) { sel.value = key; if ($('diffDesc')) $('diffDesc').textContent = D.desc; }
+  }
+  onViewModeChanged(mode) { this.syncViewUI(mode); }
+  syncViewUI(mode) {
+    const m = mode || (this.game ? this.game.viewMode : (this.settings.view || 'tps'));
+    const b = $('bView');
+    if (b) { b.textContent = m === 'fps' ? '視点 FPS' : '視点 TPS'; b.classList.toggle('fps', m === 'fps'); }
+    const bt = $('bViewTouch');
+    if (bt) { bt.classList.toggle('on', m === 'fps'); const lb = $('bViewTouchLabel'); if (lb) lb.textContent = m === 'fps' ? 'FPS' : 'TPS'; }
+    if ($('sView')) $('sView').value = m;
   }
 
   _applyTouchScale() {
@@ -136,6 +177,7 @@ export class UI {
     const click = (id, fn) => $(id).addEventListener('click', (e) => { e.preventDefault(); audio.unlock(); audio.play('ui'); fn(); });
     click('btnToFormation', () => { this._requestFullscreen(); this.buildFormation(); this.showScreen('formation'); });
     click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this.setup.stage = this.setup.stage || 'city_day'; this._startOrGuide(); });
+    click('bView', () => { if (this.game) this.game.toggleView(); });
     click('btnBackTitle', () => this.showScreen('title'));
     click('btnStart', () => { this._requestFullscreen(); this._startOrGuide(); });    click('btnAgain', () => this.startGame());
     click('btnToForm', () => { this.buildFormation(); this.showScreen('formation'); });
@@ -178,6 +220,8 @@ export class UI {
       $('sVol').value = S.volume; $('sVolVal').textContent = (+S.volume).toFixed(2);
       $('sExp').value = S.exposure; $('sExpVal').textContent = (+S.exposure).toFixed(2);
       $('sRespawn').checked = S.respawn;
+      if ($('sView')) $('sView').value = this.game ? this.game.viewMode : (S.view || 'tps');
+      if ($('sDifficulty')) $('sDifficulty').value = DIFFICULTY[S.difficulty] ? S.difficulty : 'normal';
       if ($('sTouch')) { $('sTouch').value = S.touchScale; $('sTouchVal').textContent = (+S.touchScale).toFixed(2); }
       if ($('sTouchScaleRow')) $('sTouchScaleRow').style.display = (this.isTouch || true) ? '' : 'none';
       $('fps').style.display = S.showFps ? 'block' : 'none';
@@ -206,6 +250,8 @@ export class UI {
     on('sExp', 'exposure', e => +e.value, () => this.game.applyQuality(this.settings.quality));
     on('sRespawn', 'respawn', e => e.checked, () => { this.game.ruleOptions.respawn = this.settings.respawn; });
     on('sTouch', 'touchScale', e => +e.value, () => this._applyTouchScale());
+    on('sView', 'view', e => e.value, () => { this.game.setViewMode(this.settings.view); this.syncViewUI(); });
+    on('sDifficulty', 'difficulty', e => e.value, () => { this.game.setDifficulty(this.settings.difficulty); this.syncDifficultyUI(); });
   }
 
   openSettings(pause = true) {
@@ -281,6 +327,7 @@ export class UI {
     this._cache = {};
     this._buildTeamList(game);
     this._updateCommandUI(game);
+    this.syncViewUI(game.viewMode);
     if ($('stageTag')) $('stageTag').textContent = game.stage ? game.stage.short : '';
   }
 
@@ -329,7 +376,7 @@ export class UI {
       moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false, attack: false, aim: false, shield: false,
       walk: false, crouch: false, attackLatch: false, aimLatch: false,
       jumpPressed: false, dashPressed: false, lockPressed: false,
-      swapPressed: false, optPressed: false, reloadPressed: false, weaponPressed: null, commandPressed: null,
+      swapPressed: false, optPressed: false, reloadPressed: false, weaponPressed: null, commandPressed: null, viewPressed: false,
     });
     this.keys.clear();
     // タッチの保持状態（スティックの指・押しっぱなしの指）も必ず解放する。
@@ -340,6 +387,7 @@ export class UI {
   // ---------- 編成画面 ----------
   buildFormation() {
     if (!this.setup.stage) this.setup.stage = 'city_day';
+    this._buildDiffRow();
     this._buildStageRow();
     this._buildLoadoutRow();
     const mk = (side, team, isAlly) => {
@@ -385,6 +433,23 @@ export class UI {
     };
     mk('formAlly', this.setup.ally, true);
     mk('formEnemy', this.setup.enemy, false);
+  }
+
+  _buildDiffRow() {
+    const row = $('formDiff');
+    if (!row) return;
+    row.innerHTML = '';
+    const label = document.createElement('span'); label.className = 'form-label'; label.textContent = '難易度';
+    row.appendChild(label);
+    const sel = document.createElement('select');
+    sel.id = 'diffSel'; sel.className = 'preset-sel';
+    for (const k of DIFFICULTY_ORDER) sel.add(new Option(DIFFICULTY[k].name, k));
+    sel.value = DIFFICULTY[this.settings.difficulty] ? this.settings.difficulty : 'normal';
+    sel.addEventListener('change', () => { this.setDifficulty(sel.value); audio.play('ui'); });
+    row.appendChild(sel);
+    const desc = document.createElement('span'); desc.id = 'diffDesc'; desc.className = 'stage-desc';
+    desc.textContent = DIFFICULTY[sel.value].desc;
+    row.appendChild(desc);
   }
 
   _buildStageRow() {
@@ -626,6 +691,7 @@ export class UI {
     press('bOpt', 'optPressed');
     press('bReload', 'reloadPressed');
     press('bDash', 'dashPressed');
+    press('bViewTouch', 'viewPressed');
 
     // ---- 要素に届かなかった move / up / cancel を window 側で拾う ----
     // （内部では pointerId を照合するので、要素側と二重に適用されることはない）
@@ -683,6 +749,9 @@ export class UI {
           case 'KeyZ': I.commandPressed = 'gather'; break;
           case 'KeyX': I.commandPressed = 'attack'; break;
           case 'KeyV': I.commandPressed = 'cover'; break;
+          case 'KeyT': this.game.toggleView(); break;
+          case 'BracketLeft': this.game.cycleWeapon(-1); break;
+          case 'BracketRight': this.game.cycleWeapon(1); break;
           case 'KeyF': I.shield = true; break;
           case 'Escape':
             if ($('pause').classList.contains('show')) this.closeSettings();
@@ -930,6 +999,12 @@ export class UI {
 
   updateHUD(game, dt) {
     const p = game.player;
+    const hud = $('hud');
+    const fpsOn = game.viewMode === 'fps' && p && !p.dead;
+    const scopeOn = fpsOn && p.ads && p.weapon.kind === 'sniper' && !p.shieldOn;
+    hud.classList.toggle('fps', !!fpsOn);
+    hud.classList.toggle('fps-scope', !!scopeOn);
+    hud.classList.toggle('fps-shield', !!(fpsOn && p.shieldOn));
     const t = Math.ceil(game.matchTime);
     this._set('timer', 'text', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
     this._set('timer', 'class', t <= 30 ? 'warn' : '');
@@ -944,13 +1019,14 @@ export class UI {
       this._set('wMain', 'html', `<small>MAIN</small>${wm.name}`); this._set('wSub', 'html', `<small>SUB</small>${ws.name}`);
       this._set('wMain', 'class', 'wslot' + (p.slot === 'main' ? ' active' : ''));
       this._set('wSub', 'class', 'wslot' + (p.slot === 'sub' ? ' active' : ''));
-      const optState = op.key === 'bagworm' ? (p.bagworm ? ' ON' : '') : p.optCd > 0 ? ` ${p.optCd.toFixed(1)}` : '';
+      const optState = op.key === 'bagworm' ? (p.bagworm ? ' ON' : '') : op.key === 'chameleon' ? (p.chameleon ? ' ON' : '') : p.optCd > 0 ? ` ${p.optCd.toFixed(1)}` : '';
+      const optActive = p.bagworm || p.chameleon;
       this._set('wOpt', 'html', `<small>OPT</small>${op.name}${optState}`);
-      this._set('wOpt', 'class', 'wslot opt' + (p.bagworm ? ' active' : '') + (p.optCd > 0 && op.key !== 'bagworm' ? ' cd' : ''));
+      this._set('wOpt', 'class', 'wslot opt' + (optActive ? ' active' : '') + (p.optCd > 0 && op.key !== 'bagworm' && op.key !== 'chameleon' ? ' cd' : ''));
       this._set('bSwapLabel', 'text', p.slot === 'main' ? ws.short : wm.short);
       this._set('bOptLabel', 'text', op.short);
-      this._set('bAttackLabel', 'text', p.weapon.kind === 'melee' ? '斬撃' : p.weapon.kind === 'sniper' ? '狙撃' : '射撃');
-      this._set('bOpt', 'class', 'btn' + (p.optCd > 0 && op.key !== 'bagworm' ? ' cd' : '') + (p.bagworm ? ' on' : ''));
+      this._set('bAttackLabel', 'text', p.weapon.kind === 'melee' ? (p.weapon.wave ? '旋空斬' : '斬撃') : p.weapon.kind === 'sniper' ? '狙撃' : '射撃');
+      this._set('bOpt', 'class', 'btn' + (p.optCd > 0 && op.key !== 'bagworm' && op.key !== 'chameleon' ? ' cd' : '') + (optActive ? ' on' : ''));
       this._set('bLock', 'class', 'btn' + (p.lockTarget ? ' on' : ''));
       this._set('bCrouch', 'class', 'btn' + (p.crouch ? ' on' : ''));
       this._set('crosshair', 'class', (p.weapon.kind === 'melee' ? 'melee' : p.weapon.kind === 'sniper' ? 'sniper' : '') + (p.ads ? ' ads' : ''));
@@ -975,9 +1051,11 @@ export class UI {
       if (p.slowT > 0) status.push('ワイヤー減速');
       if (p.weightT > 0) status.push('鉛弾 重量');
       if (p.bagworm) status.push('バッグワーム');
+      if (p.chameleon) status.push('カメレオン');
       if (p.shieldOn) status.push('シールド');
       if (p.crouch) status.push('しゃがみ');
       if (p.ads) status.push('エイム');
+      if (game.viewMode === 'fps') status.push('FPS');
       const b = game.city.buildingAt(p.pos.x, p.pos.y, p.pos.z);
       if (b) { const fl = Math.floor((p.pos.y + 0.5) / FLOOR_H); status.push(fl >= b.floors ? '屋上' : `屋内 ${fl + 1}F`); }
       this._set('statusTags', 'text', status.join('　'));

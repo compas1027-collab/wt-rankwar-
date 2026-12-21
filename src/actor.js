@@ -92,11 +92,14 @@ export function makeWeaponModel(key) {
   const cyl = (r1, r2, h, s = 10) => new THREE.CylinderGeometry(r1, r2, h, s).rotateX(Math.PI / 2);
   switch (w.model) {
     case 'kogetsu': {
+      const bl = w.bladeLen || 1.05;
+      const k = bl / 1.05;   // 旋空弧月は長刀
       add(box(0.035, 0.035, 0.24), stdMetal, 0, 0, 0.02);           // 柄
       add(box(0.11, 0.03, 0.03), stdMetal, 0, 0, -0.1);             // 鍔
-      const blade = add(box(0.012, 0.048, 1.02), glowBright, 0, 0.01, -0.62);
+      const blade = add(box(0.012, 0.048, 1.02 * k), glowBright, 0, 0.01, -(0.11 + 0.51 * k));
       blade.castShadow = false;
-      add(box(0.035, 0.115, 1.05), glowSoft, 0, 0.01, -0.62).castShadow = false;
+      add(box(0.035, 0.115, 1.05 * k), glowSoft, 0, 0.01, -(0.11 + 0.51 * k)).castShadow = false;
+      if (w.wave) add(box(0.02, 0.14, 0.08), glowBright, 0, 0.01, -(0.11 + 1.02 * k)).castShadow = false;
       break;
     }
     case 'scorpion': {
@@ -142,8 +145,34 @@ export function makeWeaponModel(key) {
       if (w.model === 'cannon') add(cyl(0.06, 0.045, 0.16), glowBright, 0, 0.01, -0.6).castShadow = false;
       break;
     }
+    case 'launcher': {
+      // 重砲ランチャー（トマホーク／サラマンダー）：短く太い砲身と発光コア
+      add(box(0.11, 0.13, 0.38), stdBody, 0, 0.02, -0.12);
+      add(cyl(0.062, 0.075, 0.44, 12), stdMetal, 0, 0.03, -0.48);
+      add(cyl(0.075, 0.085, 0.09, 12), glowBright, 0, 0.03, -0.71).castShadow = false;
+      add(box(0.06, 0.15, 0.08), stdMetal, 0, -0.09, -0.02, 0.2);
+      add(box(0.07, 0.1, 0.16), stdBody, 0, 0.0, 0.12);
+      const core = add(box(0.09, 0.09, 0.16), glowSoft, 0, 0.13, -0.2);
+      core.name = 'cube';
+      add(new THREE.TorusGeometry(0.055, 0.01, 5, 12), glowBright, 0, 0, 0.02, 0, Math.PI / 2, 0).castShadow = false;
+      break;
+    }
   }
     return mergeByMaterial(g);
+}
+
+// カメレオン（光学迷彩）：共有マテリアルを半透明のゴースト版に差し替える
+const ghostCache = new Map();
+function ghostMaterial(base) {
+  let g = ghostCache.get(base.uuid);
+  if (g) return g;
+  g = base.clone();
+  g.transparent = true; g.opacity = 0.2; g.depthWrite = false;
+  if (g.emissive) g.emissiveIntensity = 0.0;
+  if (g.color) g.color.lerp(new THREE.Color(0x8affd0), 0.35);
+  g.userData.ghost = true;
+  ghostCache.set(base.uuid, g);
+  return g;
 }
 
 let actorSerial = 0;
@@ -180,6 +209,7 @@ export class Actor {
     this.slowT = 0; this.weightT = 0; this.ghT = 0;
     this.shieldOn = false; this.shieldOffT = 9;
     this.dead = false; this.bailT = 0; this.respawnT = 0;
+    this.chameleon = false;
     this.lockTarget = null;
     this.lastHitT = -9; this.lastHitDir = new THREE.Vector3();
     this.lastAttacker = null;
@@ -301,8 +331,6 @@ export class Actor {
   // ---------- アニメーション ----------
   animate(dt, time, alpha = 1) {
     if (this.dead) { this.model.visible = false; return; }
-    // 画面外・遠距離のキャラは姿勢計算（IK）を省く。位置と向きだけ合わせる
-    if (!this.isPlayer && !this.model.visible) return;
     this._equipVisual();
     const J = this.J, A = this.anim;
     const w = this.weapon;
@@ -312,6 +340,10 @@ export class Actor {
     A.aimT = Math.max(0, A.aimT - dt);
     A.recoil = Math.max(0, A.recoil - dt * 6);
     if (A.landK > 0) A.landK = Math.max(0, A.landK - dt * 4);
+    // FPS視点の自分自身：体は描画しない（視界を塞がない）。腕・武器は専用ビューモデルで描く
+    if (this.isPlayer && this.game.viewMode === 'fps') { this.model.visible = false; return; }
+    // 画面外・遠距離のキャラは姿勢計算（IK）を省く。位置と向きだけ合わせる
+    if (!this.isPlayer && !this.model.visible) return;
 
     // 位置・向き（固定ステップ補間）
     if (alpha < 1 && this.prevPos) {
@@ -365,4 +397,18 @@ export class Actor {
 
   // LOD（距離でディテールを落とす）
   setLOD(level) { this.human.setLOD(level); }
+
+  // カメレオン：モデル全体（体・服・武器）を半透明のゴーストマテリアルへ
+  setChameleonVisual(on) {
+    const skip = new Set([this.shieldMesh, this.marker]);
+    this.model.traverse((o) => {
+      if (!o.isMesh || skip.has(o)) return;
+      let p = o.parent; while (p) { if (p === this.shieldMesh) return; p = p.parent; }
+      if (o.material && o.material.isSpriteMaterial) return;
+      if (!o.userData._baseMat) o.userData._baseMat = o.material;
+      o.material = on ? ghostMaterial(o.userData._baseMat) : o.userData._baseMat;
+      if (on) { o.castShadow = false; } else { o.castShadow = o.userData._baseCast !== undefined ? o.userData._baseCast : o.castShadow; }
+      if (!on && o.userData._baseCast === undefined) o.userData._baseCast = o.castShadow;
+    });
+  }
 }

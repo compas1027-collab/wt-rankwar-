@@ -61,7 +61,7 @@ function exposeTestAPI(game, ui) {
   const actorInfo = (a, i) => ({
     i, name: a.name, team: a.team, isPlayer: a.isPlayer, hp: +a.hp.toFixed(1), trion: +a.trion.toFixed(1), dead: a.dead,
     pos: v(a.pos), weapon: a.weaponKey, slot: a.slot, loadout: { ...a.loadout }, ammo: a.mag[a.weaponKey], reloadT: +a.reloadT.toFixed(2),
-    bagworm: a.bagworm, shield: a.shieldOn, ads: !!a.ads, crouch: !!a.crouch, lod: a.human ? a.human.lod : -1,
+    bagworm: a.bagworm, chameleon: !!a.chameleon, shield: a.shieldOn, ads: !!a.ads, crouch: !!a.crouch, lod: a.human ? a.human.lod : -1,
     slowT: +Math.max(0, a.slowT).toFixed(2), weightT: +Math.max(0, a.weightT).toFixed(2), stats: { ...a.stats },
   });
   window.__wt = {
@@ -85,6 +85,11 @@ function exposeTestAPI(game, ui) {
         stage: game.stage ? game.stage.key : null, layout: game.city.layout, env: game.city.env,
         fog: +game.scene.fog.density.toFixed(4), snow: !!game.snow, allyCommand: game.allyCommand,
         radarRange: game.radarRange,
+        viewMode: game.viewMode, difficulty: game.difficulty,
+        escudos: game.city.escudoPool ? game.city.escudoPool.filter(t => t.alive).length : 0,
+        vmVisible: !!(game.vmRoot && game.vmRoot.visible),
+        camFov: +game.camera.fov.toFixed(1),
+        camPos: { x: +game.camera.position.x.toFixed(2), y: +game.camera.position.y.toFixed(2), z: +game.camera.position.z.toFixed(2) },
       };
     },
     radar() { return game.radarContacts().map(c => ({ name: c.actor.name, team: c.actor.team, dist: +c.dist.toFixed(1), onRadar: c.onRadar, spotted: c.spotted, bagworm: c.bagworm, enemyRadar: c.enemyRadar, nearestFoe: c.nearestFoe })); },
@@ -141,6 +146,10 @@ function exposeTestAPI(game, ui) {
     },
     groundHeight(x, z, y = 0.6) { return game.city.groundHeight(x, z, 0.2, y); },
     setQuality(q) { ui.settings.quality = q; game.applyQuality(q); return game.quality; },
+    setView(mode) { const m = game.setViewMode(mode); ui.settings.view = m; ui.saveSettings(); return m; },
+    toggleView() { return game.toggleView(); },
+    setDifficulty(key) { ui.setDifficulty(key); return game.difficulty; },
+    enemiesAI() { return game.ais.filter(ai => ai.a.team === 1).map(ai => ({ name: ai.a.name, skill: +ai.skill.toFixed(2), thinkMul: ai.prof.thinkMul, reactMul: ai.prof.reactMul, aimErrMul: ai.prof.aimErrMul, dodgeMul: ai.prof.dodgeMul, coordMul: ai.prof.coordMul, profile: ai.prof.key || null })); },
     setSetting(k, val) { ui.settings[k] = val; if (k === 'quality') game.applyQuality(val); if (k === 'renderScale' || k === 'exposure') game.applyQuality(ui.settings.quality); if (k === 'volume') audio.setVolume(val); if (k === 'respawn') game.ruleOptions.respawn = val; if (k === 'touchScale') ui._applyTouchScale(); return ui.settings[k]; },
     get settings() { return { ...ui.settings }; },
     teleport(x, z, y) {

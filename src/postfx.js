@@ -28,7 +28,7 @@ const FINAL_FS = `
 varying vec2 vUv;
 uniform sampler2D tScene; uniform sampler2D tBloom;
 uniform float uBloom; uniform float uVignette; uniform float uGrain; uniform float uTime;
-uniform float uExposure; uniform float uAberr;
+uniform float uExposure; uniform float uAberr; uniform float uSat; uniform float uContrast;
 void main(){
   vec2 uv = vUv;
   vec2 d = uv - 0.5;
@@ -42,6 +42,10 @@ void main(){
   vec3 bloom = texture2D(tBloom, uv).rgb;
   col += bloom * uBloom;
   col *= uExposure;
+  // 彩度・コントラスト（少し深みのある写りに）
+  float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = mix(vec3(lum), col, uSat);
+  col = (col - 0.5) * uContrast + 0.5;
   // ビネット
   float v = smoothstep(0.95, 0.25, r2 * 1.7);
   col *= mix(1.0, v, uVignette);
@@ -56,7 +60,7 @@ export class PostFX {
   constructor(renderer) {
     this.renderer = renderer;
     this.enabled = true;
-    this.params = { bloom: 0.55, threshold: 0.72, knee: 0.28, vignette: 0.55, grain: 0.022, exposure: 1.0, aberr: 1.0 };
+    this.params = { bloom: 0.55, threshold: 0.72, knee: 0.28, vignette: 0.55, grain: 0.022, exposure: 1.0, aberr: 1.0, sat: 1.1, contrast: 1.06 };
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
     this.quad.frustumCulled = false;
     this.qcam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -72,7 +76,7 @@ export class PostFX {
       uniforms: {
         tScene: { value: null }, tBloom: { value: null },
         uBloom: { value: 0.55 }, uVignette: { value: 0.55 }, uGrain: { value: 0.02 }, uTime: { value: 0 },
-        uExposure: { value: 1.0 }, uAberr: { value: 1.0 },
+        uExposure: { value: 1.0 }, uAberr: { value: 1.0 }, uSat: { value: 1.1 }, uContrast: { value: 1.06 },
       },
       vertexShader: QUAD_VS, fragmentShader: FINAL_FS, depthTest: false, depthWrite: false,
     });
@@ -149,6 +153,8 @@ export class PostFX {
     f.uGrain.value = this.params.grain;
     f.uExposure.value = this.params.exposure;
     f.uAberr.value = this.params.aberr;
+    f.uSat.value = this.params.sat === undefined ? 1.1 : this.params.sat;
+    f.uContrast.value = this.params.contrast === undefined ? 1.06 : this.params.contrast;
     f.uTime.value = time;
     this._pass(this.matFinal, null);
   }

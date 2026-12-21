@@ -1,4 +1,4 @@
-// ===== ゲームデータ定義（武器10種・オプション4種・部隊プリセット） =====
+// ===== ゲームデータ定義（武器13種・オプション7種・部隊プリセット・難易度） =====
 
 export const RULES = {
   matchTime: 180,      // 3分
@@ -106,8 +106,34 @@ export const WEAPONS = {
     wallDmg: 450, cost: 14, sound: 'ibis', aiRange: [15, 200], mag: 3, reload: 2.9, gun: 'cannon',
     desc: '極太ビーム。壁もシールドも貫通し、貫いた壁を破壊する。',
   },
+  // ---- 新トリガー ----
+  senku: {
+    key: 'senku', name: '旋空弧月', short: '旋空', kind: 'melee', model: 'kogetsu',
+    color: 0x8ff4ff, moveMul: 0.96,
+    dmg: [34, 34, 56], interval: 0.55, comboWindow: 0.95, range: 3.6, arc: 165,
+    wallDmg: 110, lunge: 9.5, cost: 0, aiRange: [0, 24], mag: 0, reload: 0, bladeLen: 1.38,
+    wave: true, waveSpeed: 78, waveRange: 46, waveDmg: 30, waveWallDmg: 130, waveSize: 0.34, waveCost: 2, wavePierce: 0.35,
+    sound: 'senku',
+    desc: '弧月の長刀。広い斬撃に加え、前方へ高速の斬撃波を飛ばす。中距離にも届く。',
+  },
+  tomahawk: {
+    key: 'tomahawk', name: 'トマホーク', short: 'トマホ', kind: 'shooter', model: 'launcher',
+    color: 0xffa23c, moveMul: 0.95,
+    dmg: 38, rate: 1.3, speed: 48, range: 80, spread: 0.008, size: 0.28,
+    curve: true, curveOff: 0.42, explosive: true, radius: 5.2, wallDmg: 210, cost: 5.5, sound: 'tomahawk',
+    aiRange: [8, 48], mag: 6, reload: 2.0, gun: 'launcher',
+    desc: 'バイパー＋メテオラの合成弾。弧を描いて曲がり、着弾で大爆発する。',
+  },
+  salamander: {
+    key: 'salamander', name: 'サラマンダー', short: 'サラマ', kind: 'shooter', model: 'launcher',
+    color: 0xff6a3a, moveMul: 0.9,
+    dmg: 48, rate: 1.1, speed: 36, range: 78, spread: 0.01, size: 0.32,
+    homing: true, turn: 2.6, explosive: true, radius: 5.8, wallDmg: 230, cost: 7, sound: 'salamander',
+    aiRange: [8, 52], mag: 4, reload: 2.3, gun: 'launcher',
+    desc: '誘導＋炸裂の重砲弾。弧を描いて敵を追い、着弾で大爆発する。',
+  },
 };
-export const WEAPON_ORDER = ['kogetsu', 'scorpion', 'raygust', 'asteroid', 'meteora', 'hound', 'viper', 'eaglet', 'lightning', 'ibis'];
+export const WEAPON_ORDER = ['kogetsu', 'scorpion', 'raygust', 'senku', 'asteroid', 'meteora', 'hound', 'viper', 'tomahawk', 'salamander', 'eaglet', 'lightning', 'ibis'];
 
 export const OPTIONS = {
   grasshopper: { key: 'grasshopper', name: 'グラスホッパー', short: 'GH', cost: 4, cooldown: 0.9, color: 0x5dff7a,
@@ -118,8 +144,16 @@ export const OPTIONS = {
     desc: 'ワイヤー網で敵を大幅減速。' },
   lead: { key: 'lead', name: '鉛弾', short: '鉛', cost: 8, cooldown: 3.2, color: 0x111111,
     desc: '黒く重い弾。命中で相手を大幅鈍足化（シールド無視）。' },
+  // ---- 新オプション ----
+  escudo: { key: 'escudo', name: 'エスクード', short: 'エスク', cost: 8, cooldown: 4.5, color: 0x6fe8ff,
+    duration: 12, hp: 260, width: 4.2, height: 2.7, thick: 0.32,
+    desc: '前方に破壊可能な物理シールド壁を展開。射線を遮り、遮蔽物として使える。' },
+  teleporter: { key: 'teleporter', name: 'テレポーター', short: 'テレポ', cost: 5, cooldown: 3.0, color: 0xb28cff, range: 15,
+    desc: '視線方向へ最大15m、高速に短距離ワープ。壁は抜けられない。' },
+  chameleon: { key: 'chameleon', name: 'カメレオン', short: 'カメレ', cost: 5, drain: 0.9, cooldown: 0.5, color: 0x8affd0,
+    desc: '光学迷彩。姿を半透明にして敵の目視を欺く。攻撃・シールドで解除。' },
 };
-export const OPTION_ORDER = ['grasshopper', 'bagworm', 'spider', 'lead'];
+export const OPTION_ORDER = ['grasshopper', 'bagworm', 'spider', 'lead', 'escudo', 'teleporter', 'chameleon'];
 
 // 自分のトリガー構成：おすすめプリセット（自由編成のたたき台）
 export const LOADOUT_PRESETS = [
@@ -128,7 +162,39 @@ export const LOADOUT_PRESETS = [
   { key: 'brawler', name: '近接：スコーピオン＋バイパー＋鉛弾', main: 'scorpion', sub: 'viper', opt: 'lead' },
   { key: 'gunner', name: '射手：アステロイド＋ハウンド＋スパイダー', main: 'asteroid', sub: 'hound', opt: 'spider' },
   { key: 'heavy', name: '重火力：アイビス＋メテオラ＋バッグワーム', main: 'ibis', sub: 'meteora', opt: 'bagworm' },
+  { key: 'senku', name: '旋空：旋空弧月＋アステロイド＋テレポーター', main: 'senku', sub: 'asteroid', opt: 'teleporter' },
+  { key: 'composite', name: '変則：トマホーク＋サラマンダー＋エスクード', main: 'tomahawk', sub: 'salamander', opt: 'escudo' },
+  { key: 'shadow', name: '隠密：スコーピオン＋ハウンド＋カメレオン', main: 'scorpion', sub: 'hound', opt: 'chameleon' },
 ];
+
+// ===== 難易度（敵AIの反応・精度・回避・連携を変える） =====
+// skill: 基礎技量 / reactMul: 反応時間の倍率(小さいほど速い) / thinkMul: 思考間隔の倍率
+// aimErrMul: 照準ブレ / leadMul: 偏差射撃の強さ / dodgeMul: 回避ダッシュ / shieldMul: シールド判断
+// optMul: オプション活用 / bagMul: バッグワーム・カメレオン活用 / coordMul: 味方との連携（集中砲火・情報共有）
+export const DIFFICULTY = {
+  beginner: {
+    key: 'beginner', name: '初級', short: '初級', color: '#7dff9a',
+    desc: '敵の反応が遅く狙いも甘い。回避や連携も控えめで、はじめてでも遊びやすい。',
+    skill: 0.58, reactMul: 2.0, thinkMul: 1.4, aimErrMul: 2.0, leadMul: 0.2,
+    dodgeMul: 0.15, shieldMul: 0.35, optMul: 0.45, bagMul: 0.35, coordMul: 0.15,
+  },
+  normal: {
+    key: 'normal', name: '標準', short: '標準', color: '#8fe0ff',
+    desc: '標準的なAI。反応・照準・回避・シールドをバランスよく使う。',
+    skill: 0.9, reactMul: 1.0, thinkMul: 1.0, aimErrMul: 1.0, leadMul: 0.7,
+    dodgeMul: 0.7, shieldMul: 1.0, optMul: 1.0, bagMul: 1.0, coordMul: 0.5,
+  },
+  hard: {
+    key: 'hard', name: '上級', short: '上級', color: '#ff8a5a',
+    desc: '反応が速く、偏差射撃・回避ダッシュ・シールド・連携を駆使する。油断できない。',
+    skill: 1.5, reactMul: 0.5, thinkMul: 0.72, aimErrMul: 0.48, leadMul: 1.0,
+    dodgeMul: 1.7, shieldMul: 1.6, optMul: 1.6, bagMul: 1.3, coordMul: 1.0,
+  },
+};
+export const DIFFICULTY_ORDER = ['beginner', 'normal', 'hard'];
+// 味方AIは難易度に関わらず一定（標準ベースの支援役）
+export const ALLY_AI = { ...DIFFICULTY.normal, skill: 0.92, coordMul: 0.55 };
+export const VIEW_MODES = ['tps', 'fps'];
 
 // 見た目のプリセット（未指定のキャラは id から決定的に割り当てる）
 export const DEFAULT_LOOK = { skin: 0xe3bb99, hair: 0x22201f, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' };
@@ -170,34 +236,34 @@ export const PRESETS = {
     key: 'hakuyo', name: '白鷹隊', primary: '#eef2f8', secondary: '#2f6dff', emblem: 'hawk',
     members: [
       { name: '白鷹 隼人', role: '攻撃手', main: 'kogetsu', sub: 'asteroid', opt: 'grasshopper', look: { skin: 0xdcb18f, hair: 0x1d1a19, hairStyle: 1, height: 1.02, build: 1.06, gender: 'm' } },
-      { name: '青羽 澪', role: '射手', main: 'hound', sub: 'meteora', opt: 'spider', look: { skin: 0xf0cfb2, hair: 0x2f3a55, hairStyle: 2, height: 0.985, build: 0.96, gender: 'f' } },
-      { name: '雪村 迅', role: '狙撃手', main: 'eaglet', sub: 'ibis', opt: 'bagworm', look: { skin: 0xe6c0a1, hair: 0x585d66, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
+      { name: '青羽 澪', role: '射手', main: 'hound', sub: 'tomahawk', opt: 'spider', look: { skin: 0xf0cfb2, hair: 0x2f3a55, hairStyle: 2, height: 0.985, build: 0.96, gender: 'f' } },
+      { name: '雪村 迅', role: '狙撃手', main: 'eaglet', sub: 'ibis', opt: 'teleporter', look: { skin: 0xe6c0a1, hair: 0x585d66, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
     ],
   },
   ninomiya: {
     key: 'ninomiya', name: '二宮隊', primary: '#17171d', secondary: '#9a4dff', emblem: 'star',
     members: [
       { name: '黒崎 透真', role: '射手', main: 'asteroid', sub: 'hound', opt: 'bagworm', look: { skin: 0xd9ab86, hair: 0x14121a, hairStyle: 1, height: 1.015, build: 1.02, gender: 'm' } },
-      { name: '紫藤 環', role: '攻撃手', main: 'scorpion', sub: 'viper', opt: 'lead', look: { skin: 0xeec9ab, hair: 0x3a2233, hairStyle: 2, height: 0.97, build: 0.93, gender: 'f' } },
-      { name: '夜見 蒼', role: '銃手', main: 'lightning', sub: 'raygust', opt: 'grasshopper', look: { skin: 0xe2b795, hair: 0x232833, hairStyle: 0, height: 1.03, build: 1.04, gender: 'm' } },
+      { name: '紫藤 環', role: '攻撃手', main: 'scorpion', sub: 'viper', opt: 'chameleon', look: { skin: 0xeec9ab, hair: 0x3a2233, hairStyle: 2, height: 0.97, build: 0.93, gender: 'f' } },
+      { name: '夜見 蒼', role: '銃手', main: 'lightning', sub: 'raygust', opt: 'escudo', look: { skin: 0xe2b795, hair: 0x232833, hairStyle: 0, height: 1.03, build: 1.04, gender: 'm' } },
     ],
   },
-  // 近接・旋空（弧月）＋狙撃軸。接敵したら一気に詰めてくる
+  // 近接・旋空弧月＋狙撃軸。接敵したら一気に詰めてくる
   ikoma: {
     key: 'ikoma', name: '生駒隊', primary: '#f5f3ea', secondary: '#e0642a', emblem: 'star',
     members: [
-      { name: '生駒 達人', role: '攻撃手（旋空）', main: 'kogetsu', sub: 'scorpion', opt: 'grasshopper', look: { skin: 0xd8a982, hair: 0x2a1f16, hairStyle: 1, height: 1.04, build: 1.05, gender: 'm' } },
-      { name: '隠岐 孝二', role: '射手', main: 'asteroid', sub: 'hound', opt: 'bagworm', look: { skin: 0xe7c4a3, hair: 0x1b2320, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
+      { name: '生駒 達人', role: '攻撃手（旋空）', main: 'senku', sub: 'scorpion', opt: 'grasshopper', look: { skin: 0xd8a982, hair: 0x2a1f16, hairStyle: 1, height: 1.04, build: 1.05, gender: 'm' } },
+      { name: '隠岐 孝二', role: '射手', main: 'asteroid', sub: 'hound', opt: 'escudo', look: { skin: 0xe7c4a3, hair: 0x1b2320, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
       { name: '水上 敏志', role: '狙撃手', main: 'eaglet', sub: 'lightning', opt: 'bagworm', look: { skin: 0xe9c6a9, hair: 0x3b342d, hairStyle: 2, height: 0.98, build: 0.94, gender: 'm' } },
     ],
   },
-  // 機動力・スパイダー／グラスホッパー軸。屋上とワイヤーで翻弄する
+  // 機動力・新トリガー軸。テレポーターとサラマンダーで翻弄する
   tamakoma2: {
     key: 'tamakoma2', name: '玉狛第2', primary: '#f7f9ff', secondary: '#25c46a', emblem: 'hawk',
     members: [
-      { name: '空閑 遊真', role: '攻撃手', main: 'kogetsu', sub: 'scorpion', opt: 'grasshopper', look: { skin: 0xf3d7bb, hair: 0xe8eef5, hairStyle: 0, height: 0.96, build: 0.92, gender: 'm' } },
-      { name: '三雲 修', role: '射手（戦術）', main: 'asteroid', sub: 'viper', opt: 'spider', look: { skin: 0xe8c3a2, hair: 0x232a36, hairStyle: 1, height: 1.0, build: 0.98, gender: 'm' } },
-      { name: '雨取 千佳', role: '射手（重火力）', main: 'hound', sub: 'meteora', opt: 'bagworm', look: { skin: 0xf6dcc4, hair: 0x5a3a2a, hairStyle: 2, height: 0.94, build: 0.9, gender: 'f' } },
+      { name: '空閑 遊真', role: '攻撃手', main: 'kogetsu', sub: 'scorpion', opt: 'teleporter', look: { skin: 0xf3d7bb, hair: 0xe8eef5, hairStyle: 0, height: 0.96, build: 0.92, gender: 'm' } },
+      { name: '三雲 修', role: '射手（戦術）', main: 'asteroid', sub: 'tomahawk', opt: 'spider', look: { skin: 0xe8c3a2, hair: 0x232a36, hairStyle: 1, height: 1.0, build: 0.98, gender: 'm' } },
+      { name: '雨取 千佳', role: '射手（重火力）', main: 'salamander', sub: 'meteora', opt: 'bagworm', look: { skin: 0xf6dcc4, hair: 0x5a3a2a, hairStyle: 2, height: 0.94, build: 0.9, gender: 'f' } },
     ],
   },
 };

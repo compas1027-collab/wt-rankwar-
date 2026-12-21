@@ -1,15 +1,17 @@
-// ===== 敵/味方CPUのAI =====
+// ===== 敵/味方CPUのAI（難易度プロファイル対応） =====
 import * as THREE from 'three';
-import { WEAPONS, BODY } from './config.js';
+import { WEAPONS, BODY, DIFFICULTY } from './config.js';
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
 
 export class AIController {
-  constructor(game, actor, skill = 1) {
-    this.game = game; this.a = actor; this.skill = skill;
+  constructor(game, actor, prof = null) {
+    this.game = game; this.a = actor;
+    // prof: 難易度プロファイル（旧呼び出しの数値 skill も受け付ける）
+    this.setProfile(typeof prof === 'number' ? { ...DIFFICULTY.normal, skill: prof } : (prof || DIFFICULTY.normal));
     this.path = []; this.pi = 0; this.repathT = 0;
     this.target = null; this.targetVisible = false; this.lastKnown = new THREE.Vector3();
-    this.thinkT = Math.random() * 0.3;
+    this.thinkT = Math.random() * 0.3 * this.prof.thinkMul;
     this.strafe = Math.random() < 0.5 ? 1 : -1; this.strafeT = 0;
     this.seenT = 0; this.shieldT = 0; this.optT = 2 + Math.random() * 3;
     this.stuckT = 0; this.lastPos = new THREE.Vector3(); this.checkT = 0;
@@ -18,7 +20,14 @@ export class AIController {
     this.aimErr = new THREE.Vector3();
     this.command = null; this.stealthT = 0;
     this.followOffset = new THREE.Vector3((Math.random() - 0.5) * 5, 0, (Math.random() - 0.5) * 5);
-    this.isSniper = ['eaglet', 'lightning', 'ibis'].includes(actor.loadout.main) && actor.loadout.main !== 'lightning';
+    this._slotT = -10;
+    this.isSniper = actor.loadout.main !== 'lightning' && WEAPONS[actor.loadout.main].kind === 'sniper';
+  }
+
+  // 難易度の切り替え（ポーズ中に変更しても即反映）
+  setProfile(prof) {
+    this.prof = { ...DIFFICULTY.normal, ...(prof || {}) };
+    this.skill = this.prof.skill;
   }
 
   // 味方への指示（集合／突撃／援護）
@@ -42,30 +51,58 @@ export class AIController {
   perceive() {
     const a = this.a, city = this.game.city;
     const eye = a.eye(new THREE.Vector3());
+    const P = this.prof;
+    const coord = P.coordMul || 0;
+    const mates = coord > 0 ? this.game.ais.filter(ai => ai !== this && ai.a.team === a.team && !ai.a.dead) : null;
     let best = null, bs = 1e9, bestVis = false;
     for (const e of this.enemies()) {
       const c = e.center(_v);
       const d = eye.distanceTo(c);
-      let vis = false;
       // バッグワーム：レーダーに映らず、目視も近距離まで鈍る
+      // カメレオン：レーダーには映るが、光学迷彩で目視できるのはごく近距離だけ
       const stealth = !!e.bagworm;
-      if (d < (stealth ? 26 : 120)) vis = city.lineOfSight(eye, c) || city.lineOfSight(eye, e.eye(_v2));
+      const cham = !!e.chameleon;
+      const visRange = stealth ? 26 : (cham ? (10 + 3 * Math.min(1, coord)) : 120);
+      let vis = false;
+      if (d < visRange) vis = city.lineOfSight(eye, c) || city.lineOfSight(eye, e.eye(_v2));
       const radar = !stealth && d <= (this.game.radarRange || 70);
       if (!vis && !radar) continue;
-      const score = d - (vis ? 45 : 0) + (e === this.target ? -8 : 0) + e.hp * 0.08;
+      let score = d - (vis ? 45 : 0) + (e === this.target ? -8 : 0) + e.hp * 0.08;
+      // 連携：味方が狙っている相手を優先（集中砲火）
+      if (coord > 0 && mates) {
+        for (const m of mates) {
+          if (m.target === e && m.targetVisible) { score -= 20 * coord; break; }
+        }
+        if (coord > 0.7 && e.isPlayer) score -= 10 * coord;
+      }
       if (score < bs) { bs = score; best = e; bestVis = vis; }
+    }
+    // 連携：味方が見えている敵の位置情報を共有して追う
+    if (!best && coord > 0 && mates) {
+      for (const m of mates) {
+        if (m.target && !m.target.dead && m.targetVisible) {
+          best = m.target; bestVis = false;
+          if (m.lastKnown) this.lastKnown.copy(m.lastKnown);
+          break;
+        }
+      }
     }
     if (best !== this.target) this.seenT = 0;
     this.target = best; this.targetVisible = bestVis;
-    if (best) this.lastKnown.copy(best.pos);
+    if (best && !best.bagworm) this.lastKnown.copy(best.pos);
   }
 
   chooseSlot(dist) {
     const a = this.a;
+    if (this.game.time - (this._slotT || 0) < 0.5 && a.weapon) {
+      const cur = a.weapon;
+      if (!(cur.explosive && dist < 7)) return;
+    }
+    this._slotT = this.game.time;
     const fit = (k) => { const r = WEAPONS[k].aiRange; return dist >= r[0] && dist <= r[1] ? 0 : Math.min(Math.abs(dist - r[0]), Math.abs(dist - r[1])); };
     const fm = fit(a.loadout.main), fs = fit(a.loadout.sub);
     let slot = fm <= fs ? 'main' : 'sub';
-    // メテオラは近すぎると使わない
+    // メテオラ等の爆発弾は近すぎると使わない
     if (WEAPONS[a.loadout[slot]].explosive && dist < 7) slot = slot === 'main' ? 'sub' : 'main';
     if (slot !== a.slot) { a.slot = slot; }
   }
@@ -73,14 +110,17 @@ export class AIController {
   update(dt) {
     const a = this.a, g = this.game;
     const inp = a.input;
+    const P = this.prof;
     inp.attack = false; inp.shield = false; inp.jump = false; inp.dash = false; inp.opt = false; inp.mx = 0; inp.mz = 0; inp.speed = 0;
     if (a.dead || g.phase !== 'playing') return;
     this.thinkT -= dt;
-    if (this.thinkT <= 0) { this.thinkT = 0.2 + Math.random() * 0.1; this.perceive(); }
-    // バッグワームの相手は見失いやすい
-    if (this.target && this.target.bagworm && !this.targetVisible) {
+    if (this.thinkT <= 0) { this.thinkT = (0.2 + Math.random() * 0.1) * P.thinkMul; this.perceive(); }
+    // バッグワーム・カメレオンの相手は見失いやすい
+    const stealthy = this.target && !this.targetVisible && (this.target.bagworm || this.target.chameleon);
+    if (stealthy) {
       this.stealthT += dt;
-      if (this.stealthT > 1.8) { this.target = null; this.stealthT = 0; }
+      const lim = this.target.bagworm ? 1.8 : 1.1;
+      if (this.stealthT > lim) { this.target = null; this.stealthT = 0; }
     } else this.stealthT = 0;
     const t = this.target && !this.target.dead ? this.target : null;
     let moveTo = null, engage = false;
@@ -93,13 +133,15 @@ export class AIController {
       if (this.targetVisible) this.seenT += dt; else this.seenT = Math.max(0, this.seenT - dt * 0.5);
       const canShootBlind = (w.homing || w.curve || w.explosive) && dist < 55;
       engage = (this.targetVisible && dist <= range * 1.1) || (canShootBlind && this.seenT > 0.1) || (canShootBlind && Math.random() < 0.02);
-      // 照準
+      // 照準（難易度でブレ・偏差射撃の精度が変わる）
       const c = t.center(new THREE.Vector3());
       if (w.kind !== 'melee' && w.speed && !w.homing && !w.curve) {
         const tt = a.pos.distanceTo(t.pos) / w.speed;
-        c.addScaledVector(t.vel, tt * 0.8);
+        c.addScaledVector(t.vel, tt * 0.8 * P.leadMul);
+      } else if (w.hitscan && P.leadMul > 0.05) {
+        c.addScaledVector(t.vel, (dist / 300) * P.leadMul);
       }
-      const errBase = (w.kind === 'sniper' ? 2.6 : 1.7) / this.skill;
+      const errBase = (w.kind === 'sniper' ? 2.6 : 1.7) / this.skill * P.aimErrMul;
       const errK = errBase / (1 + this.seenT * 0.9);
       if (Math.random() < dt * 4) this.aimErr.set((Math.random() - 0.5), (Math.random() - 0.5) * 0.7, (Math.random() - 0.5)).multiplyScalar(errK * (1 + dist * 0.025));
       c.add(this.aimErr);
@@ -113,29 +155,47 @@ export class AIController {
       if (engage) {
         this.mode = 'engage';
         if (a.bagworm) g.toggleBagworm(a, false);
-        const react = w.kind === 'sniper' ? 1.0 : 0.5;
+        const react = (w.kind === 'sniper' ? 1.0 : 0.5) * P.reactMul;
         const fireOK = this.seenT > react / this.skill || (!this.targetVisible && canShootBlind);
-        // シールド判断
-        const recentlyHit = g.time - a.lastHitT < 0.6;
+        // シールド判断（難易度で使う頻度が変わる）
+        const recentlyHit = g.time - a.lastHitT < 0.7;
         if (this.shieldT > 0) this.shieldT -= dt;
-        else if (recentlyHit && a.shieldHP > 15 && Math.random() < dt * (a.hp < 50 ? 6 : 3)) this.shieldT = 0.5 + Math.random() * 0.8;
+        else {
+          const danger = recentlyHit || (a.hp < 45 && this.targetVisible);
+          const rate = recentlyHit ? (a.hp < 50 ? 6 : 3.5) : 2.0;
+          if (danger && a.shieldHP > 15 && Math.random() < dt * rate * P.shieldMul) this.shieldT = 0.45 + Math.random() * 0.8;
+        }
         inp.shield = this.shieldT > 0;
         if (fireOK && !inp.shield) {
-          if (w.kind === 'melee') inp.attack = dist < w.range + 1.2 || (dist < w.lunge && Math.random() < 0.08);
+          if (w.kind === 'melee') {
+            const close = dist < w.range + 1.2 || (dist < w.lunge && Math.random() < 0.08);
+            const waveShot = !!w.wave && this.targetVisible && dist > 2.5 && dist < w.waveRange * 0.55;
+            inp.attack = close || waveShot;
+          }
           else if (w.kind === 'sniper') inp.attack = (this.seenT > 1.2 && Math.random() < dt * 3) || Math.random() < dt * 0.4;
           else inp.attack = true;
           if (!this.targetVisible && canShootBlind) inp.attack = Math.random() < 0.5;
         }
         // 移動
         this.strafeT -= dt;
-        if (this.strafeT <= 0) { this.strafeT = 0.8 + Math.random() * 1.5; this.strafe = -this.strafe; if (Math.random() < 0.2 && a.onGround) inp.jump = true; }
+        if (this.strafeT <= 0) {
+          this.strafeT = 0.8 + Math.random() * 1.5;
+          this.strafe = -this.strafe;
+          if (Math.random() < 0.22 * P.dodgeMul && a.onGround) inp.jump = true;
+        }
         const to = _v.subVectors(t.pos, a.pos); to.y = 0; const dl = to.length() || 1; to.divideScalar(dl);
         const side = _v2.set(-to.z, 0, to.x).multiplyScalar(this.strafe);
         let mx = 0, mz = 0;
         if (w.kind === 'melee') {
-          if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2) { mx = to.x * 1 + side.x * 0.25; mz = to.z + side.z * 0.25; }
+          if (w.wave) {
+            // 旋空弧月：中距離を保ちながら斬撃波を飛ばす
+            if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2.5) {
+              const k = dist > 13 ? 1 : dist < 4.5 ? -0.7 : 0;
+              mx = to.x * k + side.x * 0.8; mz = to.z * k + side.z * 0.8;
+            } else moveTo = t.pos;
+          } else if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2) { mx = to.x * 1 + side.x * 0.25; mz = to.z + side.z * 0.25; }
           else moveTo = t.pos;
-          if (dist < 12 && dist > 5 && a.dashCd <= 0 && Math.random() < dt * 1.2) inp.dash = true;
+          if (dist < 13 && dist > 5 && a.dashCd <= 0 && Math.random() < dt * 1.2 * P.dodgeMul) inp.dash = true;
         } else if (w.kind === 'sniper') {
           if (dist < 18) { mx = -to.x + side.x * 0.5; mz = -to.z + side.z * 0.5; }
           else { mx = side.x * 0.4; mz = side.z * 0.4; }
@@ -145,6 +205,8 @@ export class AIController {
           mx = to.x * k + side.x; mz = to.z * k + side.z;
           if (!this.targetVisible) moveTo = t.pos;
         }
+        // 回避ダッシュ（撃たれた直後や交戦中に横っ飛び）
+        if (a.dashCd <= 0 && dist < 44 && Math.random() < dt * (recentlyHit ? 3.0 : 0.9) * P.dodgeMul) inp.dash = true;
         if (!moveTo) {
           const l = Math.hypot(mx, mz) || 1;
           inp.mx = mx / l; inp.mz = mz / l; inp.speed = BODY.run * (w.kind === 'sniper' ? 0.5 : 0.9);
@@ -152,11 +214,13 @@ export class AIController {
         // オプション
         this.optT -= dt;
         if (this.optT <= 0) {
-          this.optT = 1.5 + Math.random() * 3;
+          this.optT = (1.5 + Math.random() * 3) / Math.max(0.35, P.optMul);
           const o = a.loadout.opt;
           if (o === 'grasshopper' && ((w.kind === 'melee' && dist > 5 && dist < 16) || t.pos.y - a.pos.y > 3)) inp.opt = true;
           if (o === 'spider' && dist < 14) inp.opt = true;
           if (o === 'lead' && dist < 40 && this.targetVisible) inp.opt = true;
+          if (o === 'escudo' && dist < 42 && (recentlyHit || a.reloadT > 0) && Math.random() < 0.7) inp.opt = true;
+          if (o === 'teleporter' && w.kind === 'melee' && this.targetVisible && dist > 7 && dist < 19 && Math.random() < 0.6) inp.opt = true;
         }
       } else {
         this.mode = 'hunt';
@@ -187,7 +251,11 @@ export class AIController {
       a.lockTarget = null;
     }
 
-    if (!engage && a.loadout.opt === 'bagworm' && !a.bagworm && a.optCd <= 0 && Math.random() < dt * 0.8) inp.opt = true;
+    // バッグワーム／カメレオン（非交戦中に隠密展開）
+    if (!engage && a.optCd <= 0) {
+      if (a.loadout.opt === 'bagworm' && !a.bagworm && Math.random() < dt * 0.8 * P.bagMul) inp.opt = true;
+      if (a.loadout.opt === 'chameleon' && !a.chameleon && Math.random() < dt * 1.1 * P.optMul) inp.opt = true;
+    }
 
     // ---- 味方への指示（自軍のCPUのみ） ----
     if (this.command && a.team === 0) {
@@ -216,6 +284,8 @@ export class AIController {
     if (moveTo) this.followPath(moveTo, dt);
     // 向き
     if (!engage && (inp.mx || inp.mz)) { a.aimYaw = Math.atan2(-inp.mx, -inp.mz); a.aimPitch *= 0.9; a.aimPoint.set(a.pos.x - Math.sin(a.aimYaw) * 20, a.pos.y + 1.4, a.pos.z - Math.cos(a.aimYaw) * 20); }
+    // テレポーター：非交戦中は移動方向へワープして距離を詰める
+    if (!engage && a.loadout.opt === 'teleporter' && a.optCd <= 0 && (inp.mx || inp.mz) && Math.random() < dt * 0.35 * P.optMul) inp.opt = true;
     // スタック検出
     this.checkT -= dt;
     if (this.checkT <= 0) {

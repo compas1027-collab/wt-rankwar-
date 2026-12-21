@@ -49,6 +49,7 @@
   <div id="bailoutFeed"></div>
   <canvas id="minimap"></canvas>
   <div id="topBtns">
+    <button id="bView" class="ibtn wide" aria-label="視点切替" title="視点切替（T）：TPS⇄FPS">視点 TPS</button>
     <button id="bFull" class="ibtn" aria-label="全画面" title="全画面にする">⛶</button>
     <button id="bMute" class="ibtn" aria-label="ミュート">🔊</button>
     <button id="bSettings" class="ibtn" aria-label="ポーズ">⏸</button>
@@ -63,6 +64,8 @@
   <div id="dmgArrow"></div>
   <div id="bigMsg"><div id="bigMain"></div><div id="bigSub"></div></div>
   <div id="flash"></div>
+  <div id="fpsScope"><i></i><b></b></div>
+  <div id="fpsShield"></div>
 
   <div id="status">
     <div id="statusTags"></div>
@@ -85,6 +88,7 @@
     <button id="bOpt" class="btn"><span class="sm">OPT</span><span id="bOptLabel"></span></button>
     <button id="bCrouch" class="btn"><span class="sm">CROUCH</span></button>
     <button id="bReload" class="btn"><span class="sm">RELOAD</span></button>
+    <button id="bViewTouch" class="btn viewbtn"><span class="sm">VIEW</span><span id="bViewTouchLabel">TPS</span></button>
   </div>
   <!-- 味方への指示（タッチ） -->
   <div id="cmdPad">
@@ -97,7 +101,7 @@
   </div>
 
   <button id="bDash" class="btn"><span>ダッシュ</span></button>
-  <div id="keyHelp">WASD 移動 ／ マウス 視点 ／ 左クリック 射撃 ／ 右クリック エイム ／ F シールド ／ Space ジャンプ ／ Shift ダッシュ ／ C しゃがみ ／ R リロード ／ Q MAIN/SUB ／ E OPT ／ Tab ロック ／ Z·X·V 味方指示 ／ Esc ポーズ</div>
+  <div id="keyHelp">WASD 移動 ／ マウス 視点 ／ 左クリック 射撃 ／ 右クリック エイム ／ F シールド ／ Space ジャンプ ／ Shift ダッシュ ／ C しゃがみ ／ R リロード ／ Q MAIN/SUB ／ E OPT ／ Tab ロック ／ Z·X·V 味方指示 ／ T 視点(TPS/FPS) ／ Esc ポーズ</div>
 </div>
 
 <div id="toast"></div>
@@ -108,6 +112,15 @@
     <div class="logo-sub">BORDER RANK WARS SIMULATION</div>
     <h1>B級ランク戦 <span>3on3</span></h1>
     <p class="lead">市街地ステージ・3分間・撃破1点／全滅で生存点+2</p>
+    <div class="diff-row" id="titleDiff">
+      <span class="diff-title">難易度</span>
+      <div class="diff-btns">
+        <button class="dbtn" data-diff="beginner">初級</button>
+        <button class="dbtn" data-diff="normal">標準</button>
+        <button class="dbtn" data-diff="hard">上級</button>
+      </div>
+    </div>
+    <p id="titleDiffDesc" class="diff-desc"></p>
     <div class="menu-btns">
       <button id="btnToFormation" class="mbtn primary">部隊編成して開始</button>
       <button id="btnQuick" class="mbtn">クイック対戦（白鷹隊 vs 二宮隊・市街地昼）</button>
@@ -123,6 +136,7 @@
 <div id="formation" class="screen">
   <div class="form-wrap scrollable">
     <h2>部隊編成</h2>
+    <div id="formDiff" class="form-row"></div>
     <div id="formStage" class="form-row"></div>
     <div id="myLoadout" class="form-row"></div>
     <div class="form-cols">
@@ -172,8 +186,10 @@
         <tr><th>Space</th><td>ジャンプ</td></tr>
         <tr><th>Shift</th><td>ダッシュ（瞬発）</td></tr>
         <tr><th>C</th><td>しゃがみ（押している間）</td></tr>
+        <tr><th>T</th><td>視点切替（TPS三人称 ⇄ FPS一人称）</td></tr>
         <tr><th>R</th><td>リロード</td></tr>
-        <tr><th>1 〜 0</th><td>武器切替（弧月〜アイビス）</td></tr>
+        <tr><th>1 〜 0</th><td>武器切替（武器一覧の先頭10種）</td></tr>
+        <tr><th>[ / ]</th><td>メイン武器を前後に切替（全13種を順送り）</td></tr>
         <tr><th>Q</th><td>MAIN / SUB 切替</td></tr>
         <tr><th>E</th><td>オプション（グラスホッパー等）</td></tr>
         <tr><th>Tab / マウス中ボタン</th><td>ロックオン</td></tr>
@@ -186,6 +202,7 @@
     </div>
 
     <div class="tabpane" data-pane="cam">
+      <label class="srow">視点 <select id="sView"><option value="tps">三人称（TPS）</option><option value="fps">一人称（FPS）</option></select></label>
       <label class="srow">マウス感度 <input id="sSens" type="range" min="0.15" max="4" step="0.05" value="1"><span id="sSensVal">1.00</span></label>
       <label class="srow">エイム中の感度倍率 <input id="sAdsSens" type="range" min="0.2" max="1.5" step="0.05" value="0.6"><span id="sAdsSensVal">0.60</span></label>
       <label class="srow">垂直反転 <input id="sInvert" type="checkbox"></label>
@@ -212,6 +229,7 @@
     </div>
 
     <div class="tabpane" data-pane="audio">
+      <label class="srow">難易度 <select id="sDifficulty"><option value="beginner">初級</option><option value="normal">標準</option><option value="hard">上級</option></select></label>
       <label class="srow">音量 <input id="sVol" type="range" min="0" max="1" step="0.05" value="0.7"><span id="sVolVal">0.70</span></label>
       <label class="srow">画面の明るさ <input id="sExp" type="range" min="0.6" max="1.6" step="0.05" value="1"><span id="sExpVal">1.00</span></label>
       <label class="srow">練習モード（撃破後6秒で復帰） <input id="sRespawn" type="checkbox"></label>
@@ -237,11 +255,12 @@
         <p><b>WASD</b> 移動　<b>Shift</b> ダッシュ　<b>Space</b> ジャンプ　<b>C</b> しゃがみ</p>
         <h3>視点・射撃</h3>
         <p><b>マウス</b> 視点（クリックでロック）　<b>左クリック</b> 射撃　<b>右クリック</b> エイム</p>
-        <p><b>R</b> リロード　<b>F</b> シールド　<b>Tab</b> ロックオン</p>
+        <p><b>R</b> リロード　<b>F</b> シールド　<b>Tab</b> ロックオン　<b>T</b> 視点切替（TPS⇄FPS）</p>
       </div>
       <div>
         <h3>武器</h3>
-        <p><b>1〜0</b> 武器切替　<b>Q</b> MAIN/SUB　<b>E</b> オプション</p>
+        <p><b>1〜0</b> 武器切替　<b>[ ]</b> メイン武器を順送り　<b>Q</b> MAIN/SUB　<b>E</b> オプション</p>
+        <p class="small">新トリガー：旋空弧月・トマホーク・サラマンダー／エスクード・テレポーター・カメレオン</p>
         <h3>その他</h3>
         <p><b>Esc</b> ポーズ／設定　<b>M</b> ミュート</p>
         <p class="small">3分間・撃破1点。全滅させると生存点+2。</p>
