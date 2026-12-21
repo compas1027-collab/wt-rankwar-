@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { BODY, WEAPONS } from './config.js';
 import { Human } from './human.js';
 
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const emblemCache = new Map();
 function emblemTexture(primary, secondary, type) {
   const key = primary + secondary + type;
@@ -208,7 +209,7 @@ export class Actor {
     this.optCd = 0; this.bagworm = false;
     this.slowT = 0; this.weightT = 0; this.ghT = 0;
     this.shieldOn = false; this.shieldOffT = 9;
-    this.dead = false; this.bailT = 0; this.respawnT = 0;
+    this.dead = false; this.bailT = 0; this.bailDur = 0.55; this.respawnT = 0;
     this.chameleon = false;
     this.lockTarget = null;
     this.lastHitT = -9; this.lastHitDir = new THREE.Vector3();
@@ -248,9 +249,9 @@ export class Actor {
     const sec = new THREE.Color(ti.secondary);
 
     // 隊章（背中）
-    const em = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2),
-      new THREE.MeshBasicMaterial({ map: emblemTexture(ti.primary, ti.secondary, ti.emblem), transparent: true }));
-    em.position.set(0, 0.2, -0.108); em.rotation.y = Math.PI;
+    const em = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.17),
+      new THREE.MeshBasicMaterial({ map: emblemTexture(ti.primary, ti.secondary, ti.emblem), transparent: true, toneMapped: false }));
+    em.position.set(0, 0.2, -0.126); em.rotation.y = Math.PI;
     J.chest.add(em);
 
     // シールド
@@ -330,10 +331,35 @@ export class Actor {
 
   // ---------- アニメーション ----------
   animate(dt, time, alpha = 1) {
-    if (this.dead) { this.model.visible = false; return; }
+    if (this.dead) {
+      // ベイルアウト：体がトリオン光へ崩壊しながら立ち昇る
+      if (this.bailT > 0) {
+        this.bailT = Math.max(0, this.bailT - dt);
+        const k = clamp(1 - this.bailT / (this.bailDur || 0.55), 0, 1);
+        this.model.visible = true;
+        if (alpha < 1 && this.prevPos) this.model.position.lerpVectors(this.prevPos, this.pos, alpha);
+        else this.model.position.copy(this.pos);
+        this.model.rotation.y = this.yaw + Math.PI;
+        const hs = this.human.heightScale || 1;
+        const shrink = Math.max(0.04, 1 - Math.pow(k, 1.7) * 1.05);
+        this.model.scale.set(hs * shrink, hs * (1 + k * 0.42), hs * shrink);
+        this.model.position.y = this.pos.y + k * k * 0.65;
+        this.human.updateBailout(dt, k);
+        this.J.weapon.visible = false;
+        this.shieldMesh.visible = false; this.cloak.visible = false;
+        for (const cb of this._weightCubes) cb.visible = false;
+      } else if (this.model.visible) {
+        this.model.visible = false;
+      }
+      return;
+    }
     this._equipVisual();
     const J = this.J, A = this.anim;
     const w = this.weapon;
+    // ベイルアウトから復帰した場合は元の体型・武器表示へ戻す
+    const hs0 = this.human.heightScale || 1;
+    if (Math.abs(this.model.scale.x - hs0) > 1e-4 || Math.abs(this.model.scale.y - hs0) > 1e-4) this.model.scale.set(hs0, hs0, hs0);
+    if (this.human.lod < 2) J.weapon.visible = true;
     A.slashT = Math.max(0, A.slashT - dt);
     A.shootT = Math.max(0, A.shootT - dt);
     A.hitT = Math.max(0, A.hitT - dt);

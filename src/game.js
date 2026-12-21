@@ -7,6 +7,7 @@ import { Actor, makeWeaponModel } from './actor.js';
 import { WeaponSystem } from './weapons.js';
 import { AIController } from './ai.js';
 import { PostFX } from './postfx.js';
+import { createAnimeToonMaterial, TOON_GRAD_CLOTH } from './human.js';
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 const _pivot = new THREE.Vector3(), _back = new THREE.Vector3();
@@ -29,13 +30,14 @@ function snowDotTexture() {
 }
 
 // 画質プリセット（操作感を落とさない範囲で見た目を落とす）
+// outline: キャラのアニメ輪郭線（モバイル・最低画質では省略して軽量化）
 export const QUALITY = {
-  high: { prCap: 2.0, renderScale: 1.0, shadow: 2048, shadowFov: 46, samples: 2, post: true, bloom: 0.55, vignette: 0.5, grain: 0.012, shadowEvery: 1, lodFar: 55, lodMid: 20, pLight: 6 },
-  mid: { prCap: 1.5, renderScale: 0.9, shadow: 1024, shadowFov: 42, samples: 2, post: true, bloom: 0.4, vignette: 0.45, grain: 0.009, shadowEvery: 2, lodFar: 45, lodMid: 16, pLight: 3 },
-  low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.0, vignette: 0.35, grain: 0.0, shadowEvery: 3, lodFar: 38, lodMid: 12, pLight: 0 },
-  // スマホ向け：影を落とし、解像度を下げても操作感は維持
-  mobile: { prCap: 1.0, renderScale: 0.7, shadow: 512, shadowFov: 34, samples: 0, post: true, bloom: 0.12, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 32, lodMid: 12, pLight: 0 },
-  off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 10, pLight: 0 },
+  high: { prCap: 2.0, renderScale: 1.0, shadow: 2048, shadowFov: 46, samples: 2, post: true, bloom: 0.78, bloomThreshold: 0.66, bloomKnee: 0.28, sat: 1.15, contrast: 1.07, vignette: 0.42, grain: 0.010, shadowEvery: 1, lodFar: 55, lodMid: 20, pLight: 6, outline: true },
+  mid: { prCap: 1.5, renderScale: 0.9, shadow: 1024, shadowFov: 42, samples: 2, post: true, bloom: 0.62, bloomThreshold: 0.67, bloomKnee: 0.28, sat: 1.13, contrast: 1.06, vignette: 0.4, grain: 0.008, shadowEvery: 2, lodFar: 45, lodMid: 16, pLight: 3, outline: true },
+  low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.3, bloomThreshold: 0.68, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.34, grain: 0.0, shadowEvery: 3, lodFar: 38, lodMid: 12, pLight: 0, outline: true },
+  // スマホ向け：影を落とし、解像度を下げても操作感は維持（トゥーンはそのまま・輪郭線は省略）
+  mobile: { prCap: 1.0, renderScale: 0.7, shadow: 512, shadowFov: 34, samples: 0, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 32, lodMid: 12, pLight: 0, outline: false },
+  off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, bloomThreshold: 0.7, bloomKnee: 0.3, sat: 1.08, contrast: 1.04, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 10, pLight: 0, outline: false },
 };
 export const QUALITY_ORDER = ['high', 'mid', 'low', 'mobile', 'off'];
 
@@ -70,7 +72,7 @@ export class Game {
     const fogColor = new THREE.Color(0x3c3552);
     this.scene.fog = new THREE.FogExp2(fogColor, 0.0042);
     this.scene.background = fogColor;
-    this.camera = new THREE.PerspectiveCamera(ui.settings.fov || 66, 16 / 9, 0.08, 520);
+    this.camera = new THREE.PerspectiveCamera(ui.settings.fov || 66, 16 / 9, 0.08, 1100);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);   // FPSビューモデルをカメラの子として描画するため
     this.viewMode = ui.settings.view === 'fps' ? 'fps' : 'tps';
@@ -127,10 +129,18 @@ export class Game {
     }
     this.post.setSamples(Q.samples);
     this.post.enabled = Q.post;
-    if (this.post.params) { this.post.params.bloom = Q.bloom; this.post.params.vignette = Q.vignette; this.post.params.grain = Q.grain; }
-    if (this.post.params) this.post.params.exposure = (S.exposure || 1.0) * (this.envExposure || 1);
+    if (this.post.params) {
+      this.post.params.bloom = Q.bloom; this.post.params.vignette = Q.vignette; this.post.params.grain = Q.grain;
+      if (Q.bloomThreshold !== undefined) this.post.params.threshold = Q.bloomThreshold;
+      if (Q.bloomKnee !== undefined) this.post.params.knee = Q.bloomKnee;
+      if (Q.sat !== undefined) this.post.params.sat = Q.sat;
+      if (Q.contrast !== undefined) this.post.params.contrast = Q.contrast;
+      this.post.params.exposure = (S.exposure || 1.0) * (this.envExposure || 1);
+    }
     this.renderer.toneMappingExposure = 1.12 * (S.exposure || 1.0) * (this.envExposure || 1);
     for (let i = 0; i < this.roomLights.length; i++) this.roomLights[i].visible = i < (Q.pLight || 0);
+    // アウトラインは画質に応じて切替（モバイル・最低画質は省略して軽く）
+    if (this.actors) for (const a of this.actors) if (a.human) a.human.setOutlineEnabled(!!Q.outline);
     void silent;
     this.resize();
   }
@@ -145,21 +155,21 @@ export class Game {
 
   _setupLights() {
     const s = this.scene;
-    this.hemi = new THREE.HemisphereLight(0x8f9bd8, 0x2b2334, 0.55); s.add(this.hemi);
-    this.ambient = new THREE.AmbientLight(0x3d4160, 0.32); s.add(this.ambient);
-    // 夕方の低い太陽
-    const sun = this.sun = new THREE.DirectionalLight(0xffb277, 3.0);
-    this.sunDir = new THREE.Vector3(-0.72, 0.42, -0.5).normalize();
+    this.hemi = new THREE.HemisphereLight(0x9db8ee, 0x33344e, 0.62); s.add(this.hemi);
+    this.ambient = new THREE.AmbientLight(0x3f4668, 0.26); s.add(this.ambient);
+    // 暖かい太陽（アニメの明るい日差し）
+    const sun = this.sun = new THREE.DirectionalLight(0xffd29c, 3.35);
+    this.sunDir = new THREE.Vector3(-0.72, 0.44, -0.5).normalize();
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     const sc = sun.shadow.camera; sc.left = -46; sc.right = 46; sc.top = 46; sc.bottom = -46; sc.near = 1; sc.far = 190;
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.035; sun.shadow.radius = 1.6;
     s.add(sun); s.add(sun.target);
-    // 逆光のフィル（青）
-    this.fill = new THREE.DirectionalLight(0x6f8cff, 0.5);
+    // 逆光のフィル（鮮やかな青の影を作る）
+    this.fill = new THREE.DirectionalLight(0x6a8dff, 0.58);
     this.fill.position.set(0.7, 0.5, 0.6); s.add(this.fill);
     // カメラ方向のフィル（顔・手元を見やすくする）
-    this.camFill = new THREE.DirectionalLight(0xdfe8ff, 0.5);
+    this.camFill = new THREE.DirectionalLight(0xdfe8ff, 0.52);
     s.add(this.camFill); s.add(this.camFill.target);
     this.roomLights = [];
     for (let i = 0; i < 6; i++) { const l = new THREE.PointLight(0xffd9a8, 0, 24, 1.35); s.add(l); this.roomLights.push(l); }
@@ -173,9 +183,10 @@ export class Game {
     this.vmRoot.name = 'fps-viewmodel';
     this.vmRoot.visible = false;
     cam.add(this.vmRoot);
-    this.vmSuitMat = new THREE.MeshStandardMaterial({ color: 0xe9eef7, roughness: 0.72, metalness: 0.08 });
-    this.vmAccentMat = new THREE.MeshStandardMaterial({ color: 0x2f6dff, roughness: 0.5, metalness: 0.25 });
-    const gloveMat = new THREE.MeshStandardMaterial({ color: 0x1b1e25, roughness: 0.55, metalness: 0.25 });
+    // 一人称の腕もキャラと同じトゥーン調に（影・リムライトを合わせる）
+    this.vmSuitMat = createAnimeToonMaterial({ color: 0xe9eef7, gradientMap: TOON_GRAD_CLOTH, key: 'vm-suit', rim: 0.45, rimColor: 0xcfe6ff, shadowTint: [0.78, 0.84, 1.12], shadow: 0.55 });
+    this.vmAccentMat = createAnimeToonMaterial({ color: 0x2f6dff, gradientMap: TOON_GRAD_CLOTH, key: 'vm-accent', rim: 0.4, rimColor: 0x9fc8ff, shadowTint: [0.72, 0.8, 1.2], shadow: 0.55 });
+    const gloveMat = createAnimeToonMaterial({ color: 0x22262f, gradientMap: TOON_GRAD_CLOTH, key: 'vm-glove', rim: 0.4, rimColor: 0xa8c8ff, shadowTint: [0.78, 0.84, 1.15], shadow: 0.55 });
     this.vmWeapon = new THREE.Group();
     this.vmWeapon.position.set(0.23, -0.215, -0.46);
     this.vmRoot.add(this.vmWeapon);
@@ -195,6 +206,11 @@ export class Game {
     gloveL.position.set(0.155, -0.275, -0.60); gloveL.rotation.set(-0.25, 0.22, -0.3);
     this.vmArmR = new THREE.Group(); this.vmArmL = new THREE.Group();
     this.vmArmR.add(armR, cuffR, gloveR); this.vmArmL.add(armL, gloveL);
+    // 手首のトリオン発光リング（視界の邪魔をしない小さな輪）
+    this.vmRingMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.4, 2.4), transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const ringR = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.007, 5, 16), this.vmRingMat);
+    ringR.position.set(0.262, -0.27, -0.455); ringR.rotation.set(0.5, 0.3, 0.2);
+    this.vmRing = ringR; this.vmArmR.add(ringR);
     this.vmRoot.add(this.vmArmR, this.vmArmL);
     this.vmRoot.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; } });
     this.vmModels = {}; this._vmShown = null; this._vmAds = 0;
@@ -316,7 +332,7 @@ export class Game {
         }`,
     });
     this.skyMat = mat;
-    this.sky = new THREE.Mesh(new THREE.SphereGeometry(480, 32, 16), mat);
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(820, 32, 16), mat);
     this.sky.renderOrder = -1;
     this.scene.add(this.sky);
     // 環境マップ（PBRの映り込み用）
@@ -370,25 +386,25 @@ export class Game {
     };
     if (env === 'night') {
       sky.night.value = 1; sky.overcast.value = 0;
-      setLight(0x25305e, 0x090a12, 0.2, 0x171c32, 0.16, 0x9ab0ff, 0.42, 0.30, 0x06080f, 0.0072);
+      setLight(0x283566, 0x0b0c18, 0.22, 0x171c32, 0.14, 0xa4b8ff, 0.5, 0.34, 0x070a14, 0.0052);
       this.sunDir.set(-0.35, 0.72, -0.4).normalize();
       this.roomLights.forEach(l => { l.color.set(0xffd9a8); l.distance = 26; });
-      this.envExposure = 1.16;
+      this.envExposure = 1.2;
     } else if (env === 'fog') {
       sky.night.value = 0; sky.overcast.value = 1;
-      setLight(0xb9c7df, 0x3a3a42, 0.8, 0x6a7280, 0.45, 0xdfe6f2, 1.5, 0.6, 0xb7c2d2, 0.028);
+      setLight(0xb9c7df, 0x3a3a42, 0.8, 0x6a7280, 0.42, 0xdfe6f2, 1.7, 0.6, 0xb7c2d2, 0.026);
       this.sunDir.set(-0.72, 0.5, -0.5).normalize();
       this.roomLights.forEach(l => l.color.set(0xffe8c0));
       this.envExposure = 1.0;
     } else if (env === 'dusk') {
       sky.night.value = 0; sky.overcast.value = 0.25;
-      setLight(0x9aa8d8, 0x3a3630, 0.6, 0x4a4a58, 0.36, 0xffa060, 2.5, 0.5, 0x8a6a5a, 0.0042);
+      setLight(0x8a9ce0, 0x3e3448, 0.62, 0x4a4a60, 0.3, 0xff9a5c, 2.95, 0.58, 0x9a7a70, 0.0030);
       this.sunDir.set(-0.72, 0.34, -0.5).normalize();
-      this.envExposure = 1.02;
+      this.envExposure = 1.03;
     } else {
-      // 昼：やや霞んだ午後の青空と暖かい日差し
-      sky.night.value = 0; sky.overcast.value = 0.08;
-      setLight(0xa9c0ea, 0x3a352f, 0.68, 0x50546a, 0.32, 0xffcf9a, 3.25, 0.42, 0xb9a898, 0.0026);
+      // 昼：澄んだ青空と暖かい日差し、遠景が霞む空気遠近
+      sky.night.value = 0; sky.overcast.value = 0.06;
+      setLight(0xb2ccff, 0x42425f, 0.68, 0x4a5680, 0.30, 0xffd3a0, 3.4, 0.6, 0xbccadf, 0.0021);
       this.sunDir.set(-0.72, 0.44, -0.5).normalize();
       this.envExposure = 1.0;
     }
@@ -461,6 +477,7 @@ export class Game {
       const T = this.teams[team];
       T.members.forEach((m, i) => {
         const a = new Actor(this, { ...m, team, teamInfo: T, isPlayer: team === 0 && i === 0 });
+        if (a.human) a.human.setOutlineEnabled(!!this.qcfg.outline);
         const [x, z] = spawn[team][i];
         a.spawnPoint = new THREE.Vector3(x, 0, z);
         a.pos.set(x, 0, z);
@@ -474,6 +491,7 @@ export class Game {
           this.player = a;
           if (this.vmSuitMat && T.primary) this.vmSuitMat.color.set(T.primary).lerp(new THREE.Color(0xffffff), 0.08);
           if (this.vmAccentMat && T.secondary) this.vmAccentMat.color.set(T.secondary);
+          if (this.vmRingMat && T.secondary) this.vmRingMat.color.set(T.secondary).multiplyScalar(2.2);
         }
         else {
           // 敵は選択中の難易度プロファイル、味方は固定の支援AI
@@ -535,6 +553,9 @@ export class Game {
     const kname = killer ? killer.name : '—';
     this.ui.killFeed(kname, victim.name, killer ? killer.team : 1 - victim.team, victim.team);
     this.ui.bailoutNotice(victim, killer);
+    // ベイルアウト演出：体がトリオン光へ崩壊して立ち昇る（actor.animate）
+    victim.bailT = victim.bailDur || 0.55;
+    victim.model.visible = true;
     if (victim.isPlayer) this.ui.bigMessage('ベイルアウト', '緊急脱出', 2.5);
     else if (killer && killer.isPlayer) this.ui.bigMessage('撃破', `${victim.name}隊員 ベイルアウト！`, 1.8);
     else this.ui.bigMessage('ベイルアウト', `${victim.name}隊員`, 1.2);
@@ -553,7 +574,9 @@ export class Game {
     a.mag[a.loadout.main] = WEAPONS[a.loadout.main].mag || 0;
     a.mag[a.loadout.sub] = WEAPONS[a.loadout.sub].mag || 0;
     a.reloadT = 0;
+    a.bailT = 0;
     a.model.visible = true;
+    const hs = a.human.heightScale || 1; a.model.scale.set(hs, hs, hs); a.J.weapon.visible = true;
     this.weapons.particles.burst(a.center(_v), 24, new THREE.Color(0.7, 1.5, 2.2), 4, 0.6, 0.3);
     if (a.isPlayer) { this.camYaw = a.yaw; this.ui.bigMessage('再出撃', '', 1.2); }
   }
@@ -878,7 +901,9 @@ export class Game {
       a.trion -= BODY.dashCost; a.dashCd = BODY.dashCooldown; a.dashT = BODY.dashTime;
       if (Math.hypot(inp.mx, inp.mz) > 0.1) a.dashDir.set(inp.mx, 0, inp.mz).normalize(); else a.aimForward(a.dashDir);
       audio.play('dash', a.pos);
-      this.weapons.particles.burst(a.center(_v), 10, new THREE.Color(0.6, 1.4, 2), 3, 0.3, 0.2);
+      // ダッシュのブースト演出（トリオンの光輪＋残像の粒）
+      this.trionLeak(a, 10);
+      this.weapons.particles.burst(a.center(_v), 16, new THREE.Color(0.55, 1.35, 2.2), 4.4, 0.34, 0.24);
     }
     if (a.dashT > 0) {
       const m = BODY.dashSpeed * (a.weightT > 0 ? 0.5 : 1);

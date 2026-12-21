@@ -60,7 +60,8 @@ export class PostFX {
   constructor(renderer) {
     this.renderer = renderer;
     this.enabled = true;
-    this.params = { bloom: 0.55, threshold: 0.72, knee: 0.28, vignette: 0.55, grain: 0.022, exposure: 1.0, aberr: 1.0, sat: 1.1, contrast: 1.06 };
+    // アニメ調の色のり（彩度・コントラストを上げ、トリオン発光のブルームを強めに）
+    this.params = { bloom: 0.78, threshold: 0.66, knee: 0.28, vignette: 0.42, grain: 0.01, exposure: 1.0, aberr: 0.8, sat: 1.15, contrast: 1.07 };
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
     this.quad.frustumCulled = false;
     this.qcam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
