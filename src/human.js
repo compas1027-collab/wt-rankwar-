@@ -500,7 +500,8 @@ export class Human {
     // ---- 脊椎 ----
     J.spine = this._joint(J.hips, 0, 0.085, 0);
     const gbSpine = new GeoBuilder();
-    gbSpine.add(GEO.cyl, M(0, 0.07, 0, 0.116 * build, 0.1, 0.088 * build), suitDark);
+    // 腰のくびれを埋めるインナー（上半身とズボンの境目に隙間が見えないよう太めに重ねる）
+    gbSpine.add(GEO.cyl, M(0, 0.075, 0, 0.128 * build, 0.15, 0.101 * build), suitDark);
     gbSpine.add(GEO.box, M(0, 0.08, 0.086 * build, 0.016, 0.1, 0.008), suit);
     this._mesh(gbSpine, MAT.cloth, J.spine, -1, false, 0.011);
 
@@ -1017,7 +1018,7 @@ export function makeViewHand(side, mats) {
   const gbG = new GeoBuilder(), gbA = new GeoBuilder();
   const white = new THREE.Color(1, 1, 1);
   const s = side === 'R' ? -1 : 1;
-  gbG.add(GEO.cyl, M(0, 0, 0.055, 0.044, 0.075, 0.042, -Math.PI / 2, 0, 0), white);   // 手袋の袖
+  gbG.add(GEO.cyl, M(0, 0, 0.048, 0.036, 0.06, 0.035, -Math.PI / 2, 0, 0), white);    // 手袋の袖（細め）
   gbG.add(GEO.sph, M(0, 0.002, 0.0, 0.05, 0.054, 0.062), white);                         // 手のひら
   gbA.add(GEO.box, M(0, 0.05, -0.005, 0.05, 0.014, 0.06, 0.12, 0, 0), white);            // 甲のガード
   const fingers = [-0.032, -0.011, 0.011, 0.032];

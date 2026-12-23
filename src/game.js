@@ -69,7 +69,7 @@ function cloudTexture() {
 export const QUALITY = {
   high: { prCap: 2.0, renderScale: 1.0, shadow: 2048, shadowFov: 46, samples: 2, post: true, bloom: 0.78, bloomThreshold: 0.66, bloomKnee: 0.28, sat: 1.12, contrast: 1.06, vignette: 0.42, grain: 0.010, shadowEvery: 1, lodFar: 60, lodMid: 22, pLight: 6, outline: true, ao: 0.85 },
   mid: { prCap: 1.5, renderScale: 0.9, shadow: 1024, shadowFov: 42, samples: 2, post: true, bloom: 0.62, bloomThreshold: 0.67, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.4, grain: 0.008, shadowEvery: 2, lodFar: 52, lodMid: 18, pLight: 3, outline: true, ao: 0.72 },
-  low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.3, bloomThreshold: 0.68, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.34, grain: 0.0, shadowEvery: 3, lodFar: 40, lodMid: 14, pLight: 0, outline: true, ao: 0 },
+  low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.3, bloomThreshold: 0.68, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.34, grain: 0.0, shadowEvery: 3, lodFar: 38, lodMid: 13, pLight: 0, outline: false, ao: 0 },
   // スマホ向け：影を落とし、解像度を下げても操作感は維持（トゥーンはそのまま・輪郭線は省略）
   // renderScale は 1.0 基準（0.7 は粗く見えるため 2026-12 に 1.0 へ変更）
   mobile: { prCap: 1.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 0, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 34, lodMid: 12, pLight: 0, outline: false, ao: 0 },
@@ -180,6 +180,7 @@ export class Game {
     for (let i = 0; i < this.roomLights.length; i++) this.roomLights[i].visible = i < (Q.pLight || 0);
     // アウトラインは画質に応じて切替（モバイル・最低画質は省略して軽く）
     if (this.actors) for (const a of this.actors) if (a.human) a.human.setOutlineEnabled(!!Q.outline);
+    if (this.city && this.city.setQualityLook) this.city.setQualityLook(Q);
     void silent;
     this.resize();
   }
@@ -234,12 +235,12 @@ export class Game {
     this.vmArmR = new THREE.Group(); this.vmArmL = new THREE.Group();
     const place = (obj, p, r) => { obj.position.set(p[0], p[1], p[2]); obj.rotation.set(r[0], r[1], r[2]); return obj; };
     this.vmArmR.add(
-      place(makeViewForearm(vmMats), [0.38, -0.415, -0.22], [-0.50, 0.28, 0.38]),
-      place(makeViewHand('R', vmMats), [0.25, -0.255, -0.47], [-0.22, 0.04, 0.22]),
+      place(makeViewForearm(vmMats), [0.44, -0.475, -0.19], [-0.50, 0.28, 0.38]),
+      place(makeViewHand('R', vmMats), [0.25, -0.255, -0.47], [-0.42, 0.2, 0.34]),
     );
     this.vmArmL.add(
-      place(makeViewForearm(vmMats), [0.14, -0.44, -0.36], [-0.72, -0.5, -0.38]),
-      place(makeViewHand('L', vmMats), [0.155, -0.275, -0.60], [-0.25, 0.22, -0.3]),
+      place(makeViewForearm(vmMats), [0.17, -0.52, -0.33], [-0.72, -0.5, -0.38]),
+      place(makeViewHand('L', vmMats), [0.155, -0.275, -0.60], [-0.6, -0.32, -0.34]),
     );
     // 手首のトリオン発光リング（視界の邪魔をしない小さな輪）
     this.vmRingMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.4, 2.4), transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });

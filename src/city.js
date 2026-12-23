@@ -294,37 +294,42 @@ function floorTexture() {
   return t;
 }
 
-// 遠景ビル用：昼でも青く霞む外壁マップ＋夜に光る窓のエミッシブマップ
+// 遠景ビル用：空を映すガラス窓の外壁マップ＋夜に光る窓のエミッシブマップ（512px）
 function skylineTextures() {
-  const S = 256;
+  const S = 512;
   const c = makeCanvas(S, S), g = c.getContext('2d');
   const e = makeCanvas(S, S), ge = e.getContext('2d');
   const rnd = mulberry32(11);
-  // 外壁（空気遠近で青みがかったグレー）
   const grad = g.createLinearGradient(0, 0, 0, S);
-  grad.addColorStop(0, '#8497b2'); grad.addColorStop(1, '#5b6e8c');
+  grad.addColorStop(0, '#9aabc2'); grad.addColorStop(1, '#74869e');
   g.fillStyle = grad; g.fillRect(0, 0, S, S);
   ge.fillStyle = '#000000'; ge.fillRect(0, 0, S, S);
-  // 柱・階の帯
-  g.fillStyle = 'rgba(28,40,60,0.22)';
-  for (let x = 0; x < S; x += 32) g.fillRect(x, 0, 2, S);
-  for (let y = 0; y < S; y += 32) g.fillRect(0, y, S, 3);
-  // 窓（8×8）：ガラス＋空の映り込み＋一部の灯り
-  for (let wy = 0; wy < 8; wy++) for (let wx = 0; wx < 8; wx++) {
-    const x = wx * 32 + 6, y = wy * 32 + 7, w = 20, h = 18;
-    const shade = 0.72 + rnd() * 0.42;
-    g.fillStyle = `rgb(${36 * shade | 0},${52 * shade | 0},${78 * shade | 0})`;
-    g.fillRect(x, y, w, h);
-    g.fillStyle = 'rgba(175,208,240,0.18)';
-    g.beginPath(); g.moveTo(x, y); g.lineTo(x + 10, y); g.lineTo(x, y + 11); g.fill();
-    if (rnd() < 0.27) {
-      const warm = rnd() < 0.72;
-      const k = 0.55 + rnd() * 0.45;
-      const col = warm ? `rgb(${255 * k | 0},${208 * k | 0},${130 * k | 0})` : `rgb(${192 * k | 0},${228 * k | 0},${255 * k | 0})`;
-      g.fillStyle = col; g.fillRect(x + 2, y + 2, w - 4, h - 4);
-      ge.fillStyle = col; ge.fillRect(x + 2, y + 2, w - 4, h - 4);
+  const cols = 8, rows = 8, cw = S / cols, rh = S / rows;
+  for (let ry = 0; ry < rows; ry++) {
+    g.fillStyle = 'rgba(44,56,74,0.42)'; g.fillRect(0, ry * rh, S, 4);
+    g.fillStyle = 'rgba(225,234,244,0.25)'; g.fillRect(0, ry * rh + 4, S, 2);
+    for (let cx = 0; cx < cols; cx++) {
+      const x = cx * cw + 5, y = ry * rh + 10, w = cw - 10, h = rh - 18;
+      const v = 0.85 + rnd() * 0.32;
+      const gl = g.createLinearGradient(0, y, 0, y + h);
+      gl.addColorStop(0, `rgb(${128 * v | 0},${158 * v | 0},${192 * v | 0})`);
+      gl.addColorStop(0.55, `rgb(${62 * v | 0},${86 * v | 0},${116 * v | 0})`);
+      gl.addColorStop(1, `rgb(${36 * v | 0},${52 * v | 0},${74 * v | 0})`);
+      g.fillStyle = gl; g.fillRect(x, y, w, h);
+      // 空の映り込み（斜めのハイライト）
+      g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+      g.fillStyle = 'rgba(214,232,255,0.18)';
+      g.beginPath(); g.moveTo(x + w * 0.12, y); g.lineTo(x + w * 0.44, y); g.lineTo(x + w * 0.06, y + h); g.lineTo(x - w * 0.26, y + h); g.fill();
+      g.restore();
+      g.fillStyle = 'rgba(54,66,84,0.55)'; g.fillRect(cx * cw, ry * rh, 3.5, rh);
+      // 夜の明かり（一部の窓だけ灯る）
+      if (rnd() < 0.24) {
+        const warm = rnd() < 0.72; const k = 0.55 + rnd() * 0.45;
+        const col = warm ? `rgb(${255 * k | 0},${212 * k | 0},${140 * k | 0})` : `rgb(${200 * k | 0},${230 * k | 0},${255 * k | 0})`;
+        g.fillStyle = col; g.fillRect(x + 3, y + 3, w - 6, h - 6);
+        ge.fillStyle = col; ge.fillRect(x + 3, y + 3, w - 6, h - 6);
+      }
     }
-    g.fillStyle = 'rgba(10,16,26,0.42)'; g.fillRect(x, y + h, w, 2);
   }
   const map = new THREE.CanvasTexture(c); map.wrapS = map.wrapT = THREE.RepeatWrapping; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
   const emissive = new THREE.CanvasTexture(e); emissive.wrapS = emissive.wrapT = THREE.RepeatWrapping; emissive.colorSpace = THREE.SRGBColorSpace;
@@ -596,6 +601,111 @@ function signTexture(text, color, vertical) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
+
+// ---------- 段階3: 車・信号・ガードレール・街灯のジオメトリ ----------
+function mergeGeos(parts) {   // parts: [{ geo, color|null }]
+  const pos = [], nor = [], uv = [], col = [], idx = [];
+  let hasCol = parts.some(p => p.color);
+  for (const { geo, color } of parts) {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    const p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv;
+    const base = pos.length / 3;
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      nor.push(n.getX(i), n.getY(i), n.getZ(i));
+      if (u) uv.push(u.getX(i), u.getY(i));
+      if (hasCol) { const c = color || [1, 1, 1]; col.push(c[0], c[1], c[2]); }
+    }
+    for (let i = 0; i < p.count; i++) idx.push(base + i);
+    if (g !== geo) g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  if (uv.length) out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  if (hasCol) out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  out.setIndex(idx); out.computeBoundingSphere();
+  return out;
+}
+
+// 車体：側面シルエットを押し出した丸みのあるボディ（長さ4.3m・幅1.78m・高さ1.5m）
+function makeCarBodyGeo() {
+  const pts = [
+    [-2.15, 0.30], [-2.17, 0.56], [-2.12, 0.86], [-1.98, 0.98], [-1.18, 1.04],
+    [-0.98, 1.44], [0.12, 1.52], [0.62, 1.46], [1.22, 1.02], [1.74, 0.96], [2.10, 0.86], [2.16, 0.58], [2.14, 0.32],
+  ];
+  const shape = new THREE.Shape();
+  shape.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], pts[i][1]);
+  shape.closePath();
+  const bevel = 0.06, depth = 1.78 - bevel * 2;
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, steps: 1 });
+  geo.translate(0, 0, -depth / 2);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// 車の窓（フロントガラス・リアガラス・サイドガラス）
+function makeCarGlassGeo() {
+  const quad = (a, b, c, d, n) => ({ a, b, c, d, n });
+  const quads = [
+    // フロントガラス（ルーフ前 → カウル）※車体の外側に少し浮かせて重なりを防止
+    quad([0.70, 1.482, -0.72], [0.70, 1.482, 0.72], [1.235, 1.085, 0.68], [1.235, 1.085, -0.68], [0.45, 0.85, 0]),
+    // リアガラス
+    quad([-0.955, 1.472, 0.69], [-0.955, 1.472, -0.69], [-1.175, 1.095, -0.64], [-1.175, 1.095, 0.64], [-0.5, 0.8, 0]),
+    // サイドガラス（左右）
+    quad([-1.00, 1.085, 0.902], [-0.9, 1.40, 0.898], [0.46, 1.445, 0.898], [0.97, 1.075, 0.902], [0, 0, 1]),
+    quad([-1.00, 1.085, -0.902], [0.97, 1.075, -0.902], [0.46, 1.445, -0.898], [-0.9, 1.40, -0.898], [0, 0, -1]),
+  ];
+  const pos = [], nor = [], idx = [];
+  for (const q of quads) {
+    const base = pos.length / 3;
+    const nn = new THREE.Vector3(q.n[0], q.n[1], q.n[2]).normalize();
+    for (const p of [q.a, q.b, q.c, q.d]) { pos.push(p[0], p[1], p[2]); nor.push(nn.x, nn.y, nn.z); }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx); g.computeBoundingSphere();
+  return g;
+}
+
+// 車輪：タイヤ＋ホイール（頂点カラー）
+function makeWheelGeo() {
+  const tire = new THREE.CylinderGeometry(0.33, 0.33, 0.24, 12, 1).rotateZ(Math.PI / 2);
+  const hub = new THREE.CylinderGeometry(0.19, 0.19, 0.25, 8, 1).rotateZ(Math.PI / 2);
+  const g = mergeGeos([{ geo: tire, color: [0.06, 0.06, 0.07] }, { geo: hub, color: [0.62, 0.64, 0.67] }]);
+  tire.dispose(); hub.dispose();
+  return g;
+}
+
+// 街灯のアーチ状の腕＋LED灯体（ローカル +X へ伸びる、支柱てっぺんが原点）
+function makeLampArmGeo() {
+  const R = 0.85;
+  const arc = new THREE.TorusGeometry(R, 0.045, 6, 8, Math.PI / 2);
+  arc.rotateZ(Math.PI / 2); arc.translate(R, 0, 0);
+  const head = new THREE.BoxGeometry(0.62, 0.085, 0.24); head.translate(R + 0.22, R - 0.02, 0);
+  const g = mergeGeos([{ geo: arc, color: null }, { geo: head, color: null }]);
+  arc.dispose(); head.dispose();
+  return g;
+}
+
+// ガードレールの波板ビーム（X方向に長さ1の単位で作る）
+function makeRailBeamGeo() {
+  const front = [[0.50, 0.0], [0.56, 0.045], [0.62, 0.015], [0.68, 0.05], [0.74, 0.015], [0.80, 0.045], [0.86, 0.0]];
+  const shape = new THREE.Shape();
+  shape.moveTo(front[0][1], front[0][0]);
+  for (let i = 1; i < front.length; i++) shape.lineTo(front[i][1], front[i][0]);
+  for (let i = front.length - 1; i >= 0; i--) shape.lineTo(front[i][1] - 0.025, front[i][0]);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false, steps: 1 });
+  geo.translate(0, 0, -0.5);
+  geo.rotateY(Math.PI / 2);     // 押し出し方向を X に、断面の奥行きを -Z へ
+  geo.computeVertexNormals();
+  return geo;
+}
+
 // ---------- インスタンスプール（段階テクスチャ切替用） ----------
 const ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0).setPosition(0, -999, 0);
 class InstPool {
@@ -818,16 +928,26 @@ export class City {
     this.pGlass = new InstPool(s, boxGeo, gMats, [2600, 700], { cast: false, receive: false });
     this.pGlass.isFacade = true;
     this.pGlass.meshes.forEach(m => m.renderOrder = 2);
-    this.pCar = new InstPool(s, boxGeo, [new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.65, envMapIntensity: 1.2 })], [80]);
-    this.pCarTop = new InstPool(s, boxGeo, [new THREE.MeshStandardMaterial({ color: 0x1a2028, roughness: 0.08, metalness: 0.85, envMapIntensity: 1.4 })], [80]);
-    this.pWheel = new InstPool(s, new THREE.CylinderGeometry(0.38, 0.38, 0.3, 12).rotateZ(Math.PI / 2), [new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 })], [320], { cast: false, receive: true });
+    // 車：押し出し成形のボディ＋窓ガラス＋タイヤ／ホイール（段階3）
+    this.pCar = new InstPool(s, makeCarBodyGeo(), [new THREE.MeshStandardMaterial({ roughness: 0.26, metalness: 0.62, envMapIntensity: 1.4 })], [80]);
+    this.pCarGlass = new InstPool(s, makeCarGlassGeo(), [new THREE.MeshStandardMaterial({ color: 0x0b1118, roughness: 0.06, metalness: 0.85, envMapIntensity: 1.6, side: THREE.DoubleSide })], [80], { cast: false, receive: false });
+    this.pCarTop = null;
+    this.pWheel = new InstPool(s, makeWheelGeo(), [new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.25, envMapIntensity: 0.7 })], [320], { cast: false, receive: true });
     this.pLight = new InstPool(s, boxGeo, [new THREE.MeshBasicMaterial({ color: 0xffffff })], [600], { cast: false, receive: false });
-    this.pPole = new InstPool(s, new THREE.CylinderGeometry(0.5, 0.5, 1, 10), [new THREE.MeshStandardMaterial({ color: 0x343940, roughness: 0.5, metalness: 0.6, envMapIntensity: 0.9 })], [340]);
+    this.pPole = new InstPool(s, new THREE.CylinderGeometry(0.5, 0.5, 1, 10), [new THREE.MeshStandardMaterial({ color: 0x343940, roughness: 0.5, metalness: 0.6, envMapIntensity: 0.9 })], [440]);
+    // 信号機の筐体・背板・灯火ディスク・フード、街灯のアーチ、ガードレール（段階3）
+    this.pSignalBody = new InstPool(s, boxGeo, [new THREE.MeshStandardMaterial({ color: 0x1c2024, roughness: 0.45, metalness: 0.55, envMapIntensity: 0.9 })], [90], { cast: false, receive: true });
+    this.pSignalPlate = new InstPool(s, boxGeo, [new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.6, metalness: 0.3, envMapIntensity: 0.6 })], [90], { cast: false, receive: true });
+    this.pLampDisc = new InstPool(s, new THREE.CircleGeometry(1, 10), [new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })], [470], { cast: false, receive: false });
+    this.pVisor = new InstPool(s, new THREE.CylinderGeometry(1, 1, 1, 6, 1, true, 0, Math.PI).rotateX(Math.PI / 2), [new THREE.MeshStandardMaterial({ color: 0x1c2024, roughness: 0.5, metalness: 0.5, side: THREE.DoubleSide })], [470], { cast: false, receive: true });
+    this.pLampArm = new InstPool(s, makeLampArmGeo(), [new THREE.MeshStandardMaterial({ color: 0x8d959d, roughness: 0.42, metalness: 0.6, envMapIntensity: 0.9 })], [80], { cast: false, receive: true });
+    this.pRailBeam = new InstPool(s, makeRailBeamGeo(), [new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.4, metalness: 0.55, envMapIntensity: 0.9 })], [120], { cast: false, receive: true });
+    this.pRailPost = new InstPool(s, new THREE.CylinderGeometry(0.5, 0.5, 1, 6), [new THREE.MeshStandardMaterial({ color: 0xd6dae0, roughness: 0.45, metalness: 0.5, envMapIntensity: 0.8 })], [280], { cast: false, receive: true });
     // 植栽の幹・葉、屋上の給水タンク、マンホール等の円柱プロップ
     this.pTrunk = new InstPool(s, new THREE.CylinderGeometry(1, 1.15, 1, 7), [new THREE.MeshStandardMaterial({ color: 0x5b4634, roughness: 0.94 })], [160]);
     this.pLeaf = new InstPool(s, new THREE.IcosahedronGeometry(1, 0), [new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.0, flatShading: true })], [420]);
     this.pTank = new InstPool(s, new THREE.CylinderGeometry(1, 1, 1, 14), [new THREE.MeshStandardMaterial({ color: 0xb8bec6, roughness: 0.4, metalness: 0.62, envMapIntensity: 1.0 })], [80]);
-    this.pMetalCyl = new InstPool(s, new THREE.CylinderGeometry(1, 1, 1, 20), [new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.62, envMapIntensity: 0.9 })], [320], { cast: false, receive: true });
+    this.pMetalCyl = new InstPool(s, new THREE.CylinderGeometry(1, 1, 1, 12), [new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.62, envMapIntensity: 0.9 })], [320], { cast: false, receive: true });
     const poolTex = (() => { const c = makeCanvas(64, 64), g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,200,120,0.55)'); gr.addColorStop(1, 'rgba(255,180,100,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
     this.pGlow = new InstPool(s, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), [new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })], [120], { cast: false, receive: false });
 
@@ -1249,6 +1369,14 @@ export class City {
     }
   }
 
+  // 最低画質(off)では細かい装飾を省いて三角形数を抑える
+  setQualityLook(Q) {
+    const off = !!(Q && Q.treeFar);
+    const show = !off;
+    const setVis = (pool, v) => { if (pool && pool.meshes) pool.meshes.forEach(m => { m.visible = v; }); };
+    setVis(this.pVisor, show); setVis(this.pLampArm, show); setVis(this.pSignalPlate, show); setVis(this.pCarGlass, show);
+  }
+
   // 環境（昼・夜・夕方・霧雪）ごとの素材の見え方
   setEnvLook(env) {
     this.envLook = env;
@@ -1263,12 +1391,15 @@ export class City {
   }
 
   flush() {
-    this.pConcrete.flush(); this.pOffice.flush(); this.pBrick.flush(); this.pGlass.flush(); this.pCar.flush(); this.pCarTop.flush(); this.pWheel.flush();
+    this.pConcrete.flush(); this.pOffice.flush(); this.pBrick.flush(); this.pGlass.flush(); this.pCar.flush(); this.pWheel.flush();
     this.pLight.flush(); this.pPole.flush(); this.pGlow.flush();
     this.pTrunk.flush(); this.pLeaf.flush(); this.pTank.flush(); this.pMetalCyl.flush();
+    this.pCarGlass.flush(); this.pSignalBody.flush(); this.pSignalPlate.flush(); this.pLampDisc.flush(); this.pVisor.flush();
+    this.pLampArm.flush(); this.pRailBeam.flush(); this.pRailPost.flush();
     if (this.treePools) {
       this.treePools.nearB.flush(); this.treePools.nearL.flush(); this.treePools.midB.flush(); this.treePools.midL.flush(); this.treeFarPool.flush();
     }
+    if (this.pCarTop) this.pCarTop.flush();
   }
 
   // ---- コライダー ----
@@ -2019,25 +2150,33 @@ export class City {
     const cAmbOff = new THREE.Color(0.3, 0.2, 0.04), cAmbOn = new THREE.Color(2.6, 1.5, 0.12);
     const cGrn = new THREE.Color(0.2, 2.4, 0.95), cGrnOff = new THREE.Color(0.05, 0.26, 0.13);
 
-    // ---- 交差点の信号機 ----
+    // ---- 交差点の信号機（支柱・腕は円柱、筐体＋背板、灯火は円形ディスク＋フード） ----
     for (const rx of ROADS) for (const rz of ROADS) {
       const litGreen = r() < 0.5;
       for (const [sx, sz] of [[1, 1], [-1, -1]]) {
         const px = rx + sx * 6.6, pz = rz + sz * 6.6;
-        this.propBatch.boxC(px - 0.1, 0, pz - 0.1, px + 0.1, 5.5, pz + 0.1, sigPole, 0.5);
+        // 支柱
+        this.pPole.add(new THREE.Matrix4().makeScale(0.15, 5.6, 0.15).setPosition(px, 2.8, pz), new THREE.Color(0.85, 0.88, 0.92), 0);
         // 腕（交差点中心へ伸ばす）
-        const ax0 = sx > 0 ? px - 3.6 : px, ax1 = sx > 0 ? px : px + 3.6;
-        this.propBatch.boxC(ax0, 5.24, pz - 0.06, ax1, 5.38, pz + 0.06, sigPole, 0.5);
-        // 3灯横型の信号ボックス
+        const armLen = 3.4;
+        const am = new THREE.Matrix4().makeRotationZ(Math.PI / 2); am.scale(_v.set(0.07, armLen, 0.07)); am.setPosition(px - sx * armLen / 2, 5.34, pz);
+        this.pPole.add(am, new THREE.Color(0.85, 0.88, 0.92), 0);
+        // 横型3灯の筐体＋背板
         const bx0 = sx > 0 ? px - 3.7 : px + 1.2;
-        this.propBatch.boxC(bx0, 4.76, pz - 0.17, bx0 + 2.5, 5.26, pz + 0.17, sigBody, 0.5);
+        const bcx = bx0 + 1.25;
+        this.pSignalBody.add(new THREE.Matrix4().makeScale(2.5, 0.5, 0.34).setPosition(bcx, 5.02, pz), null, 0);
+        this.pSignalPlate.add(new THREE.Matrix4().makeScale(2.9, 0.82, 0.05).setPosition(bcx, 5.02, pz), null, 0);
         for (let i = 0; i < 3; i++) {
           const lx = bx0 + 0.45 + i * 0.8;
           const col = i === 0 ? (litGreen ? cRedOff : cRed) : i === 1 ? cAmbOff : (litGreen ? cGrn : cGrnOff);
-          this.glowBatch.boxC(lx - 0.25, 4.86, pz + 0.17, lx + 0.25, 5.16, pz + 0.2, col, 0.5);
-          this.glowBatch.boxC(lx - 0.25, 4.86, pz - 0.2, lx + 0.25, 5.16, pz - 0.17, col, 0.5);
-          // 遮蔽フード
-          this.propBatch.boxC(lx - 0.3, 5.16, pz - 0.24, lx + 0.3, 5.2, pz - 0.15, sigBody, 0.5);
+          for (const face of [1, -1]) {
+            const lm = new THREE.Matrix4().makeRotationY(face > 0 ? 0 : Math.PI);
+            lm.scale(_v.set(0.27, 0.27, 1)); lm.setPosition(lx, 5.02, pz + face * 0.176);
+            this.pLampDisc.add(lm, col, 0);
+            const vm = new THREE.Matrix4().makeRotationY(face > 0 ? 0 : Math.PI);
+            vm.scale(_v.set(0.31, 0.31, 0.2)); vm.setPosition(lx, 5.02, pz + face * 0.27);
+            this.pVisor.add(vm, null, 0);
+          }
         }
       }
       // 歩行者用のボラード（交差点角）
@@ -2103,19 +2242,20 @@ export class City {
       this.treeSpots.push({ x, z, h, trunk, leaves, hgt: 5.6 + r() * 1.6, rot: r() * Math.PI * 2, tint: 0.82 + r() * 0.3 });
     };
     const addRail = (ax, az, bx, bz) => {
-      // 両端間に上段・下段レール＋支柱
+      // Wビーム型ガードレール：波板のビーム（1本）＋支柱
       const len = Math.hypot(bx - ax, bz - az);
-      const horiz = Math.abs(bx - ax) >= Math.abs(bz - az);
-      const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), z0 = Math.min(az, bz), z1 = Math.max(az, bz);
-      for (const [y0, y1] of [[0.52, 0.58], [0.84, 0.9]]) {
-        this.propBatch.boxC(x0 - 0.03, y0, z0 - 0.03, x1 + 0.03, y1, z1 + 0.03, railC, 0.5);
-      }
-      const n = Math.max(1, Math.round(len / 2));
+      const alongX = Math.abs(bx - ax) >= Math.abs(bz - az);
+      const cx = (ax + bx) / 2, cz = (az + bz) / 2;
+      const rm = new THREE.Matrix4().makeRotationY(alongX ? 0 : Math.PI / 2);
+      rm.scale(_v.set(len, 1, 1)); rm.setPosition(cx, 0, cz);
+      this.pRailBeam.add(rm, new THREE.Color(0.86 + r() * 0.1, 0.88 + r() * 0.08, 0.9 + r() * 0.06), 0);
+      const n = Math.max(1, Math.round(len / 1.9));
       for (let i = 0; i <= n; i++) {
         const t = i / n, px = ax + (bx - ax) * t, pz = az + (bz - az) * t;
-        this.propBatch.boxC(px - 0.04, 0, pz - 0.04, px + 0.04, 0.9, pz + 0.04, railPost, 0.5);
+        const pm = new THREE.Matrix4().makeScale(0.048, 0.9, 0.048).setPosition(px, 0.45, pz);
+        this.pRailPost.add(pm, null, 0);
       }
-      void horiz;
+      void alongX;
     };
     // 歩道の縁に沿って配置（中央分離付近の歩道端）
     for (const cx of MIDS) for (const cz of MIDS) {
@@ -2246,41 +2386,55 @@ export class City {
 
   _addCar(x, z, horiz, color) {
     const t = this._newTile('car', null);
-    const L = 4.2, W = 1.8;
+    const L = 4.3, W = 1.8;
     const hx = horiz ? L / 2 : W / 2, hz = horiz ? W / 2 : L / 2;
-    this._tilePart(t, this.pCar, x - hx, 0.35, z - hz, x + hx, 1.05, z + hz, color, false);
+    const ry = horiz ? 0 : Math.PI / 2;
+    // 車体（押し出し成形）と窓ガラス
+    const m = new THREE.Matrix4().makeRotationY(ry); m.setPosition(x, 0, z);
+    this._pushPart(t, this.pCar, this.pCar.add(m, color, 0));
+    this._pushPart(t, this.pCarGlass, this.pCarGlass.add(m, null, 0));
     this._addCollider(x - hx, 0, z - hz, x + hx, 1.5, z + hz, t, 'tile');
-    const cx2 = horiz ? 1.2 : W / 2 - 0.08, cz2 = horiz ? W / 2 - 0.08 : 1.2;
-    this._tilePart(t, this.pCarTop, x - cx2, 1.05, z - cz2, x + cx2, 1.55, z + cz2, null, false);
-    for (const [ox, oz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-      const wx = x + (horiz ? ox * 1.35 : ox * 0.85), wz = z + (horiz ? oz * 0.85 : oz * 1.35);
-      const m = new THREE.Matrix4();
-      if (horiz) m.makeRotationY(0); else m.makeRotationY(Math.PI / 2);
-      m.setPosition(wx, 0.38, wz);
-      this._pushPart(t, this.pWheel, this.pWheel.add(m, null, 0));
+    // 車輪（タイヤ＋ホイール）
+    for (const [ox, oz] of [[1.36, 0.79], [1.36, -0.79], [-1.36, 0.79], [-1.36, -0.79]]) {
+      const wx = x + (horiz ? ox : oz), wz = z + (horiz ? oz : -ox);
+      const mw = new THREE.Matrix4().makeRotationY(ry); mw.setPosition(wx, 0.33, wz);
+      this._pushPart(t, this.pWheel, this.pWheel.add(mw, null, 0));
     }
-    // ライト
-    const hl = new THREE.Color(1.8, 1.7, 1.4), tl = new THREE.Color(1.8, 0.15, 0.1);
+    // ライト（前照灯・尾灯）
+    const hl = new THREE.Color(1.9, 1.8, 1.5), tl = new THREE.Color(1.9, 0.18, 0.12);
     for (const sgn of [-1, 1]) for (const back of [0, 1]) {
-      const along = (back ? -1 : 1) * (L / 2 + 0.01), side = sgn * 0.6;
+      const along = (back ? -1 : 1) * (L / 2 - 0.01), side = sgn * 0.58;
       const lx = horiz ? x + along : x + side, lz = horiz ? z + side : z + along;
-      const m = new THREE.Matrix4().makeScale(horiz ? 0.05 : 0.35, 0.15, horiz ? 0.35 : 0.05).setPosition(lx, 0.85, lz);
-      this._pushPart(t, this.pLight, this.pLight.add(m, back ? tl : hl, 0));
+      const lm = new THREE.Matrix4().makeScale(horiz ? 0.05 : 0.30, 0.11, horiz ? 0.30 : 0.05).setPosition(lx, back ? 0.84 : 0.78, lz);
+      this._pushPart(t, this.pLight, this.pLight.add(lm, back ? tl : hl, 0));
     }
+    t.min.set(x - hx, 0, z - hz); t.max.set(x + hx, 1.52, z + hz); t.center.addVectors(t.min, t.max).multiplyScalar(0.5);
+    t.color = color ? color.clone() : null;
   }
 
   _addLamp(x, z) {
     const t = this._newTile('lamp', null);
-    const m = new THREE.Matrix4().makeScale(0.28, 6, 0.28).setPosition(x, 3, z);
-    this._pushPart(t, this.pPole, this.pPole.add(m, null, 0));
-    this._addCollider(x - 0.15, 0, z - 0.15, x + 0.15, 6, z + 0.15, t, 'tile');
-    const m2 = new THREE.Matrix4().makeScale(0.7, 0.18, 0.7).setPosition(x, 6.05, z);
-    this._pushPart(t, this.pLight, this.pLight.add(m2, new THREE.Color(2.2, 1.8, 1.2), 0));
-    const m3 = new THREE.Matrix4().makeScale(12, 1, 12).setPosition(x, 0.04, z);
+    const top = 5.6;
+    // 支柱＋台座
+    this._pushPart(t, this.pPole, this.pPole.add(new THREE.Matrix4().makeScale(0.1, top, 0.1).setPosition(x, top / 2, z), null, 0));
+    this._pushPart(t, this.pPole, this.pPole.add(new THREE.Matrix4().makeScale(0.23, 0.32, 0.23).setPosition(x, 0.16, z), null, 0));
+    this._addCollider(x - 0.14, 0, z - 0.14, x + 0.14, top, z + 0.14, t, 'tile');
+    // 曲がったアーチ腕＋LED灯体（道路側＝近い街区の中心へ向ける）
+    let cxm = MIDS[0], czm = MIDS[0];
+    for (const m of MIDS) { if (Math.abs(m - x) < Math.abs(cxm - x)) cxm = m; if (Math.abs(m - z) < Math.abs(czm - z)) czm = m; }
+    const yaw = Math.atan2(cxm - x, czm - z);
+    const am = new THREE.Matrix4().makeRotationY(yaw); am.setPosition(x, top - 0.02, z);
+    this._pushPart(t, this.pLampArm, this.pLampArm.add(am, null, 0));
+    // 発光面（LEDレンズ）
+    const lp = new THREE.Vector3(1.07, 0.85, 0).applyMatrix4(am);
+    const lm = new THREE.Matrix4().makeRotationY(yaw); lm.scale(_v.set(0.46, 0.05, 0.17)); lm.setPosition(lp.x, top - 0.02 + 0.80, lp.z);
+    this._pushPart(t, this.pLight, this.pLight.add(lm, new THREE.Color(2.2, 1.9, 1.35), 0));
+    // 足元の光だまり（夜の演出）
+    const m3 = new THREE.Matrix4().makeScale(12, 1, 12).setPosition(lp.x, 0.04, lp.z);
     this._pushPart(t, this.pGlow, this.pGlow.add(m3, new THREE.Color(1, 1, 1), 0));
-    t.min.set(x - 0.15, 0, z - 0.15); t.max.set(x + 0.15, 6.2, z + 0.15); t.center.set(x, 3, z);
+    t.min.set(x - 0.15, 0, z - 0.15); t.max.set(x + 0.15, top + 0.9, z + 0.15); t.center.set(x, top / 2, z);
     t.color = new THREE.Color(0.25, 0.27, 0.3);
-    this.lamps.push({ x, z, tile: t });
+    this.lamps.push({ x, z, tile: t, lit: lp.clone() });
   }
 
   // 遠景：3層のビル群シルエット＋ランドマークタワー（箱庭感をなくす）
@@ -2294,13 +2448,27 @@ export class City {
     const roofCol = new THREE.Color(0.42, 0.48, 0.58);
     // 近景リング（142〜188m）：窓のある中層ビル
     const bbA = new BoxBatch();
+    const antBatch = new BoxBatch(true);
+    const addRoofStuff = (x, z, w, d, h) => {
+      roofBatch.boxC(x - w / 2 - 0.2, h, z - d / 2 - 0.2, x + w / 2 + 0.2, h + 0.5, z + d / 2 + 0.2, roofCol, 1 / 8);
+      if (r() < 0.45) {   // 階段室（ペントハウス）
+        const pw = w * (0.25 + r() * 0.25), pd = d * (0.2 + r() * 0.25), ph = 2 + r() * 3.5;
+        const ox = (r() - 0.5) * (w - pw) * 0.6, oz = (r() - 0.5) * (d - pd) * 0.6;
+        roofBatch.boxC(x + ox - pw / 2, h + 0.5, z + oz - pd / 2, x + ox + pw / 2, h + 0.5 + ph, z + oz + pd / 2, new THREE.Color(0.5, 0.55, 0.63), 1 / 8);
+      }
+      if (r() < 0.4) {    // アンテナ（細い柱＋横棒）
+        const ax = x + (r() - 0.5) * w * 0.5, az = z + (r() - 0.5) * d * 0.5, ah = 4 + r() * 7;
+        antBatch.boxC(ax - 0.12, h + 0.5, az - 0.12, ax + 0.12, h + 0.5 + ah, az + 0.12, new THREE.Color(0.36, 0.4, 0.47), 1 / 8);
+        antBatch.boxC(ax - 1.4, h + 0.5 + ah * 0.8, az - 0.08, ax + 1.4, h + 0.5 + ah * 0.8 + 0.12, az + 0.08, new THREE.Color(0.36, 0.4, 0.47), 1 / 8);
+      }
+    };
     for (let i = 0; i < 112; i++) {
       const a = (i / 112) * Math.PI * 2 + (r() - 0.5) * 0.04;
       const dist = 142 + r() * 46;
       const x = Math.cos(a) * dist, z = Math.sin(a) * dist;
       const w = 11 + r() * 18, d = 11 + r() * 18, h = 14 + r() * 34;
-      bbA.box(x - w / 2, 0, z - d / 2, x + w / 2, h, z + d / 2, 1 / 7);
-      roofBatch.boxC(x - w / 2 - 0.2, h, z - d / 2 - 0.2, x + w / 2 + 0.2, h + 0.45, z + d / 2 + 0.2, roofCol, 1 / 8);
+      bbA.box(x - w / 2, 0, z - d / 2, x + w / 2, h, z + d / 2, 1 / 16);
+      addRoofStuff(x, z, w, d, h);
     }
     const meshA = new THREE.Mesh(bbA.build(), mat); this.scene.add(meshA);
     // 中景リング（194〜282m）：背の高いビル群
@@ -2310,12 +2478,14 @@ export class City {
       const dist = 194 + r() * 88;
       const x = Math.cos(a) * dist, z = Math.sin(a) * dist;
       const w = 14 + r() * 24, d = 14 + r() * 24, h = 22 + r() * 68;
-      bbB.box(x - w / 2, 0, z - d / 2, x + w / 2, h, z + d / 2, 1 / 6);
-      roofBatch.boxC(x - w / 2 - 0.3, h, z - d / 2 - 0.3, x + w / 2 + 0.3, h + 0.6, z + d / 2 + 0.3, roofCol, 1 / 8);
+      bbB.box(x - w / 2, 0, z - d / 2, x + w / 2, h, z + d / 2, 1 / 18);
+      addRoofStuff(x, z, w, d, h);
     }
     const meshB = new THREE.Mesh(bbB.build(), mat); this.scene.add(meshB);
     const meshRoof = new THREE.Mesh(roofBatch.build(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: true }));
     this.scene.add(meshRoof);
+    const meshAnt = new THREE.Mesh(antBatch.build(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: true }));
+    this.scene.add(meshAnt);
     // 超遠景リング（300〜410m）：空に溶ける高層シルエット（山の稜線が上に覗く高さ）
     const bbC = new BoxBatch();
     for (let i = 0; i < 92; i++) {
@@ -2325,17 +2495,17 @@ export class City {
       const w = 18 + r() * 34, d = 18 + r() * 34, h = 26 + r() * 58;
       bbC.box(x - w / 2, 0, z - d / 2, x + w / 2, h, z + d / 2, 1 / 6);
     }
-    const meshC = new THREE.Mesh(bbC.build(), new THREE.MeshBasicMaterial({ color: 0x7b90ad, fog: true }));
+    const meshC = new THREE.Mesh(bbC.build(), new THREE.MeshBasicMaterial({ color: 0x8da3bf, fog: true }));
     this.scene.add(meshC);
     // ランドマークタワー（三門市の象徴。北側の遠景にそびえる）
     const bbT = new BoxBatch();
     const tx = -46, tz = 322;
-    bbT.box(tx - 9, 0, tz - 9, tx + 9, 148, tz + 9, 1 / 8);
-    bbT.box(tx - 14, 118, tz - 14, tx + 14, 127, tz + 14, 1 / 8);
-    bbT.box(tx - 12, 148, tz - 12, tx + 12, 160, tz + 12, 1 / 8);
-    bbT.box(tx - 3.2, 160, tz - 3.2, tx + 3.2, 205, tz + 3.2, 1 / 8);
-    bbT.box(tx - 0.5, 205, tz - 0.5, tx + 0.5, 230, tz + 0.5, 1 / 8);
-    const meshT = new THREE.Mesh(bbT.build(), new THREE.MeshBasicMaterial({ color: 0x6c85a8, fog: true }));
+    bbT.box(tx - 9, 0, tz - 9, tx + 9, 148, tz + 9, 1 / 20);
+    bbT.box(tx - 14, 118, tz - 14, tx + 14, 127, tz + 14, 1 / 20);
+    bbT.box(tx - 12, 148, tz - 12, tx + 12, 160, tz + 12, 1 / 20);
+    bbT.box(tx - 3.2, 160, tz - 3.2, tx + 3.2, 205, tz + 3.2, 1 / 20);
+    bbT.box(tx - 0.5, 205, tz - 0.5, tx + 0.5, 230, tz + 0.5, 1 / 20);
+    const meshT = new THREE.Mesh(bbT.build(), new THREE.MeshBasicMaterial({ color: 0x8299b8, fog: true }));
     this.scene.add(meshT);
     // 頂上の赤い航空障害灯（夜も光る）
     const beacon = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.7, 1.7), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.32, 0.22), toneMapped: false }));
@@ -2358,7 +2528,7 @@ export class City {
         ? [[0.28, 0.24, 0.36], [0.17, 0.14, 0.25], [0.42, 0.34, 0.44], [0.28, 0.22, 0.34]]
         : env === 'fog'
           ? [[0.56, 0.60, 0.66], [0.46, 0.50, 0.57], [0.66, 0.69, 0.74], [0.56, 0.60, 0.66]]
-          : [[0.30, 0.42, 0.62], [0.16, 0.25, 0.42], [0.52, 0.64, 0.80], [0.34, 0.46, 0.64]];
+          : [[0.36, 0.48, 0.66], [0.22, 0.32, 0.48], [0.58, 0.69, 0.84], [0.40, 0.52, 0.68]];
     const ridge = (radius, hBase, hVar, seed, colTop, colBot) => {
       const rnd = mulberry32(seed);
       const seg = 128;
