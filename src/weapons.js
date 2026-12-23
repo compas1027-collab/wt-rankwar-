@@ -396,11 +396,12 @@ export class WeaponSystem {
     audio.play(step === 2 || w.key === 'raygust' ? 'slashHeavy' : 'slash', a.pos);
     this.pending.push({ t: 0.08, fn: () => this._meleeHit(a, w, step) });
     // 旋空弧月：斬撃波を前方へ飛ばす（トリオン消費）
+    // 斬撃（0.08秒後）の解決後に飛ばし、近距離で同じ相手に斬撃と斬撃波が二重に当たらないようにする
     if (w.wave) {
       const wc = w.waveCost || 0;
       if (a.trion >= wc) {
         a.trion -= wc;
-        this.pending.push({ t: 0.06, fn: () => this._spawnWave(a, w) });
+        this.pending.push({ t: 0.1, fn: () => this._spawnWave(a, w) });
       } else if (a.isPlayer) this.game.ui.flash('トリオン不足（斬撃波）');
     }
     return true;
@@ -418,10 +419,12 @@ export class WeaponSystem {
     const fpsSelf = a.isPlayer && this.game.viewMode === 'fps' && !this.game.freeCam;
     const o = a.center(new THREE.Vector3()); o.y += 0.25; o.addScaledVector(dir, fpsSelf ? 1.7 : 0.7);
     if (this.projs.length >= this.projCap) this.projs.shift();
+    // 直前の斬撃で当てた相手には斬撃波を当てない（近距離での二重ヒット防止）
+    const preHit = (a._lastSlashHits && this.game.time - a._lastSlashT < 0.25) ? a._lastSlashHits : null;
     const p = {
       w: ww, owner: a, pos: o, vel: dir.multiplyScalar(ww.speed), life: ww.range / ww.speed, age: 0,
       color: new THREE.Color(w.color).multiplyScalar(1.35), size: ww.size, lead: false,
-      target: null, curve: null, gravity: 0, wave: true, hitSet: new Set(),
+      target: null, curve: null, gravity: 0, wave: true, hitSet: new Set(preHit || []),
     };
     this.projs.push(p);
     audio.play('senkuWave', o);
@@ -435,6 +438,7 @@ export class WeaponSystem {
     const cosHalf = Math.cos(THREE.MathUtils.degToRad(w.arc / 2));
     const dmg = w.dmg[step];
     let hit = false;
+    const hitSet = new Set();
     for (const e of this.actors) {
       if (e.dead || e.team === a.team) continue;
       _v1.subVectors(e.pos, a.pos); const dy = _v1.y; _v1.y = 0;
@@ -443,8 +447,10 @@ export class WeaponSystem {
       if (d > 0.5 && _v1.dot(f) / d < cosHalf) continue;
       if (!this.city.lineOfSight(o, e.center(_v2))) continue;
       this.hitActor(e, dmg, a, _v1.normalize(), { melee: true, point: e.center(new THREE.Vector3()) });
+      hitSet.add(e);
       hit = true;
     }
+    if (w.wave) { a._lastSlashHits = hitSet; a._lastSlashT = this.game.time; }
     const broke = this.city.damageArc(o, f, w.range + 0.4, cosHalf, w.wallDmg * (step === 2 ? 1.6 : 1), a);
     this._slashFx(a, w, step);
     if (hit || broke) this.game.shake(0.12, a.pos);

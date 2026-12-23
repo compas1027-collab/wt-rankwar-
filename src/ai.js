@@ -1,6 +1,6 @@
 // ===== 敵/味方CPUのAI（難易度プロファイル対応） =====
 import * as THREE from 'three';
-import { WEAPONS, BODY, DIFFICULTY } from './config.js';
+import { WEAPONS, OPTIONS, BODY, DIFFICULTY } from './config.js';
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
 
@@ -13,7 +13,7 @@ export class AIController {
     this.target = null; this.targetVisible = false; this.lastKnown = new THREE.Vector3();
     this.thinkT = Math.random() * 0.3 * this.prof.thinkMul;
     this.strafe = Math.random() < 0.5 ? 1 : -1; this.strafeT = 0;
-    this.seenT = 0; this.shieldT = 0; this.optT = 2 + Math.random() * 3;
+    this.seenT = 0; this.shieldT = 0; this.shieldRestT = 0; this.optT = 2 + Math.random() * 3; this.adsT = 0;
     this.stuckT = 0; this.lastPos = new THREE.Vector3(); this.checkT = 0;
     this.goal = null; this.mode = 'roam';
     this.perch = null; this.perchT = 0;
@@ -22,6 +22,8 @@ export class AIController {
     this.followOffset = new THREE.Vector3((Math.random() - 0.5) * 5, 0, (Math.random() - 0.5) * 5);
     this._slotT = -10;
     this.isSniper = actor.loadout.main !== 'lightning' && WEAPONS[actor.loadout.main].kind === 'sniper';
+    // 近接武器がメインのAI（攻撃手）：間合いへ詰める接近行動を使う
+    this.meleeMain = WEAPONS[actor.loadout.main].kind === 'melee';
   }
 
   // 難易度の切り替え（ポーズ中に変更しても即反映）
@@ -44,7 +46,7 @@ export class AIController {
     return best;
   }
 
-  reset() { this.path = []; this.pi = 0; this.target = null; this.seenT = 0; this.perch = null; this.mode = 'roam'; }
+  reset() { this.path = []; this.pi = 0; this.target = null; this.seenT = 0; this.perch = null; this.mode = 'roam'; this.shieldT = 0; this.shieldRestT = 0; this.adsT = 0; }
 
   enemies() { return this.game.actors.filter(e => !e.dead && e.team !== this.a.team); }
 
@@ -75,6 +77,8 @@ export class AIController {
         }
         if (coord > 0.7 && e.isPlayer) score -= 10 * coord;
       }
+      // 連携：弱った敵を優先して仕留める（coordMul が高いほど徹底）
+      if (coord > 0 && e.hp < 60) score -= (60 - e.hp) * 0.45 * coord;
       if (score < bs) { bs = score; best = e; bestVis = vis; }
     }
     // 連携：味方が見えている敵の位置情報を共有して追う
@@ -100,10 +104,20 @@ export class AIController {
     }
     this._slotT = this.game.time;
     const fit = (k) => { const r = WEAPONS[k].aiRange; return dist >= r[0] && dist <= r[1] ? 0 : Math.min(Math.abs(dist - r[0]), Math.abs(dist - r[1])); };
-    const fm = fit(a.loadout.main), fs = fit(a.loadout.sub);
-    let slot = fm <= fs ? 'main' : 'sub';
-    // メテオラ等の爆発弾は近すぎると使わない
-    if (WEAPONS[a.loadout[slot]].explosive && dist < 7) slot = slot === 'main' ? 'sub' : 'main';
+    let slot;
+    if (this.meleeMain) {
+      // 近接メイン：間合いへ詰める（26m以内は近接武器を持って接近、遠い時だけ遠距離武器で撃ちながら寄る）
+      if (dist <= 26) slot = 'main';
+      else {
+        const fm = fit(a.loadout.main), fs = fit(a.loadout.sub);
+        slot = fm <= fs ? 'main' : 'sub';
+      }
+    } else {
+      const fm = fit(a.loadout.main), fs = fit(a.loadout.sub);
+      slot = fm <= fs ? 'main' : 'sub';
+      // メテオラ等の爆発弾は近すぎると使わない
+      if (WEAPONS[a.loadout[slot]].explosive && dist < 7) slot = slot === 'main' ? 'sub' : 'main';
+    }
     if (slot !== a.slot) { a.slot = slot; }
   }
 
@@ -132,7 +146,9 @@ export class AIController {
       const range = w.aiRange[1];
       if (this.targetVisible) this.seenT += dt; else this.seenT = Math.max(0, this.seenT - dt * 0.5);
       const canShootBlind = (w.homing || w.curve || w.explosive) && dist < 55;
-      engage = (this.targetVisible && dist <= range * 1.1) || (canShootBlind && this.seenT > 0.1) || (canShootBlind && Math.random() < 0.02);
+      // 近接メインのAIは間合いの外（〜18m）でも「接近」として扱い、ダッシュ・オプション・突進を使う
+      const approach = this.meleeMain && w.kind === 'melee' && this.targetVisible && dist <= Math.max(range * 1.1, 18);
+      engage = (this.targetVisible && dist <= range * 1.1) || approach || (canShootBlind && this.seenT > 0.1) || (canShootBlind && Math.random() < 0.02);
       // 照準（難易度でブレ・偏差射撃の精度が変わる）
       const c = t.center(new THREE.Vector3());
       if (w.kind !== 'melee' && w.speed && !w.homing && !w.curve) {
@@ -158,21 +174,32 @@ export class AIController {
         const react = (w.kind === 'sniper' ? 1.0 : 0.5) * P.reactMul;
         const fireOK = this.seenT > react / this.skill || (!this.targetVisible && canShootBlind);
         // シールド判断（難易度で使う頻度が変わる）
+        // 連続で張り続けないよう、張り終えたら少しだけ間を置く
         const recentlyHit = g.time - a.lastHitT < 0.7;
         if (this.shieldT > 0) this.shieldT -= dt;
+        else if (this.shieldRestT > 0) this.shieldRestT -= dt;
         else {
           const danger = recentlyHit || (a.hp < 45 && this.targetVisible);
           const rate = recentlyHit ? (a.hp < 50 ? 6 : 3.5) : 2.0;
-          if (danger && a.shieldHP > 15 && Math.random() < dt * rate * P.shieldMul) this.shieldT = 0.45 + Math.random() * 0.8;
+          if (danger && a.shieldHP > 15 && Math.random() < dt * rate * P.shieldMul) { this.shieldT = 0.4 + Math.random() * 0.65; this.shieldRestT = 0.25; }
         }
         inp.shield = this.shieldT > 0;
+        // 照準（ADS）：難易度が高いほど、中距離以上で構えて弾のばらつきを抑える
+        const adsChance = P.adsMul || 0;
+        if (this.adsT > 0) { this.adsT -= dt; a.ads = true; }
+        else {
+          a.ads = false;
+          if (adsChance > 0 && this.targetVisible && w.kind !== 'melee' && w.kind !== 'sniper' && dist > 10 && Math.random() < dt * 2 * adsChance) { this.adsT = 0.8 + Math.random() * 1.2; a.ads = true; }
+        }
+        if (a.shieldOn) a.ads = false;
         if (fireOK && !inp.shield) {
           if (w.kind === 'melee') {
             const close = dist < w.range + 1.2 || (dist < w.lunge && Math.random() < 0.08);
             const waveShot = !!w.wave && this.targetVisible && dist > 2.5 && dist < w.waveRange * 0.55;
             inp.attack = close || waveShot;
           }
-          else if (w.kind === 'sniper') inp.attack = (this.seenT > 1.2 && Math.random() < dt * 3) || Math.random() < dt * 0.4;
+          // 狙撃：照準が落ち着いたら撃つ（反応の速さは fireOK 側で難易度に応じて変わる）
+          else if (w.kind === 'sniper') inp.attack = Math.random() < dt * 3;
           else inp.attack = true;
           if (!this.targetVisible && canShootBlind) inp.attack = Math.random() < 0.5;
         }
@@ -181,21 +208,24 @@ export class AIController {
         if (this.strafeT <= 0) {
           this.strafeT = 0.8 + Math.random() * 1.5;
           this.strafe = -this.strafe;
-          if (Math.random() < 0.22 * P.dodgeMul && a.onGround) inp.jump = true;
+          // 射撃中は跳ばない（空中では弾が散るため）。リロード中・照準待ちの時に跳んで避ける
+          const canShootNow = fireOK && this.targetVisible && dist <= range * 1.1;
+          if (a.onGround && !canShootNow && Math.random() < 0.35 * P.dodgeMul) inp.jump = true;
         }
         const to = _v.subVectors(t.pos, a.pos); to.y = 0; const dl = to.length() || 1; to.divideScalar(dl);
         const side = _v2.set(-to.z, 0, to.x).multiplyScalar(this.strafe);
         let mx = 0, mz = 0;
         if (w.kind === 'melee') {
           if (w.wave) {
-            // 旋空弧月：中距離を保ちながら斬撃波を飛ばす
+            // 旋空弧月：斬撃波を撃ちつつ、刀が届く間合い（4〜7m）まで詰める
             if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2.5) {
-              const k = dist > 13 ? 1 : dist < 4.5 ? -0.7 : 0;
-              mx = to.x * k + side.x * 0.8; mz = to.z * k + side.z * 0.8;
+              const k = dist > 7 ? 1 : dist < 4 ? -0.6 : 0;
+              mx = to.x * k + side.x * 0.6; mz = to.z * k + side.z * 0.6;
             } else moveTo = t.pos;
           } else if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2) { mx = to.x * 1 + side.x * 0.25; mz = to.z + side.z * 0.25; }
           else moveTo = t.pos;
-          if (dist < 13 && dist > 5 && a.dashCd <= 0 && Math.random() < dt * 1.2 * P.dodgeMul) inp.dash = true;
+          // 近接の接近：間合いの外でもダッシュで一気に詰める（トリオンは撃つ分を残す）
+          if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2.5 && dist > w.range * 0.8 && dist < 20 && a.dashCd <= 0 && a.trion > 10 && Math.random() < dt * 2.4) inp.dash = true;
         } else if (w.kind === 'sniper') {
           if (dist < 18) { mx = -to.x + side.x * 0.5; mz = -to.z + side.z * 0.5; }
           else { mx = side.x * 0.4; mz = side.z * 0.4; }
@@ -203,27 +233,34 @@ export class AIController {
           const want = (w.aiRange[0] + w.aiRange[1]) * 0.45;
           const k = dist > want + 6 ? 0.8 : dist < want - 6 ? -0.8 : 0;
           mx = to.x * k + side.x; mz = to.z * k + side.z;
+          // 照準（ADS）中は足を止めて撃つ（移動によるばらつき×1.7を消す）。難易度が高いほど頻繁に構える
+          if (a.ads && this.targetVisible) { mx = 0; mz = 0; }
           if (!this.targetVisible) moveTo = t.pos;
         }
-        // 回避ダッシュ（撃たれた直後や交戦中に横っ飛び）
-        if (a.dashCd <= 0 && dist < 44 && Math.random() < dt * (recentlyHit ? 3.0 : 0.9) * P.dodgeMul) inp.dash = true;
+        // 回避ダッシュ（撃たれた直後や交戦中に横っ飛び。弾を撃つトリオンを残して、余裕がある時だけ）
+        const dashReserve = Math.max(12, (a.weapon.cost || 0) * 2.5);
+        if (a.dashCd <= 0 && a.trion > dashReserve && this.targetVisible && dist < 44 && Math.random() < dt * (recentlyHit ? 2.6 : 0.8) * P.dodgeMul) inp.dash = true;
         if (!moveTo) {
           const l = Math.hypot(mx, mz) || 1;
           inp.mx = mx / l; inp.mz = mz / l; inp.speed = BODY.run * (w.kind === 'sniper' ? 0.5 : 0.9);
         }
-        // オプション
+        // オプション（消費トリオンが重いものは、撃つ分を残してから使う）
         this.optT -= dt;
         if (this.optT <= 0) {
           this.optT = (1.5 + Math.random() * 3) / Math.max(0.35, P.optMul);
           const o = a.loadout.opt;
-          if (o === 'grasshopper' && ((w.kind === 'melee' && dist > 5 && dist < 16) || t.pos.y - a.pos.y > 3)) inp.opt = true;
-          if (o === 'spider' && dist < 14) inp.opt = true;
-          if (o === 'lead' && dist < 40 && this.targetVisible) inp.opt = true;
-          if (o === 'escudo' && dist < 42 && (recentlyHit || a.reloadT > 0) && Math.random() < 0.7) inp.opt = true;
-          if (o === 'teleporter' && w.kind === 'melee' && this.targetVisible && dist > 7 && dist < 19 && Math.random() < 0.6) inp.opt = true;
+          const optCost = (OPTIONS[o] && OPTIONS[o].cost) || 0;
+          const optOK = a.trion > optCost + 8;
+          if (optOK && o === 'grasshopper' && ((w.kind === 'melee' && this.targetVisible && dist > 5 && dist < 16) || t.pos.y - a.pos.y > 3)) inp.opt = true;
+          if (optOK && o === 'spider' && dist < 14) inp.opt = true;
+          if (optOK && o === 'lead' && dist < 40 && this.targetVisible) inp.opt = true;
+          // エスクードは自分の射線も塞ぐため、リロード中で低HPの緊急時だけに使う
+          if (optOK && o === 'escudo' && a.reloadT > 0 && a.hp < 40 && recentlyHit && Math.random() < 0.5) inp.opt = true;
+          if (optOK && o === 'teleporter' && w.kind === 'melee' && this.targetVisible && dist > 7 && dist < 19 && Math.random() < 0.65) inp.opt = true;
         }
       } else {
         this.mode = 'hunt';
+        a.ads = false; this.adsT = 0;
         moveTo = this.lastKnown;
         // 狙撃手は高所を確保
         if (this.isSniper && w.kind === 'sniper') {
@@ -235,6 +272,7 @@ export class AIController {
     } else {
       // 標的不明：中央へ索敵（狙撃手は高所を確保しに行く）
       this.mode = 'roam';
+      a.ads = false; this.adsT = 0;
       if (this.isSniper || (this.command === 'cover')) {
         this.perchT -= dt;
         if (!this.perch || this.perchT <= 0) { this.perch = this.pickPerch(this.a.pos); this.perchT = 16; }
@@ -243,8 +281,15 @@ export class AIController {
       if (!moveTo) {
         if (!this.goal || a.pos.distanceTo(this.goal) < 4) {
           const nodes = g.city.streetNodes;
-          const n = nodes[(Math.random() * nodes.length) | 0];
-          this.goal = new THREE.Vector3(n.x * 0.6, 0, n.z * 0.6);
+          if (g.city.layout === 'river') {
+            // 河川敷：岸辺の最前線（橋のたもと付近）へ寄って索敵する
+            const front = nodes.filter(n => Math.abs(n.z) <= 64);
+            const n = (front.length ? front : nodes)[(Math.random() * (front.length || nodes.length)) | 0];
+            this.goal = new THREE.Vector3(n.x, 0, n.z);
+          } else {
+            const n = nodes[(Math.random() * nodes.length) | 0];
+            this.goal = new THREE.Vector3(n.x * 0.6, 0, n.z * 0.6);
+          }
         }
         moveTo = this.goal;
       }
@@ -252,7 +297,7 @@ export class AIController {
     }
 
     // バッグワーム／カメレオン（非交戦中に隠密展開）
-    if (!engage && a.optCd <= 0) {
+    if (!engage && a.optCd <= 0 && a.trion > ((OPTIONS[a.loadout.opt] && OPTIONS[a.loadout.opt].cost) || 0) + 8) {
       if (a.loadout.opt === 'bagworm' && !a.bagworm && Math.random() < dt * 0.8 * P.bagMul) inp.opt = true;
       if (a.loadout.opt === 'chameleon' && !a.chameleon && Math.random() < dt * 1.1 * P.optMul) inp.opt = true;
     }
@@ -282,10 +327,12 @@ export class AIController {
     }
 
     if (moveTo) this.followPath(moveTo, dt);
+    // 近接メインの追跡：見えていない相手（遮蔽物の陰・橋の向こう）へもダッシュで詰める
+    if (!engage && t && this.meleeMain && dist < 30 && a.dashCd <= 0 && a.trion > 10 && (inp.mx || inp.mz) && Math.random() < dt * 1.4) inp.dash = true;
     // 向き
     if (!engage && (inp.mx || inp.mz)) { a.aimYaw = Math.atan2(-inp.mx, -inp.mz); a.aimPitch *= 0.9; a.aimPoint.set(a.pos.x - Math.sin(a.aimYaw) * 20, a.pos.y + 1.4, a.pos.z - Math.cos(a.aimYaw) * 20); }
     // テレポーター：非交戦中は移動方向へワープして距離を詰める
-    if (!engage && a.loadout.opt === 'teleporter' && a.optCd <= 0 && (inp.mx || inp.mz) && Math.random() < dt * 0.35 * P.optMul) inp.opt = true;
+    if (!engage && a.loadout.opt === 'teleporter' && a.optCd <= 0 && a.trion > 15 && (inp.mx || inp.mz) && Math.random() < dt * 0.35 * P.optMul) inp.opt = true;
     // スタック検出
     this.checkT -= dt;
     if (this.checkT <= 0) {

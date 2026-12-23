@@ -112,7 +112,7 @@ export const WEAPONS = {
     color: 0x8ff4ff, moveMul: 0.96,
     dmg: [34, 34, 56], interval: 0.55, comboWindow: 0.95, range: 3.6, arc: 165,
     wallDmg: 110, lunge: 9.5, cost: 0, aiRange: [0, 24], mag: 0, reload: 0, bladeLen: 1.38,
-    wave: true, waveSpeed: 78, waveRange: 46, waveDmg: 30, waveWallDmg: 130, waveSize: 0.34, waveCost: 2, wavePierce: 0.35,
+    wave: true, waveSpeed: 78, waveRange: 46, waveDmg: 30, waveWallDmg: 130, waveSize: 0.34, waveCost: 5, wavePierce: 0.35,
     sound: 'senku',
     desc: '弧月の長刀。広い斬撃に加え、前方へ高速の斬撃波を飛ばす。中距離にも届く。',
   },
@@ -171,24 +171,25 @@ export const LOADOUT_PRESETS = [
 // skill: 基礎技量 / reactMul: 反応時間の倍率(小さいほど速い) / thinkMul: 思考間隔の倍率
 // aimErrMul: 照準ブレ / leadMul: 偏差射撃の強さ / dodgeMul: 回避ダッシュ / shieldMul: シールド判断
 // optMul: オプション活用 / bagMul: バッグワーム・カメレオン活用 / coordMul: 味方との連携（集中砲火・情報共有）
+// adsMul: 照準（ADS）を使って弾のばらつきを抑える頻度
 export const DIFFICULTY = {
   beginner: {
     key: 'beginner', name: '初級', short: '初級', color: '#7dff9a',
     desc: '敵の反応が遅く狙いも甘い。回避や連携も控えめで、はじめてでも遊びやすい。',
-    skill: 0.58, reactMul: 2.0, thinkMul: 1.4, aimErrMul: 2.0, leadMul: 0.2,
-    dodgeMul: 0.15, shieldMul: 0.35, optMul: 0.45, bagMul: 0.35, coordMul: 0.15,
+    skill: 0.45, reactMul: 2.6, thinkMul: 1.7, aimErrMul: 2.6, leadMul: 0.15,
+    dodgeMul: 0.08, shieldMul: 0.25, optMul: 0.35, bagMul: 0.25, coordMul: 0.05, adsMul: 0.0,
   },
   normal: {
     key: 'normal', name: '標準', short: '標準', color: '#8fe0ff',
     desc: '標準的なAI。反応・照準・回避・シールドをバランスよく使う。',
     skill: 0.9, reactMul: 1.0, thinkMul: 1.0, aimErrMul: 1.0, leadMul: 0.7,
-    dodgeMul: 0.7, shieldMul: 1.0, optMul: 1.0, bagMul: 1.0, coordMul: 0.5,
+    dodgeMul: 0.7, shieldMul: 1.0, optMul: 1.0, bagMul: 1.0, coordMul: 0.5, adsMul: 0.35,
   },
   hard: {
     key: 'hard', name: '上級', short: '上級', color: '#ff8a5a',
     desc: '反応が速く、偏差射撃・回避ダッシュ・シールド・連携を駆使する。油断できない。',
-    skill: 1.5, reactMul: 0.5, thinkMul: 0.72, aimErrMul: 0.48, leadMul: 1.0,
-    dodgeMul: 1.7, shieldMul: 1.6, optMul: 1.6, bagMul: 1.3, coordMul: 1.0,
+    skill: 1.8, reactMul: 0.22, thinkMul: 0.6, aimErrMul: 0.48, leadMul: 1.0,
+    dodgeMul: 1.5, shieldMul: 1.1, optMul: 1.0, bagMul: 1.3, coordMul: 1.4, adsMul: 0.9,
   },
 };
 export const DIFFICULTY_ORDER = ['beginner', 'normal', 'hard'];

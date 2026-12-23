@@ -816,7 +816,8 @@ export class City {
     else this._buildCityBlocks();
     this._buildSkyline();
     this._buildDistantScenery();
-    this._buildStreetNodes();
+    // 河川敷は川（水面）の中に街道ノードを作らないよう、岸辺専用のナビを作る
+    if (this.layout === 'river') this._buildRiverNodes(); else this._buildStreetNodes();
     for (const b of this.buildings) this._linkBuildingNodes(b);
     this._linkEscapeNodes();
 
@@ -2353,6 +2354,63 @@ export class City {
     for (let i = 0; i < 4; i++) this._link(pl[i], pl[(i + 1) % 4]);
     this._link(pl[0], this.streetMap.get(key(0, -20))); this._link(pl[2], this.streetMap.get(key(0, 20)));
     this._link(pl[3], this.streetMap.get(key(-20, 0))); this._link(pl[1], this.streetMap.get(key(20, 0)));
+    this.streetNodes = [...this.streetMap.values()];
+  }
+
+  // 河川敷のナビ：川原の中（|z|<43）にはノードを置かず、両岸の陸地（障害物を避けた格子）と橋だけをつなぐ
+  _buildRiverNodes() {
+    const xs = [];
+    for (let x = -100; x <= 100; x += 10) xs.push(x);
+    const rows = [62, 76, 90, 102];
+    this.streetMap = new Map();
+    const key = (x, z) => x + ',' + z;
+    // コンテナや見張り台など背の高い障害物の近くはノードにしない
+    const blockedAt = (x, z) => {
+      let hit = false;
+      this._query(x - 1.4, z - 1.4, x + 1.4, z + 1.4, (c) => {
+        if (c.kind === 'bound') return;
+        if (c.maxY > 1.2 && c.minY < 1.5 && x + 1.4 > c.minX && x - 1.4 < c.maxX && z + 1.4 > c.minZ && z - 1.4 < c.maxZ) hit = true;
+      });
+      return hit;
+    };
+    // 2点間を歩いて抜けられるか（高さ0.7/1.5mで障害物に当たらないか）
+    const segClear = (a, b) => {
+      const d = new THREE.Vector3(b.x - a.x, 0, b.z - a.z); const len = d.length(); if (len < 0.01) return true;
+      d.divideScalar(len);
+      for (const hy of [0.7, 1.5]) {
+        const h = this.raycast(new THREE.Vector3(a.x, hy, a.z), d, len);
+        if (h && !h.ground) return false;
+      }
+      return true;
+    };
+    for (const s of [-1, 1]) for (const zr of rows) for (const x of xs) {
+      const z = s * zr;
+      if (blockedAt(x, z)) continue;
+      this.streetMap.set(key(x, z), this._node(x, 0, z, 'bank'));
+    }
+    for (const s of [-1, 1]) {
+      for (const zr of rows) {
+        for (let i = 0; i + 1 < xs.length; i++) {
+          const a = this.streetMap.get(key(xs[i], s * zr)), b = this.streetMap.get(key(xs[i + 1], s * zr));
+          if (a && b && segClear(a, b)) this._link(a, b);
+        }
+      }
+      for (let r = 0; r + 1 < rows.length; r++) for (const x of xs) {
+        const a = this.streetMap.get(key(x, s * rows[r])), b = this.streetMap.get(key(x, s * rows[r + 1]));
+        if (a && b && segClear(a, b)) this._link(a, b);
+      }
+      // 橋のたもとへ（橋のノードは _buildRiverLayout で作成済み）
+      for (const bn of this.bridgeNodes || []) {
+        const end = s < 0 ? bn.a : bn.c;
+        let best = null, bd = 16;
+        for (const n of this.streetMap.values()) {
+          if (Math.sign(n.z) !== s) continue;
+          const d = Math.hypot(n.x - bn.bx, n.z - end.z);
+          if (d < bd && segClear(end, n)) { bd = d; best = n; }
+        }
+        if (best) this._link(end, best);
+      }
+    }
     this.streetNodes = [...this.streetMap.values()];
   }
 
