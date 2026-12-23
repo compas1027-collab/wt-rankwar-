@@ -70,28 +70,28 @@ export function createAnimeToonMaterial(opt = {}) {
 }
 
 // ---------- 共有マテリアル（全キャラ共通・頂点カラーで色分け） ----------
+// 顔はアニメ調のまま、体型・服の質感・光の当たり方は背景と同じ PBR（物理ベース）の陰影にする。
 const MAT = {
-  cloth: animeToonPatch(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: TOON_GRAD_CLOTH }), {
-    key: 'cloth', rim: 0.36, rimColor: 0xbfe0ff, shadowTint: [0.78, 0.84, 1.10], shadow: 0.55,
-  }),
+  cloth: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.0, envMapIntensity: 0.55 }),
+  leather: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.06, envMapIntensity: 0.7 }),
+  // 顔（肌）はアニメ調の明るいセル陰影のまま。服・装備は PBR で背景の光になじませる
   skin: animeToonPatch(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: TOON_GRAD_SKIN }), {
     key: 'skin', rim: 0.24, rimColor: 0xffe4cc, shadowTint: [1.00, 0.76, 0.70], shadow: 0.72,
   }),
-  hair: animeToonPatch(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: TOON_GRAD_HAIR }), {
-    key: 'hair', rim: 0.30, rimColor: 0xcfe8ff, shadowTint: [0.74, 0.78, 1.06], shadow: 0.5,
-  }),
+  hair: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05, envMapIntensity: 0.7 }),
   // 目は陰影を付けずくっきり見せる（アニメ顔）
   eye: new THREE.MeshBasicMaterial({ vertexColors: true }),
 };
 MAT.cloth.userData.outline = 'cloth';
+MAT.leather.userData.outline = 'cloth';
 MAT.skin.userData.outline = 'skin';
 MAT.hair.userData.outline = 'hair';
 
 // 反転ハル輪郭線（キャラの色に合わせた濃色）
 const OUTLINE = {
-  cloth: new THREE.MeshBasicMaterial({ color: 0x14161f, side: THREE.BackSide }),
-  skin: new THREE.MeshBasicMaterial({ color: 0x6a3a2c, side: THREE.BackSide }),
-  hair: new THREE.MeshBasicMaterial({ color: 0x17110e, side: THREE.BackSide }),
+  cloth: new THREE.MeshBasicMaterial({ color: 0x232733, side: THREE.BackSide }),
+  skin: new THREE.MeshBasicMaterial({ color: 0x7a4a3a, side: THREE.BackSide }),
+  hair: new THREE.MeshBasicMaterial({ color: 0x1a1411, side: THREE.BackSide }),
 };
 
 // 頂点を滑らかな法線方向へ膨らませた輪郭用ジオメトリ（重複頂点は法線を平均して割れを防ぐ）
@@ -202,12 +202,32 @@ function cylGeo(rTop, rBot, h, seg = 14, folds = 0) {
   return g;
 }
 
+// 丸い関節キャップ付きのカプセル状の手足（円柱＋玉の継ぎ目をなくす）
+function limbGeo(rTop, rBot, len, seg = 16, folds = 0) {
+  const pts = [];
+  const cap = 4, shaft = 8;
+  for (let i = 0; i <= cap; i++) {
+    const a = (i / cap) * Math.PI / 2;
+    pts.push(new THREE.Vector2(Math.max(0.0008, Math.sin(a) * rBot), -len - Math.cos(a) * rBot));
+  }
+  for (let i = 0; i <= shaft; i++) {
+    const t = i / shaft;
+    let r = rBot + (rTop - rBot) * t;
+    if (folds) r *= 1 + Math.sin(t * Math.PI * 5.0 + 0.4) * folds * 0.45 + Math.sin(t * 11.0) * folds * 0.25;
+    pts.push(new THREE.Vector2(Math.max(0.002, r), -len + len * t));
+  }
+  for (let i = 1; i <= cap; i++) {
+    const a = (i / cap) * Math.PI / 2;
+    pts.push(new THREE.Vector2(Math.max(0.0006, Math.cos(a) * rTop), Math.sin(a) * rTop));
+  }
+  const g = new THREE.LatheGeometry(pts, seg);
+  g.computeVertexNormals();
+  return g;
+}
 function addLimb(gb, col, len, rTop, rBot, zScale = 1, folds = 0) {
-  const g = cylGeo(rTop, rBot, len, 12, folds);
+  const g = limbGeo(rTop, rBot, len, 16, folds);
   gb.add(g, M(0, 0, 0, 1, 1, zScale), col);
   g.dispose();
-  // 関節の玉
-  gb.add(GEO.sph, M(0, 0, 0, rTop * 1.02, rTop * 0.98, rTop * 1.02 * zScale), col);
 }
 
 // ---------- 頭部（顎の細り・鼻・顎先・耳） ----------
@@ -416,7 +436,7 @@ export class Human {
     if (lod === 1) this.lod1.push(m);
     const olMat = outline > 0 ? OUTLINE[mat.userData.outline] : null;
     if (olMat) {
-      const og = inflateGeometry(geo, outline);
+      const og = inflateGeometry(geo, outline * 0.4);   // 輪郭線は細く
       const om = new THREE.Mesh(og, olMat);
       om.castShadow = false; om.receiveShadow = false;
       om.userData.isOutline = true;
@@ -572,9 +592,9 @@ export class Human {
 
       J['wrist' + side] = this._joint(J['elbow' + side], 0, -foreLen, 0);
       const gh = handGeo(glove, glove, true, accent);
-      this._mesh(gh, MAT.cloth, J['wrist' + side], 0, true, 0.007);
+      this._mesh(gh, MAT.leather, J['wrist' + side], 0, true, 0.007);
       const gm = mittenGeo(glove);
-      const mitt = this._mesh(gm, MAT.cloth, J['wrist' + side], 1, true, 0);
+      const mitt = this._mesh(gm, MAT.leather, J['wrist' + side], 1, true, 0);
       if (mitt) mitt.userData.mitt = true;
     }
 
@@ -602,19 +622,23 @@ export class Human {
       // すね当て
       gbS.add(GEO.box, M(0, -0.16, 0.046, 0.062, 0.19, 0.025, 0.05, 0, 0), accent);
       gbS.add(GEO.box, M(0, -0.16, 0.06, 0.012, 0.15, 0.008, 0.05, 0, 0), glow);
-      // ブーツ上部
-      gbS.add(GEO.cyl, M(0, -shinLen + 0.085, 0, 0.046 * build, 0.17, 0.05 * build), boot);
-      gbS.add(GEO.cyl, M(0, -shinLen + 0.172, 0, 0.047 * build, 0.018, 0.051 * build), accent);
       this._mesh(gbS, MAT.cloth, J['shin' + side], -1, false, 0.012);
+      // ブーツの筒（革の質感）とトップの縁
+      const gbBS = new GeoBuilder();
+      const bootH = 0.19;
+      const bg = limbGeo(0.049 * build, 0.044 * build, bootH, 14, 0.02);
+      gbBS.add(bg, M(0, -shinLen + 0.01 + bootH, 0, 1, 1, 1.06), boot); bg.dispose();
+      gbBS.add(GEO.cyl, M(0, -shinLen + 0.19, 0, 0.05 * build, 0.03, 0.053 * build), accent);
+      this._mesh(gbBS, MAT.leather, J['shin' + side], -1, false, 0.009);
 
       J['ankle' + side] = this._joint(J['shin' + side], 0, -shinLen, 0);
       const gbF = new GeoBuilder();
       gbF.add(GEO.sph, M(0, -0.045, 0.0, 0.05, 0.05, 0.055), boot);
-      gbF.add(GEO.box, M(0, -0.055, 0.045, 0.086, 0.07, 0.19), boot);
-      gbF.add(GEO.sph, M(0, -0.055, 0.135, 0.042, 0.035, 0.04), boot);
-      gbF.add(GEO.box, M(0, -0.088, 0.05, 0.09, 0.016, 0.2), new THREE.Color(0x08090c));
+      gbF.add(GEO.sph, M(0, -0.052, 0.05, 0.05, 0.042, 0.105), boot);
+      gbF.add(GEO.sph, M(0, -0.055, 0.135, 0.046, 0.038, 0.05), boot);
+      gbF.add(GEO.box, M(0, -0.086, 0.05, 0.088, 0.022, 0.2), new THREE.Color(0x0a0b0e));
       gbF.add(GEO.box, M(0, -0.032, 0.1, 0.064, 0.012, 0.06), accent);
-      this._mesh(gbF, MAT.cloth, J['ankle' + side], -1, true, 0.011);
+      this._mesh(gbF, MAT.leather, J['ankle' + side], -1, true, 0.009);
     }
 
     // ---- 武器マウント（モデル空間。両手はIKでここへ寄せる） ----
@@ -697,7 +721,13 @@ export class Human {
     const moveK = clamp(sp / 3.6, 0, 1);
     const amp = moveK * (0.55 + 0.45 * runK);
     const t = st.time || 0;
-    if (st.onGround && sp > 0.3) this._gait += dt * (2.2 + sp * 1.05);
+    // 1周期あたりの歩幅から角速度を決め、接地中の足が地面とずれにくくする（足滑り低減）
+    if (st.onGround && sp > 0.3) {
+      const thighAmpEst = Math.max(0.22, 0.9 * amp * (1 - clamp(st.crouch || 0, 0, 1) * 0.55));
+      const stride = 4 * 0.82 * Math.sin(thighAmpEst) + 0.35 * runK;
+      const cadence = clamp((Math.PI * 2 * sp) / Math.max(0.85, stride), 3.0, 18.5);
+      this._gait += dt * cadence;
+    }
     const s1 = Math.sin(this._gait), c1 = Math.cos(this._gait), s2 = Math.sin(this._gait * 2);
     this.aimW += (clamp(st.aim || 0, 0, 1) - this.aimW) * (1 - Math.exp(-dt * 13));
     const cr = clamp(st.crouch || 0, 0, 1);
@@ -962,4 +992,44 @@ export class Human {
     J.weapon.visible = false;
   }
 }
+
+// ---------- FPS（一人称）ビューモデル用の腕：袖のしわ・袖口・手袋の指と甲ガード ----------
+// 前腕（袖＋袖口＋前腕ガード）。ローカル z 軸に沿って伸びる（手首が -z 側）。
+export function makeViewForearm(mats) {
+  const g = new THREE.Group();
+  const gbS = new GeoBuilder(), gbA = new GeoBuilder();
+  const white = new THREE.Color(1, 1, 1);
+  const fore = limbGeo(0.05, 0.038, 0.30, 16, 0.035);
+  gbS.add(fore, M(0, 0, -0.16, 1, 1, 0.92, -Math.PI / 2, 0, 0), white);
+  fore.dispose();
+  // 袖口（アクセント色のリング）と前腕の装甲プレート
+  gbA.add(GEO.cyl, M(0, 0, -0.155, 0.052, 0.05, 0.048, -Math.PI / 2, 0, 0), white);
+  gbA.add(GEO.box, M(0, 0.048, -0.01, 0.058, 0.018, 0.13, 0.05, 0, 0), white);
+  gbS.add(GEO.cyl, M(0, 0, 0.10, 0.055, 0.03, 0.052, -Math.PI / 2, 0, 0), white);
+  const mk = (gb, mat) => { if (gb.empty) return; const mesh = new THREE.Mesh(gb.build(), mat); mesh.castShadow = false; mesh.receiveShadow = false; mesh.frustumCulled = false; g.add(mesh); };
+  mk(gbS, mats.suit); mk(gbA, mats.accent);
+  return g;
+}
+
+// 手袋の手（手のひら・甲のガード・握り込んだ指・親指）。ローカル -z が指先。
+export function makeViewHand(side, mats) {
+  const g = new THREE.Group();
+  const gbG = new GeoBuilder(), gbA = new GeoBuilder();
+  const white = new THREE.Color(1, 1, 1);
+  const s = side === 'R' ? -1 : 1;
+  gbG.add(GEO.cyl, M(0, 0, 0.055, 0.044, 0.075, 0.042, -Math.PI / 2, 0, 0), white);   // 手袋の袖
+  gbG.add(GEO.sph, M(0, 0.002, 0.0, 0.05, 0.054, 0.062), white);                         // 手のひら
+  gbA.add(GEO.box, M(0, 0.05, -0.005, 0.05, 0.014, 0.06, 0.12, 0, 0), white);            // 甲のガード
+  const fingers = [-0.032, -0.011, 0.011, 0.032];
+  for (let i = 0; i < 4; i++) {
+    const fx = fingers[i] * (side === 'R' ? 1 : -1);
+    gbG.add(GEO.box, M(fx, 0.004, -0.062, 0.017, 0.021, 0.055, 0.45, 0, 0), white);
+    gbG.add(GEO.box, M(fx, -0.04, -0.092, 0.016, 0.02, 0.048, 1.3, 0, 0), white);
+  }
+  gbG.add(GEO.box, M(s * 0.05, -0.028, -0.02, 0.02, 0.05, 0.024, 0.65, 0, s * -0.55), white);
+  const mk = (gb, mat) => { if (gb.empty) return; const mesh = new THREE.Mesh(gb.build(), mat); mesh.castShadow = false; mesh.receiveShadow = false; mesh.frustumCulled = false; g.add(mesh); };
+  mk(gbG, mats.glove); mk(gbA, mats.accent);
+  return g;
+}
+
 Human.outlineDefault = true;

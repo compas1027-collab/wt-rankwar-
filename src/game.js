@@ -7,7 +7,7 @@ import { Actor, makeWeaponModel } from './actor.js';
 import { WeaponSystem } from './weapons.js';
 import { AIController } from './ai.js';
 import { PostFX } from './postfx.js';
-import { createAnimeToonMaterial, TOON_GRAD_CLOTH } from './human.js';
+import { makeViewForearm, makeViewHand } from './human.js';
 import { loadAllAssets, setAssetsAnisotropy } from './assets.js';
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
@@ -222,29 +222,25 @@ export class Game {
     this.vmRoot.name = 'fps-viewmodel';
     this.vmRoot.visible = false;
     cam.add(this.vmRoot);
-    // 一人称の腕もキャラと同じトゥーン調に（影・リムライトを合わせる）
-    this.vmSuitMat = createAnimeToonMaterial({ color: 0xe9eef7, gradientMap: TOON_GRAD_CLOTH, key: 'vm-suit', rim: 0.45, rimColor: 0xcfe6ff, shadowTint: [0.78, 0.84, 1.12], shadow: 0.55 });
-    this.vmAccentMat = createAnimeToonMaterial({ color: 0x2f6dff, gradientMap: TOON_GRAD_CLOTH, key: 'vm-accent', rim: 0.4, rimColor: 0x9fc8ff, shadowTint: [0.72, 0.8, 1.2], shadow: 0.55 });
-    const gloveMat = createAnimeToonMaterial({ color: 0x22262f, gradientMap: TOON_GRAD_CLOTH, key: 'vm-glove', rim: 0.4, rimColor: 0xa8c8ff, shadowTint: [0.78, 0.84, 1.15], shadow: 0.55 });
+    // 一人称の腕もキャラと同じ PBR マテリアル（袖・アクセント・手袋）で、背景と同じ光を受ける
+    this.vmSuitMat = new THREE.MeshStandardMaterial({ color: 0xe9eef7, roughness: 0.84, metalness: 0.0, envMapIntensity: 0.55 });
+    this.vmAccentMat = new THREE.MeshStandardMaterial({ color: 0x2f6dff, roughness: 0.6, metalness: 0.1, envMapIntensity: 0.6 });
+    const gloveMat = new THREE.MeshStandardMaterial({ color: 0x22262f, roughness: 0.5, metalness: 0.08, envMapIntensity: 0.6 });
     this.vmWeapon = new THREE.Group();
     this.vmWeapon.position.set(0.23, -0.215, -0.46);
     this.vmRoot.add(this.vmWeapon);
-    // 右腕（袖〜グローブ）
-    const armGeo = new THREE.BoxGeometry(0.065, 0.065, 0.34);
-    const armR = new THREE.Mesh(armGeo, this.vmSuitMat);
-    armR.position.set(0.315, -0.335, -0.30); armR.rotation.set(-0.50, 0.28, 0.38);
-    const cuffR = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.075, 0.06), this.vmAccentMat);
-    cuffR.position.set(0.275, -0.29, -0.41); cuffR.rotation.set(-0.50, 0.24, 0.40);
-    const gloveR = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.07, 0.13), gloveMat);
-    gloveR.position.set(0.25, -0.255, -0.47); gloveR.rotation.set(-0.22, 0.04, 0.22);
-    // 左腕（フォアグリップ）
-    const armGeo2 = new THREE.BoxGeometry(0.06, 0.06, 0.30);
-    const armL = new THREE.Mesh(armGeo2, this.vmSuitMat);
-    armL.position.set(0.10, -0.36, -0.42); armL.rotation.set(-0.72, -0.5, -0.38);
-    const gloveL = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.065, 0.11), gloveMat);
-    gloveL.position.set(0.155, -0.275, -0.60); gloveL.rotation.set(-0.25, 0.22, -0.3);
+    const vmMats = { suit: this.vmSuitMat, accent: this.vmAccentMat, glove: gloveMat };
+    // 右腕（グリップを握る）と左腕（フォアグリップを添える）。前腕と手袋を別々に配置する。
     this.vmArmR = new THREE.Group(); this.vmArmL = new THREE.Group();
-    this.vmArmR.add(armR, cuffR, gloveR); this.vmArmL.add(armL, gloveL);
+    const place = (obj, p, r) => { obj.position.set(p[0], p[1], p[2]); obj.rotation.set(r[0], r[1], r[2]); return obj; };
+    this.vmArmR.add(
+      place(makeViewForearm(vmMats), [0.38, -0.415, -0.22], [-0.50, 0.28, 0.38]),
+      place(makeViewHand('R', vmMats), [0.25, -0.255, -0.47], [-0.22, 0.04, 0.22]),
+    );
+    this.vmArmL.add(
+      place(makeViewForearm(vmMats), [0.14, -0.44, -0.36], [-0.72, -0.5, -0.38]),
+      place(makeViewHand('L', vmMats), [0.155, -0.275, -0.60], [-0.25, 0.22, -0.3]),
+    );
     // 手首のトリオン発光リング（視界の邪魔をしない小さな輪）
     this.vmRingMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1.4, 2.4), transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
     const ringR = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.007, 5, 16), this.vmRingMat);
