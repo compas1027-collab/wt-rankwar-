@@ -296,6 +296,10 @@ select { font-family: inherit; font-size: 13px; color: #e8f1ff; background: #162
 #bReload { right: calc(22px + var(--sr)); bottom: calc(210px + var(--sb)); width: 54px; height: 54px; border-color: rgba(255, 220, 140, 0.6); }
 #bViewTouch { right: calc(212px + var(--sr)); bottom: calc(160px + var(--sb)); width: 54px; height: 54px; border-color: rgba(255, 190, 110, 0.75); }
 #bViewTouch.on { border-color: #ffb84d; box-shadow: 0 0 12px rgba(255, 170, 60, 0.6); color: #ffe2a8; }
+/* エイム（タップでON/OFF）。近接武器では .hide で非表示 */
+#bAim { right: calc(212px + var(--sr)); bottom: calc(220px + var(--sb)); width: 54px; height: 54px; border-color: rgba(120, 220, 255, 0.8); font-size: 11px; }
+#bAim.hide { display: none; }
+#bAim.on { border-color: #ffdd33; box-shadow: 0 0 12px rgba(255, 221, 51, 0.65); color: #fff6c8; background: radial-gradient(circle, rgba(255, 221, 51, 0.35), rgba(40, 60, 80, 0.6)); }
 body:not(.touch) #bViewTouch { display: none; }
 body.touch #bView { display: none; }
 
@@ -310,7 +314,7 @@ body.touch #bView { display: none; }
 @media (max-width: 900px) {
   #stageTag { display: none; }
 }
-@media (max-height: 420px) {
+@media (max-height: 460px) {
   #teamList { width: 140px; } .tl { font-size: 9.5px; padding: 1px 5px 2px; }
   #minimap { width: 118px; height: 118px; }
   #topBtns, #fps { right: calc(136px + var(--sr)); }
@@ -325,10 +329,15 @@ body.touch #bView { display: none; }
   .title-wrap .mbtn { padding: 7px 16px; font-size: 13px; min-width: 210px; }
   .title-wrap .note { display: none; }
   #killfeed { top: calc(132px + var(--st)); }
-  #bViewTouch { right: calc(212px + var(--sr)); bottom: calc(158px + var(--sb)); width: 50px; height: 50px; }
+  #bViewTouch { right: calc(212px + var(--sr)); bottom: calc(204px + var(--sb)); width: 50px; height: 50px; }
+  #bAim { right: calc(212px + var(--sr)); bottom: calc(146px + var(--sb)); width: 54px; height: 54px; }
+  #bCrouch { bottom: calc(88px + var(--sb)); }
+  /* リロードはミニマップの下に固定（高さ375でも重ならない） */
+  #bReload { top: calc(130px + var(--st)); bottom: auto; }
   #bailoutFeed { top: calc(126px + var(--st)); width: 200px; }
   .bnote { font-size: 10.5px; padding: 2px 6px; }
-  #cmdPad { bottom: calc(206px + var(--sb)); }
+  /* 指示パッドはダッシュボタンのすぐ上に置き、チーム一覧（最上段〜約124px）と重ねない */
+  #cmdPad { bottom: calc(180px + var(--sb)); }
   .cbtn { width: 44px; height: 34px; }
   .btn.big { width: 84px; height: 84px; }
   #bShield { bottom: calc(122px + var(--sb)); }
@@ -340,4 +349,8 @@ body.touch #bView { display: none; }
   .mbtn { padding: 9px 18px; font-size: 14px; }
   h1 { font-size: 34px; } .lead { margin-bottom: 10px; }
   .member { padding: 3px 0; } .mdesc { display: none; }
+}
+/* 横幅が狭い端末（667px等）：中央下のステータスを左へ寄せて右のボタン群と重ねない */
+@media (max-width: 720px) and (orientation: landscape) {
+  #status { left: 40%; width: 200px; }
 }

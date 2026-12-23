@@ -36,7 +36,8 @@ export const QUALITY = {
   mid: { prCap: 1.5, renderScale: 0.9, shadow: 1024, shadowFov: 42, samples: 2, post: true, bloom: 0.62, bloomThreshold: 0.67, bloomKnee: 0.28, sat: 1.13, contrast: 1.06, vignette: 0.4, grain: 0.008, shadowEvery: 2, lodFar: 45, lodMid: 16, pLight: 3, outline: true },
   low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.3, bloomThreshold: 0.68, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.34, grain: 0.0, shadowEvery: 3, lodFar: 38, lodMid: 12, pLight: 0, outline: true },
   // スマホ向け：影を落とし、解像度を下げても操作感は維持（トゥーンはそのまま・輪郭線は省略）
-  mobile: { prCap: 1.0, renderScale: 0.7, shadow: 512, shadowFov: 34, samples: 0, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 32, lodMid: 12, pLight: 0, outline: false },
+  // renderScale は 1.0 基準（0.7 は粗く見えるため 2026-12 に 1.0 へ変更）
+  mobile: { prCap: 1.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 0, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 32, lodMid: 12, pLight: 0, outline: false },
   off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, bloomThreshold: 0.7, bloomKnee: 0.3, sat: 1.08, contrast: 1.04, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 10, pLight: 0, outline: false },
 };
 export const QUALITY_ORDER = ['high', 'mid', 'low', 'mobile', 'off'];
@@ -541,8 +542,9 @@ export class Game {
 
   bailout(victim, killer) {
     if (victim.dead) return;
+    if (victim.isPlayer) this.clearAimToggle();
     victim.dead = true; victim.stats.deaths++;
-    victim.shieldOn = false; victim.bagworm = false;
+    victim.shieldOn = false; victim.bagworm = false; victim.ads = false;
     if (victim.chameleon) { victim.chameleon = false; victim.setChameleonVisual(false); }
     if (!killer && victim.lastAttacker && this.time - victim.lastHitT < 8) killer = victim.lastAttacker;
     if (killer && killer.team !== victim.team) { killer.stats.kills++; this.score[killer.team] += RULES.killPoint; }
@@ -794,9 +796,10 @@ export class Game {
       }
     }
     this.camPitch = Math.max(-1.25, Math.min(1.02, this.camPitch));
-    // しゃがみ・エイム
+    // しゃがみ・エイム（タッチのエイムボタン aimToggle も含む。近接武器では無効）
     p.crouch = I.crouch;
-    p.ads = I.aim && p.weapon.kind !== 'melee' && !p.shieldOn;
+    if (p.weapon.kind === 'melee' && I.aimToggle) I.aimToggle = false;
+    p.ads = (I.aim || I.aimToggle) && p.weapon.kind !== 'melee' && !p.shieldOn;
     // 移動（加速・減速つき）
     const fx = -Math.sin(this.camYaw), fz = -Math.cos(this.camYaw);
     const rx = Math.cos(this.camYaw), rz = -Math.sin(this.camYaw);
@@ -852,6 +855,9 @@ export class Game {
     if (inp.attack || inp.shield || p.ads || lt) p.anim.aimT = Math.max(p.anim.aimT, 0.6);
   }
 
+  // タッチのエイム（ADS）トグルを解除する（武器切替・ベイルアウト・ポーズ時）
+  clearAimToggle() { const I = this.ui && this.ui.input; if (I && I.aimToggle) I.aimToggle = false; }
+
   // 武器を初めて持つときだけ満タンにする（2回目以降は残弾を引き継ぐ）
   _takeWeaponAmmo(p, key) {
     if (p.mag[key] === undefined) p.mag[key] = WEAPONS[key].mag || 0;
@@ -870,6 +876,7 @@ export class Game {
     else if (p.loadout.sub === key) p.slot = 'sub';
     else if (p.slot === 'main') { p.loadout.sub = key; this._takeWeaponAmmo(p, key); p.slot = 'sub'; }
     else { p.loadout.main = key; this._takeWeaponAmmo(p, key); p.slot = 'main'; }
+    this.clearAimToggle();
     p.reloadT = 0;
     audio.play('swap');
     this.ui.flash(`${WEAPONS[key].name}${p.slot === 'main' ? '（MAIN）' : '（SUB）'}`);
@@ -891,6 +898,7 @@ export class Game {
     if (p.loadout[other] === key) p.loadout[other] = cur;   // 同じ武器が両枠に残らないよう入れ替え
     p.loadout[slot] = key;
     this._takeWeaponAmmo(p, key);
+    this.clearAimToggle();
     p.reloadT = 0; p._shownWeapon = null; p._equipVisual();
     audio.play('swap');
     this.ui.flash(`${WEAPONS[key].name}（${slot === 'main' ? 'MAIN' : 'SUB'}）`);
@@ -918,7 +926,7 @@ export class Game {
     }
     if (a.bagworm) { a.trion -= OPTIONS.bagworm.drain * dt; if (a.trion <= 0) this.toggleBagworm(a, false); }
     if (a.chameleon) { a.trion -= OPTIONS.chameleon.drain * dt; if (a.trion <= 0) this.toggleChameleon(a, false); }
-    if (inp.swap) { a.slot = a.slot === 'main' ? 'sub' : 'main'; inp.swap = false; a.reloadT = 0; if (a.isPlayer) audio.play('swap'); }
+    if (inp.swap) { a.slot = a.slot === 'main' ? 'sub' : 'main'; inp.swap = false; a.reloadT = 0; if (a.isPlayer) { this.clearAimToggle(); audio.play('swap'); } }
     const want = inp.shield && a.trion > 1 && a.shieldOffT >= 0 && (a.shieldOn || a.shieldHP > 8);
     if (want && !a.shieldOn) audio.play('shieldOn', a.pos);
     if (want && a.chameleon) this.toggleChameleon(a, false);   // シールド展開で光学迷彩は解除

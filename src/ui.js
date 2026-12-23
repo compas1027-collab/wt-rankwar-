@@ -31,7 +31,7 @@ export class UI {
     if (this.isTouch && !saved.quality) this.settings.quality = 'mobile';
     this.input = {
       moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false,
-      attack: false, aim: false, shield: false, walk: false, crouch: false,
+      attack: false, aim: false, aimToggle: false, shield: false, walk: false, crouch: false,
       // attackLatch: 連打・コマ落ち時でも1発は必ず出るように押下を保持する
       attackLatch: false, aimLatch: false,
       jumpPressed: false, dashPressed: false, lockPressed: false, swapPressed: false, optPressed: false,
@@ -373,12 +373,13 @@ export class UI {
 
   resetInput() {
     Object.assign(this.input, {
-      moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false, attack: false, aim: false, shield: false,
+      moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false, attack: false, aim: false, aimToggle: false, shield: false,
       walk: false, crouch: false, attackLatch: false, aimLatch: false,
       jumpPressed: false, dashPressed: false, lockPressed: false,
       swapPressed: false, optPressed: false, reloadPressed: false, weaponPressed: null, commandPressed: null, viewPressed: false,
     });
     this.keys.clear();
+    if (this.game && this.game.player) this.game.player.ads = false;
     // タッチの保持状態（スティックの指・押しっぱなしの指）も必ず解放する。
     // ここを残すとポーズや画面遷移のあと「スティックが二度と効かない」固着になる。
     if (this._resetTouch) this._resetTouch();
@@ -692,6 +693,17 @@ export class UI {
     press('bReload', 'reloadPressed');
     press('bDash', 'dashPressed');
     press('bViewTouch', 'viewPressed');
+    // エイム（ADS）はタップで ON/OFF。近接武器では無効（updateHUD で非表示）
+    const aimBtn = $('bAim');
+    if (aimBtn) aimBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation(); audio.unlock();
+      const p = this.game ? this.game.player : null;
+      if (p && p.weapon.kind === 'melee') { I.aimToggle = false; return; }
+      I.aimToggle = !I.aimToggle;
+      aimBtn.classList.toggle('on', I.aimToggle);
+      aimBtn.classList.add('down');
+      clearTimeout(aimBtn._t); aimBtn._t = setTimeout(() => aimBtn.classList.remove('down'), 130);
+    });
 
     // ---- 要素に届かなかった move / up / cancel を window 側で拾う ----
     // （内部では pointerId を照合するので、要素側と二重に適用されることはない）
@@ -1029,6 +1041,11 @@ export class UI {
       this._set('bOpt', 'class', 'btn' + (p.optCd > 0 && op.key !== 'bagworm' && op.key !== 'chameleon' ? ' cd' : '') + (optActive ? ' on' : ''));
       this._set('bLock', 'class', 'btn' + (p.lockTarget ? ' on' : ''));
       this._set('bCrouch', 'class', 'btn' + (p.crouch ? ' on' : ''));
+      // エイムボタン：近接武器では隠す。タップでON/OFF
+      const meleeNow = p.weapon.kind === 'melee';
+      if (meleeNow && this.input.aimToggle) this.input.aimToggle = false;
+      this._set('bAim', 'class', 'btn' + (this.input.aimToggle || this.input.aim ? ' on' : '') + (meleeNow ? ' hide' : ''));
+      this._set('bAimLabel', 'text', (this.input.aimToggle || this.input.aim) ? 'ON' : 'OFF');
       this._set('crosshair', 'class', (p.weapon.kind === 'melee' ? 'melee' : p.weapon.kind === 'sniper' ? 'sniper' : '') + (p.ads ? ' ads' : ''));
       // 弾薬
       const w = p.weapon;

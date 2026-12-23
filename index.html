@@ -81,6 +81,7 @@
   <div id="stickZone"><div id="stickBase"><div id="stickKnob"></div></div><div class="hint">移動</div></div>
   <div id="controls">
     <button id="bAttack" class="btn big"><span id="bAttackLabel">射撃</span></button>
+    <button id="bAim" class="btn"><span class="sm">AIM</span><span id="bAimLabel">OFF</span></button>
     <button id="bShield" class="btn"><span>シールド</span></button>
     <button id="bJump" class="btn"><span>ジャンプ</span></button>
     <button id="bLock" class="btn"><span>LOCK</span></button>
@@ -185,7 +186,7 @@
         <tr><th>F / マウスサイド</th><td>シールド</td></tr>
         <tr><th>Space</th><td>ジャンプ</td></tr>
         <tr><th>Shift</th><td>ダッシュ（瞬発）</td></tr>
-        <tr><th>C</th><td>しゃがみ（押している間）</td></tr>
+        <tr><th>C</th><td>しゃがみ（押すたびに切替。タッチのCROUCHは押している間）</td></tr>
         <tr><th>T</th><td>視点切替（TPS三人称 ⇄ FPS一人称）</td></tr>
         <tr><th>R</th><td>リロード</td></tr>
         <tr><th>1 〜 0</th><td>練習モード：全武器から選択（一覧の先頭10種）</td></tr>
@@ -197,7 +198,7 @@
         <tr><th>Esc</th><td>ポーズ（この画面）</td></tr>
         <tr><th>M</th><td>ミュート切替</td></tr>
       </table>
-      <p class="hintline">タッチ端末では画面のスティック／ボタンで同じ操作ができます。画面の何もない所をトンと叩いても射撃できます。左下の「集合／突撃／援護」で味方AIに指示できます。</p>
+      <p class="hintline">タッチ端末では画面のスティック／ボタンで同じ操作ができます。画面の何もない所をトンと叩いても射撃できます。右上の「AIM」でエイム（タップでON/OFF、狙撃銃はズーム、近接武器では非表示）、CROUCHは押している間しゃがみ。左下の「集合／突撃／援護」で味方AIに指示できます。</p>
       <label class="srow" id="sTouchScaleRow">タッチボタンの大きさ <input id="sTouch" type="range" min="0.8" max="1.4" step="0.05" value="1"><span id="sTouchVal">1.00</span></label>
     </div>
 
