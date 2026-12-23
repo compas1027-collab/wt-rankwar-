@@ -466,54 +466,8 @@ function drawGroundOverlay(g, S, withPaving) {
     g.fillRect(P(cx - 15), P(cz - 15) + 0.3 * scale, 30 * scale, 0.18 * scale);
     g.fillRect(P(cx - 15) + 0.3 * scale, P(cz - 15), 0.18 * scale, 30 * scale);
   }
-  // 車線（破線＋停止線）
-  g.setLineDash([3 * scale, 3 * scale]); g.lineWidth = 0.16 * scale; g.strokeStyle = 'rgba(236,236,222,0.72)';
-  for (const r of ROADS) {
-    g.beginPath(); g.moveTo(P(-108), P(r)); g.lineTo(P(108), P(r)); g.stroke();
-    g.beginPath(); g.moveTo(P(r), P(-108)); g.lineTo(P(r), P(108)); g.stroke();
-  }
-  g.setLineDash([]);
-  // 横断歩道（白線のはがれ表現）
-  for (const rx of ROADS) for (const rz of ROADS) {
-    for (let k = -4; k <= 4; k += 1) {
-      g.fillStyle = `rgba(234,234,224,${0.72 + rnd() * 0.16})`;
-      g.fillRect(P(rx + k - 0.25), P(rz - 7.5), 0.5 * scale, 2 * scale);
-      g.fillRect(P(rx + k - 0.25), P(rz + 5.5), 0.5 * scale, 2 * scale);
-      g.fillRect(P(rx - 7.5), P(rz + k - 0.25), 2 * scale, 0.5 * scale);
-      g.fillRect(P(rx + 5.5), P(rz + k - 0.25), 2 * scale, 0.5 * scale);
-    }
-    // 停止線
-    g.fillStyle = 'rgba(232,232,220,0.65)';
-    g.fillRect(P(rx - 4.5), P(rz - 8.1), 9 * scale, 0.35 * scale);
-    g.fillRect(P(rx + 5.2), P(rz - 4.5), 0.35 * scale, 9 * scale);
-    // マンホール（塗り）
-    for (let mh = 0; mh < 2; mh++) {
-      const mx = rx + (rnd() - 0.5) * 5, mz = rz + (rnd() - 0.5) * 5;
-      g.fillStyle = '#2e3033'; g.beginPath(); g.arc(P(mx), P(mz), 0.38 * scale, 0, 7); g.fill();
-      g.strokeStyle = '#55585c'; g.lineWidth = 1.2; g.beginPath(); g.arc(P(mx), P(mz), 0.38 * scale, 0, 7); g.stroke();
-      g.strokeStyle = 'rgba(80,84,88,0.7)'; g.beginPath(); g.arc(P(mx), P(mz), 0.24 * scale, 0, 7); g.stroke();
-    }
-  }
-  // 側溝（車道の両端）と排水桝のグレーチング
-  for (const r of ROADS) {
-    for (const sgn of [-1, 1]) {
-      const off = r + sgn * 4.72;
-      g.fillStyle = 'rgba(30,32,36,0.9)';
-      g.fillRect(P(-108), P(off) - 0.22 * scale, 216 * scale, 0.44 * scale);
-      g.fillRect(P(off) - 0.22 * scale, P(-108), 0.44 * scale, 216 * scale);
-      for (let a = -102; a < 104; a += 12) {
-        if (ROADS.some(rr => Math.abs(a - rr) < 8)) continue;
-        g.fillStyle = 'rgba(120,125,132,0.8)';
-        g.fillRect(P(a), P(off) - 0.15 * scale, 1.2 * scale, 0.3 * scale);
-        g.fillRect(P(off) - 0.15 * scale, P(a), 0.3 * scale, 1.2 * scale);
-        g.fillStyle = 'rgba(20,20,22,0.7)';
-        for (let k = 0; k < 5; k++) {
-          g.fillRect(P(a + k * 0.24), P(off) - 0.14 * scale, 0.09 * scale, 0.28 * scale);
-          g.fillRect(P(off) - 0.14 * scale, P(a + k * 0.24), 0.28 * scale, 0.09 * scale);
-        }
-      }
-    }
-  }
+  // 車線・横断歩道・停止線・側溝・グレーチング・マンホールは drawGroundOverlay から外し、
+  // 路面のすぐ上に置く結合メッシュ（roadMarkingsGeometry：1ドローコール）で描く（_buildRoadMarkings）。
   // 点字ブロック（歩道の縁に黄色い誘導帯）
   for (const r of ROADS) {
     for (const sgn of [-1, 1]) {
@@ -526,21 +480,7 @@ function drawGroundOverlay(g, S, withPaving) {
       }
     }
   }
-  // 車道上のマンホール（区間ごとに追加）
-  for (const r of ROADS) {
-    for (let a = -92; a <= 92; a += 23) {
-      if (ROADS.some(rr => Math.abs(a - rr) < 10)) continue;
-      for (const horiz of [true, false]) {
-        if (rnd() < 0.35) continue;
-        const mx = horiz ? a + (rnd() - 0.5) * 4 : r + (rnd() < 0.5 ? -2.3 : 2.3);
-        const mz = horiz ? r + (rnd() < 0.5 ? -2.3 : 2.3) : a + (rnd() - 0.5) * 4;
-        g.fillStyle = '#303235'; g.beginPath(); g.arc(P(mx), P(mz), 0.36 * scale, 0, 7); g.fill();
-        g.strokeStyle = '#5a5e63'; g.lineWidth = 1.3; g.beginPath(); g.arc(P(mx), P(mz), 0.36 * scale, 0, 7); g.stroke();
-        g.strokeStyle = 'rgba(86,90,95,0.75)'; g.lineWidth = 1;
-        for (let k = -1; k <= 1; k++) { g.beginPath(); g.moveTo(P(mx - 0.22), P(mz + k * 0.12)); g.lineTo(P(mx + 0.22), P(mz + k * 0.12)); g.stroke(); }
-      }
-    }
-  }
+  // 車道上のマンホールは結合メッシュ側（_buildRoadMarkings）で高解像度に描く
   // 広場（石編み＋噴水の同心円）
   g.fillStyle = '#918b80'; g.beginPath(); g.arc(P(0), P(0), 11 * scale, 0, 7); g.fill();
   g.strokeStyle = 'rgba(55,48,40,0.5)'; g.lineWidth = 3;
@@ -570,6 +510,193 @@ function groundFallbackCanvas(overlayCanvas, S) {
   g.restore();
   g.drawImage(overlayCanvas, 0, 0);
   return c;
+}
+
+// ===== 路面標示の結合メッシュ（車線・外側線・横断歩道・停止線・側溝・グレーチング・マンホール） =====
+// 2048pxの1枚絵ではぼやけていた白線類を、路面すぐ上のジオメトリ（1ドローコール）で描く。
+// アトラス1枚（白塗料・コンクリート・グレーチング・高解像度マンホール）を UV で使い分ける。
+const ROAD_MARK_HALF = 108;
+function roadMarkingAtlas() {
+  const S = 1024, c = makeCanvas(S, S), g = c.getContext('2d');
+  const rnd = mulberry32(77);
+  g.clearRect(0, 0, S, S);   // 未使用領域は透明（alphaTest で描かない）
+  // 白塗料（0..512, 0..512）：わずかな摩耗ムラ
+  g.fillStyle = '#f4f4ef'; g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 900; i++) {
+    g.fillStyle = rnd() < 0.5 ? 'rgba(120,120,115,0.10)' : 'rgba(255,255,255,0.12)';
+    g.fillRect(rnd() * 512, rnd() * 512, 2 + rnd() * 10, 2 + rnd() * 6);
+  }
+  // コンクリート（520..760, 8..248）
+  g.fillStyle = '#cfcbc0'; g.fillRect(520, 8, 240, 240);
+  for (let i = 0; i < 500; i++) {
+    g.fillStyle = rnd() < 0.5 ? 'rgba(90,88,80,0.10)' : 'rgba(255,255,250,0.14)';
+    g.fillRect(520 + rnd() * 240, 8 + rnd() * 240, 1 + rnd() * 3, 1 + rnd() * 3);
+  }
+  g.fillStyle = 'rgba(70,68,62,0.30)';
+  for (let y = 8; y < 248; y += 48) g.fillRect(520, y, 240, 2);
+  // グレーチング（776..1016, 8..248）
+  g.fillStyle = '#3a3d42'; g.fillRect(776, 8, 240, 240);
+  g.fillStyle = '#8c9199';
+  for (let x = 776 + 14; x < 1016; x += 26) g.fillRect(x, 8, 10, 240);
+  g.fillRect(776, 8, 240, 14); g.fillRect(776, 234, 240, 14);
+  g.fillRect(776, 8, 10, 240); g.fillRect(1006, 8, 10, 240);
+  // マンホール（520..1016, 264..760）512px：鋳鉄の縁・格子模様
+  {
+    g.fillStyle = '#3c3f44'; g.fillRect(520, 264, 496, 496);
+    const cx = 768, cy = 512, r = 248;
+    g.save();
+    g.beginPath(); g.arc(cx, cy, r, 0, 7); g.clip();
+    g.fillStyle = '#565a60'; g.fillRect(520, 264, 496, 496);
+    g.strokeStyle = '#2e3136'; g.lineWidth = 26; g.beginPath(); g.arc(cx, cy, r - 16, 0, 7); g.stroke();
+    g.strokeStyle = '#7b8088'; g.lineWidth = 6; g.beginPath(); g.arc(cx, cy, r - 38, 0, 7); g.stroke();
+    g.strokeStyle = 'rgba(32,35,40,0.85)'; g.lineWidth = 9;
+    for (let i = 0; i < 24; i++) { const a = i / 24 * 6.283; g.beginPath(); g.moveTo(cx + Math.cos(a) * 70, cy + Math.sin(a) * 70); g.lineTo(cx + Math.cos(a) * (r - 44), cy + Math.sin(a) * (r - 44)); g.stroke(); }
+    for (const rr of [70, 120, 170, 205]) {
+      g.strokeStyle = 'rgba(36,39,44,0.9)'; g.lineWidth = 8; g.beginPath(); g.arc(cx, cy, rr, 0, 7); g.stroke();
+      g.strokeStyle = 'rgba(120,126,134,0.5)'; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, rr + 7, 0, 7); g.stroke();
+    }
+    g.fillStyle = '#6e737b'; g.beginPath(); g.arc(cx, cy, 52, 0, 7); g.fill();
+    g.strokeStyle = '#292c31'; g.lineWidth = 8; g.beginPath(); g.arc(cx, cy, 52, 0, 7); g.stroke();
+    for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * 48, cy + Math.sin(a) * 48); g.stroke(); }
+    g.restore();
+    g.strokeStyle = '#3c3f44'; g.lineWidth = 6; g.beginPath(); g.arc(cx, cy, r - 2, 0, 7); g.stroke();
+  }
+  // 横断歩道の縞（0..512, 520..648）：8.5m 幅に 0.5m 縞×9本。縞の間は透明（1枚の四角形で描く）
+  g.fillStyle = '#f2f2ec';
+  for (let k = 0; k < 9; k++) {
+    const x0 = Math.round((k + 0.0) / 9 * 512) + 2, x1 = Math.round((k + 0.5) / 9 * 512) - 2;
+    g.fillRect(x0, 520, x1 - x0, 128);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+  return t;
+}
+
+function roadMarkingsGeometry() {
+  const pos = [], nor = [], uvs = [], col = [], idx = [];
+  // アトラスの UV 領域（u0, v0, u1, v1）。v0 が下（キャンバスの下側）
+  const V = (px, py) => [px / 1024, 1 - py / 1024];
+  const R = {
+    paint: [8 / 1024, 1 - 504 / 1024, 504 / 1024, 1 - 8 / 1024],
+    concrete: [520 / 1024, 1 - 248 / 1024, 760 / 1024, 1 - 8 / 1024],
+    grate: [776 / 1024, 1 - 248 / 1024, 1016 / 1024, 1 - 8 / 1024],
+    manhole: [520 / 1024, 1 - 760 / 1024, 1016 / 1024, 1 - 264 / 1024],
+    xwalk: [V(4, 520)[0], 1 - 648 / 1024, V(508, 520)[0], 1 - 520 / 1024],     // 縞の並びが u 方向、縞の長さが v 方向
+  };
+  const Y = 0.022;
+  const rnd = mulberry32(4242);
+  // swap=false: パターンの u は x 方向・v は z 方向。swap=true: u は z 方向・v は x 方向
+  const addQuad = (x0, z0, x1, z1, reg, c = 1, swap = false) => {
+    if (x1 < x0) { const t = x0; x0 = x1; x1 = t; }
+    if (z1 < z0) { const t = z0; z0 = z1; z1 = t; }
+    const b = pos.length / 3;
+    pos.push(x0, Y, z1, x1, Y, z1, x1, Y, z0, x0, Y, z0);
+    nor.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    if (!swap) uvs.push(reg[0], reg[1], reg[2], reg[1], reg[2], reg[3], reg[0], reg[3]);
+    else uvs.push(reg[0], reg[1], reg[0], reg[3], reg[2], reg[3], reg[2], reg[1]);
+    col.push(c, c, c, c, c, c, c, c, c, c, c, c);
+    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  };
+  const addDisc = (cx, cz, r, reg, seg = 10, c = 1) => {
+    const b = pos.length / 3;
+    const cu = (reg[0] + reg[2]) / 2, cv = (reg[1] + reg[3]) / 2, ru = (reg[2] - reg[0]) / 2, rv = (reg[3] - reg[1]) / 2;
+    pos.push(cx, Y, cz); nor.push(0, 1, 0); uvs.push(cu, cv); col.push(c, c, c);
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2, dx = Math.cos(a), dz = -Math.sin(a);
+      pos.push(cx + dx * r, Y, cz + dz * r); nor.push(0, 1, 0);
+      uvs.push(cu + dx * ru, cv + dz * rv); col.push(c, c, c);
+    }
+    for (let i = 0; i < seg; i++) idx.push(b, b + 1 + i, b + 2 + i);
+  };
+  // 交差点（ROADS の交差部）を中心に半径 m を空けた区間
+  const spans = (m) => {
+    const out = []; let prev = -ROAD_MARK_HALF;
+    for (const rr of ROADS) {
+      if (rr - m > prev + 0.4) out.push([prev, rr - m]);
+      prev = Math.max(prev, rr + m);
+    }
+    if (ROAD_MARK_HALF > prev + 0.4) out.push([prev, ROAD_MARK_HALF]);
+    return out;
+  };
+  const lineSpans = spans(8.5), gutterSpans = spans(7.9);
+  const RH = 4.35;      // 外側線の中心
+  const GW = 0.13;      // 側溝の半幅（細い明るいコンクリート）
+  const GH = 4.75;      // 側溝の中心
+  for (const r of ROADS) {
+    // ===== 横の道（z = r） =====
+    for (const [a, b] of lineSpans) {
+      // 中央の破線（3m塗り・3m空き）
+      for (let s = a + 0.6; s + 3 <= b - 0.2; s += 6) addQuad(s, r - 0.08, s + 3, r + 0.08, R.paint, 0.86 + rnd() * 0.08);
+      // 外側線（車道の両端）
+      addQuad(a, r - RH - 0.075, b, r - RH + 0.075, R.paint, 0.9);
+      addQuad(a, r + RH - 0.075, b, r + RH + 0.075, R.paint, 0.9);
+    }
+    for (const [a, b] of gutterSpans) {
+      for (const sgn of [-1, 1]) {
+        const zc = r + sgn * GH;
+        addQuad(a, zc - GW, b, zc + GW, R.concrete, 1);
+        // 排水桝のグレーチング（区間ごとに1つ）
+        const gm = (a + b) / 2;
+        addQuad(gm - 0.45, zc - 0.11, gm + 0.45, zc + 0.11, R.grate, 1);
+      }
+    }
+    // ===== 縦の道（x = r） =====
+    for (const [a, b] of lineSpans) {
+      for (let s = a + 0.6; s + 3 <= b - 0.2; s += 6) addQuad(r - 0.08, s, r + 0.08, s + 3, R.paint, 0.86 + rnd() * 0.08);
+      addQuad(r - RH - 0.075, a, r - RH + 0.075, b, R.paint, 0.9);
+      addQuad(r + RH - 0.075, a, r + RH + 0.075, b, R.paint, 0.9);
+    }
+    for (const [a, b] of gutterSpans) {
+      for (const sgn of [-1, 1]) {
+        const xc = r + sgn * GH;
+        addQuad(xc - GW, a, xc + GW, b, R.concrete, 1);
+        const gm = (a + b) / 2;
+        addQuad(xc - 0.11, gm - 0.45, xc + 0.11, gm + 0.45, R.grate, 1);
+      }
+    }
+  }
+  // ===== 交差点ごと：横断歩道・停止線（左側通行の進行方向車線側のみ）・マンホール =====
+  for (const rx of ROADS) for (const rz of ROADS) {
+    // 横断歩道：1枚の縞テクスチャを貼った四角形（北・南は縞が x 方向に並ぶ／西・東は z 方向に並ぶ）
+    addQuad(rx - 4.25, rz - 7.5, rx + 4.25, rz - 5.5, R.xwalk, 0.96, false);   // 北側（縦の道を横断）
+    addQuad(rx - 4.25, rz + 5.5, rx + 4.25, rz + 7.5, R.xwalk, 0.96, false);   // 南側
+    addQuad(rx - 7.5, rz - 4.25, rx - 5.5, rz + 4.25, R.xwalk, 0.96, true);    // 西側（横の道を横断）
+    addQuad(rx + 5.5, rz - 4.25, rx + 7.5, rz + 4.25, R.xwalk, 0.96, true);    // 東側
+    // 縦の道 x=rx：北向き（-z）は西側車線 x<rx、南から進入
+    addQuad(rx - 4.3, rz + 7.9, rx - 0.25, rz + 8.3, R.paint, 0.92);
+    // 縦の道：南向き（+z）は東側車線 x>rx、北から進入
+    addQuad(rx + 0.25, rz - 8.3, rx + 4.3, rz - 7.9, R.paint, 0.92);
+    // 横の道 z=rz：東向き（+x）は北側車線 z<rz、西から進入
+    addQuad(rx - 8.3, rz - 4.3, rx - 7.9, rz - 0.25, R.paint, 0.92);
+    // 横の道：西向き（-x）は南側車線 z>rz、東から進入
+    addQuad(rx + 7.9, rz + 0.25, rx + 8.3, rz + 4.3, R.paint, 0.92);
+    // マンホール（交差点内）
+    for (let mh = 0; mh < 2; mh++) {
+      const mx = rx + (rnd() - 0.5) * 5, mz = rz + (rnd() - 0.5) * 5;
+      addDisc(mx, mz, 0.40, R.manhole, 10, 1);
+    }
+  }
+  // 車道上のマンホール（区間ごと）
+  for (const r of ROADS) {
+    for (let a = -92; a <= 92; a += 23) {
+      if (ROADS.some(rr => Math.abs(a - rr) < 10)) continue;
+      for (const horiz of [true, false]) {
+        if (rnd() < 0.35) continue;
+        const mx = horiz ? a + (rnd() - 0.5) * 4 : r + (rnd() < 0.5 ? -2.3 : 2.3);
+        const mz = horiz ? r + (rnd() < 0.5 ? -2.3 : 2.3) : a + (rnd() - 0.5) * 4;
+        addDisc(mx, mz, 0.38, R.manhole, 8, 1);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
 }
 
 // 河川敷の草地（土と芝のまだら）
@@ -1094,6 +1221,8 @@ export class City {
     const overlay = new THREE.Mesh(new THREE.PlaneGeometry(260, 260).rotateX(-Math.PI / 2), this.overlayMat);
     overlay.position.y = 0.015; overlay.receiveShadow = true; overlay.renderOrder = 1; overlay.visible = false;
     s.add(overlay); this.groundOverlay = overlay;
+    // 路面標示（車線・外側線・横断歩道・停止線・側溝・マンホール）は結合メッシュ1つで描く（市街地のみ・河川敷は変更しない）
+    if (this.layout === 'city') this._buildRoadMarkings();
 
     if (this.layout === 'river') this._buildRiverLayout();
     else this._buildCityBlocks();
@@ -1135,6 +1264,24 @@ export class City {
     this._initEscudoPool();
     this.flush();
     this._bindAssets();
+  }
+
+  // 路面標示：車線・外側線・横断歩道・停止線・側溝・グレーチング・マンホールを1つの結合メッシュに
+  // 影は受けるだけ（castShadow=false / receiveShadow=true）、z-fighting 回避にわずかな高さ＋polygonOffset
+  _buildRoadMarkings() {
+    const geo = roadMarkingsGeometry();
+    const mat = new THREE.MeshStandardMaterial({
+      map: roadMarkingAtlas(), vertexColors: true, roughness: 0.82, metalness: 0.0, envMapIntensity: 0.22,
+      alphaTest: 0.35, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    });
+    this.roadMarkMat = mat;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = 'road-markings';
+    mesh.receiveShadow = true; mesh.castShadow = false;
+    mesh.renderOrder = 0;
+    this.scene.add(mesh);
+    this.roadMarkings = mesh;
+    this.roadMarkStats = { triangles: (geo.index ? geo.index.count : 0) / 3, drawCalls: 1 };
   }
 
   // 建物の影を落とすためだけの単純な箱（メイン描画には色も深さも書かない）
@@ -1660,6 +1807,15 @@ export class City {
     if (this.pGlow) {
       const k = night ? 1.7 : dusk ? 0.6 : fog ? 0.45 : 0.3;
       this.pGlow.meshes.forEach((m) => { m.material.color.setScalar(k); });
+    }
+    // 路面標示（MeshStandardMaterial）：環境光になじませ、夜・霧雪で白線だけ浮かないように色を落とす
+    // （fog:true なので霧にも追従する）
+    if (this.roadMarkMat) {
+      const mc = this.roadMarkMat.color;
+      if (night) mc.setRGB(0.46, 0.52, 0.68);
+      else if (fog) mc.setRGB(0.76, 0.79, 0.84);
+      else if (dusk) mc.setRGB(0.88, 0.84, 0.80);
+      else mc.setRGB(0.94, 0.94, 0.93);
     }
   }
 
