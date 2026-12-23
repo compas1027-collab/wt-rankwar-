@@ -18,6 +18,7 @@ const DEFAULTS = {
   volume: 0.7, exposure: 1.0, respawn: false, muted: false, touchScale: 1.0,
   view: 'tps', difficulty: 'normal',
   commentary: true,
+  randomSpawn: true,
   _v: SETTINGS_VERSION,
 };
 
@@ -225,6 +226,7 @@ export class UI {
       $('sExp').value = S.exposure; $('sExpVal').textContent = (+S.exposure).toFixed(2);
       $('sRespawn').checked = S.respawn;
       if ($('sCommentary')) $('sCommentary').checked = S.commentary !== false;
+      if ($('sRandomSpawn')) $('sRandomSpawn').checked = S.randomSpawn !== false;
       if ($('sView')) $('sView').value = this.game ? this.game.viewMode : (S.view || 'tps');
       if ($('sDifficulty')) $('sDifficulty').value = DIFFICULTY[S.difficulty] ? S.difficulty : 'normal';
       if ($('sTouch')) { $('sTouch').value = S.touchScale; $('sTouchVal').textContent = (+S.touchScale).toFixed(2); }
@@ -255,6 +257,7 @@ export class UI {
     on('sExp', 'exposure', e => +e.value, () => this.game.applyQuality(this.settings.quality));
     on('sRespawn', 'respawn', e => e.checked, () => { this.game.ruleOptions.respawn = this.settings.respawn; });
     on('sCommentary', 'commentary', e => e.checked, () => { if (!this.settings.commentary) this.commentary.reset(); });
+    on('sRandomSpawn', 'randomSpawn', e => e.checked);
     on('sTouch', 'touchScale', e => +e.value, () => this._applyTouchScale());
     on('sView', 'view', e => e.value, () => { this.game.setViewMode(this.settings.view); this.syncViewUI(); });
     on('sDifficulty', 'difficulty', e => e.value, () => { this.game.setDifficulty(this.settings.difficulty); this.syncDifficultyUI(); });

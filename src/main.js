@@ -1,7 +1,7 @@
 // ===== 起動・メインループ・テスト用API =====
 import * as THREE from 'three';
 import { UI } from './ui.js';
-import { Game } from './game.js';
+import { Game, getSpawnSets } from './game.js';
 import { WEAPONS, PRESETS, WEAPON_ORDER, clonePreset } from './config.js';
 import { audio } from './audio.js';
 
@@ -151,6 +151,8 @@ function exposeTestAPI(game, ui) {
     setDifficulty(key) { ui.setDifficulty(key); return game.difficulty; },
     enemiesAI() { return game.ais.filter(ai => ai.a.team === 1).map(ai => ({ name: ai.a.name, skill: +ai.skill.toFixed(2), thinkMul: ai.prof.thinkMul, reactMul: ai.prof.reactMul, aimErrMul: ai.prof.aimErrMul, dodgeMul: ai.prof.dodgeMul, coordMul: ai.prof.coordMul, profile: ai.prof.key || null })); },
     setSetting(k, val) { ui.settings[k] = val; if (k === 'quality') game.applyQuality(val); if (k === 'renderScale' || k === 'exposure') game.applyQuality(ui.settings.quality); if (k === 'volume') audio.setVolume(val); if (k === 'respawn') game.ruleOptions.respawn = val; if (k === 'touchScale') ui._applyTouchScale(); return ui.settings[k]; },
+    lastSpawn() { return game.lastSpawn; },
+    spawnSets(layout) { return getSpawnSets(layout || (game.city && game.city.layout === 'river' ? 'river' : 'city')); },
     get settings() { return { ...ui.settings }; },
     teleport(x, z, y) {
       const p = game.player; if (!p) return null;

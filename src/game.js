@@ -75,7 +75,7 @@ export const QUALITY = {
   // renderScale は 1.0 基準（0.7 は粗く見えるため 2026-12 に 1.0 へ変更）
   // treeMidDist/treeFarDist: 木のLOD切替距離（省略時は lodMid/lodFar）。mobile は40万三角形以下に抑えるため近めに切り替える
   // actorShadowLod: 影を落とす最大LOD（0=近距離LOD0のみ、省略時は1）。treeShadow: 'all' | 'near' | 'none'（省略時 all）
-  mobile: { prCap: 2.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 2, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 34, lodMid: 12, pLight: 0, outline: false, ao: 0, actorFarDist: 22, actorShadowProxy: true, treeMidDist: 6, treeFarDist: 26, treeShadow: 'near', propShadow: false },
+  mobile: { prCap: 2.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 2, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 34, lodMid: 8, pLight: 0, outline: false, ao: 0, actorFarDist: 14, actorShadowProxy: true, treeMidDist: 6, treeFarDist: 26, treeShadow: 'near', propShadow: false },
   off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, bloomThreshold: 0.7, bloomKnee: 0.3, sat: 1.08, contrast: 1.04, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 0, pLight: 0, outline: false, ao: 0, treeFar: true },
 };
 export const QUALITY_ORDER = ['high', 'mid', 'low', 'mobile', 'off'];
@@ -84,6 +84,51 @@ export const MOBILE_PR_STEPS = [2.0, 1.5, 1.25];
 
 // レーダー（ミニマップ）の捕捉範囲
 export const RADAR_RANGE = 70;
+
+// ===== 開始位置の組（点対称：チーム1はチーム0の座標を符号反転した位置） =====
+// anchor はチーム0の先頭の位置、yaw はチーム0の向き（チーム1は yaw+π）。
+// 市街地：道路の端（マップ端の交差点付近）で 8組。河川敷：両岸で 4組。
+// いずれも敵チームとは 180m 以上離れる（100m以上の条件を距離で満たす）。
+const SPAWN_SETS = {
+  city: [
+    // 道路の端（4本の道路 x=±20・z=±20 の各両端）で 8組。固定位置（従来）と同程度の道のり（223〜235m）になる組だけを選ぶ
+    { anchor: [-20, -101], yaw: Math.PI },
+    { anchor: [20, -101], yaw: Math.PI },
+    { anchor: [-20, 101], yaw: 0 },
+    { anchor: [20, 101], yaw: 0 },
+    { anchor: [-101, -20], yaw: -Math.PI / 2 },
+    { anchor: [-101, 20], yaw: -Math.PI / 2 },
+    { anchor: [101, -20], yaw: Math.PI / 2 },
+    { anchor: [101, 20], yaw: Math.PI / 2 },
+  ],
+  river: [
+    { anchor: [-20, -90], yaw: Math.PI },
+    { anchor: [20, -90], yaw: Math.PI },
+    { anchor: [-64, -90], yaw: Math.PI },
+    { anchor: [64, -90], yaw: Math.PI },
+  ],
+};
+const SPAWN_FIXED = [[[[-20, -99], [-17, -103], [-23, -103]], [[20, 99], [17, 103], [23, 103]]], Math.PI];
+
+function spawnSetTrio(set) {
+  // 先頭を anchor に、二人目と三人目は後方 3.4m を左右 2.3m に開いて並べる
+  const fx = -Math.sin(set.yaw), fz = -Math.cos(set.yaw);
+  const rx = Math.cos(set.yaw), rz = -Math.sin(set.yaw);
+  const [ax, az] = set.anchor;
+  return [
+    [ax, az],
+    [ax - fx * 3.4 + rx * 2.3, az - fz * 3.4 + rz * 2.3],
+    [ax - fx * 3.4 - rx * 2.3, az - fz * 3.4 - rz * 2.3],
+  ];
+}
+
+export function getSpawnSets(layout) {
+  const sets = SPAWN_SETS[layout] || SPAWN_SETS.city;
+  return sets.map((s, i) => {
+    const trio = spawnSetTrio(s);
+    return { index: i, layout, yaw0: s.yaw, team0: trio, team1: trio.map(([x, z]) => [-x, -z]) };
+  });
+}
 
 export class Game {
   constructor(canvas, ui) {
@@ -142,6 +187,9 @@ export class Game {
     this.hitstop = 0; this.endSlowT = 0;
     this.ruleOptions = { respawn: false };
     this.commentaryState = null; this._contactT = 0;
+    this._lastSpawnIdx = {};      // レイアウトごとの直前の開始位置の組（同じ組を続けて使わない）
+    this._forceSpawnIdx = null;   // 検証用：組を固定したいとき（通常は null）
+    this.lastSpawn = null;
     this.fps = 60; this._fpsAcc = 0; this._fpsN = 0;
     this._acc = 0; this._shadowTick = 0; this._spread = 0;
     this._lastUpd = 0; this._lastRen = 0;
@@ -566,19 +614,39 @@ export class Game {
     this.setup = setup;
     this.allyCommand = null; this.commandTime = 0;
     this.teams = [setup.ally, setup.enemy];
-    const spawn = [[[-20, -99], [-17, -103], [-23, -103]], [[20, 99], [17, 103], [23, 103]]];
+    // ---- 開始位置の組を選ぶ（設定ONでランダム・OFFは従来どおり） ----
+    const S0 = this.ui.settings || {};
+    const layoutKey = this.city.layout === 'river' ? 'river' : 'city';
+    const sets = getSpawnSets(layoutKey);
+    let spawn, yaw0;
+    if (S0.randomSpawn !== false && sets.length) {
+      let idx;
+      if (this._forceSpawnIdx != null) idx = this._forceSpawnIdx % sets.length;
+      else {
+        idx = Math.floor(Math.random() * sets.length);
+        if (sets.length > 1 && idx === this._lastSpawnIdx[layoutKey]) idx = (idx + 1) % sets.length;
+      }
+      this._lastSpawnIdx[layoutKey] = idx;
+      const s = sets[idx];
+      spawn = [s.team0, s.team1]; yaw0 = s.yaw0;
+      this.lastSpawn = { random: true, layout: layoutKey, index: idx, total: sets.length, yaw0, spawn };
+    } else {
+      spawn = SPAWN_FIXED[0]; yaw0 = SPAWN_FIXED[1];
+      this.lastSpawn = { random: false, layout: layoutKey, index: -1, total: 0, yaw0, spawn };
+    }
     for (let team = 0; team < 2; team++) {
       const T = this.teams[team];
       T.members.forEach((m, i) => {
         const a = new Actor(this, { ...m, team, teamInfo: T, isPlayer: team === 0 && i === 0 });
         if (a.human) a.human.setOutlineEnabled(!!this.qcfg.outline);
         const [x, z] = spawn[team][i];
+        const yawT = team === 0 ? yaw0 : yaw0 + Math.PI;
         a.spawnPoint = new THREE.Vector3(x, 0, z);
         a.pos.set(x, 0, z);
         a.prevPos = a.pos.clone();
-        a.yaw = a.aimYaw = team === 0 ? Math.PI : 0;
+        a.yaw = a.aimYaw = yawT;
         a.prevYaw = a.yaw;
-        a.aimPoint.set(x, 1.4, team === 0 ? z + 20 : z - 20);
+        a.aimPoint.set(x - Math.sin(yawT) * 20, 1.4, z - Math.cos(yawT) * 20);
         this.scene.add(a.model);
         this.actors.push(a);
         if (a.isPlayer) {
@@ -602,7 +670,7 @@ export class Game {
     // 解像度の自動段下げ状態は試合ごとにリセット（試合中ロックも解除して新しい試合で測り直す）
     this._prStep = 0; this._prHist.length = 0; this._prCool = 0; this._prTest = null; this._prLocked = false;
     if (this.quality === 'mobile') this.applyQuality(this.quality, true);
-    this.camYaw = Math.PI; this.camPitch = -0.08;
+    this.camYaw = yaw0; this.camPitch = -0.08;
     this.camDist = 3.4; this.camDistCur = 3.4;
     this._vmAds = 0;
     this.spectate = null;
