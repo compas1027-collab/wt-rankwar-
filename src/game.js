@@ -72,10 +72,12 @@ export const QUALITY = {
   low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.3, bloomThreshold: 0.68, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.34, grain: 0.0, shadowEvery: 3, lodFar: 38, lodMid: 13, pLight: 0, outline: false, ao: 0 },
   // スマホ向け：影を落とし、解像度を下げても操作感は維持（トゥーンはそのまま・輪郭線は省略）
   // renderScale は 1.0 基準（0.7 は粗く見えるため 2026-12 に 1.0 へ変更）
-  mobile: { prCap: 1.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 0, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 34, lodMid: 12, pLight: 0, outline: false, ao: 0 },
+  mobile: { prCap: 2.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 2, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 34, lodMid: 12, pLight: 0, outline: false, ao: 0 },
   off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, bloomThreshold: 0.7, bloomKnee: 0.3, sat: 1.08, contrast: 1.04, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 0, pLight: 0, outline: false, ao: 0, treeFar: true },
 };
 export const QUALITY_ORDER = ['high', 'mid', 'low', 'mobile', 'off'];
+// モバイルの実効 pixelRatio 上限：fps が 45 を下回る状態が続くと 2 → 1.5 → 1.25 へ自動で下げる（一時的なスパイクでは下げない）
+export const MOBILE_PR_STEPS = [2.0, 1.5, 1.25];
 
 // レーダー（ミニマップ）の捕捉範囲
 export const RADAR_RANGE = 70;
@@ -140,6 +142,9 @@ export class Game {
     this._acc = 0; this._shadowTick = 0; this._spread = 0;
     this._lastUpd = 0; this._lastRen = 0;
     this._autoQ = { t: 0, frames: 0, cool: 3 };
+    this._prStep = 0;                    // MOBILE_PR_STEPS のインデックス（重いときだけ下がる）
+    this._prHist = [];                   // 0.5秒ごとの fps 履歴（平均で判定する）
+    this._prCool = 0;                    // 段を下げた直後のクールダウン（秒）
     this.applyQuality(this.quality, true);
     this.camera.position.set(-30, 35, -60); this.camera.lookAt(0, 5, 0);
   }
@@ -147,10 +152,13 @@ export class Game {
   // ---------- 画質 ----------
   applyQuality(q, silent = false) {
     if (!QUALITY[q]) q = 'high';
+    // 画質そのものを切り替えたときは、解像度の自動段下げを先頭（2.0）に戻す
+    if (q !== this.quality) { this._prStep = 0; this._prHist.length = 0; this._prCool = 0; }
     this.quality = q;
     const Q = this.qcfg = QUALITY[q];
     const S = this.ui.settings;
-    const dpr = Math.min(window.devicePixelRatio || 1, Q.prCap);
+    const prCapEff = Math.min(Q.prCap, MOBILE_PR_STEPS[this._prStep] || MOBILE_PR_STEPS[0]);
+    const dpr = Math.min(window.devicePixelRatio || 1, prCapEff);
     this.pixelRatio = Math.max(0.4, dpr * (S.renderScale || 1) * Q.renderScale);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.shadowMap.enabled = Q.shadow > 0;
@@ -469,6 +477,8 @@ export class Game {
       sky.night.value = 0; sky.overcast.value = 0.16; sky.dusk.value = 1;
       // 夕方：低い茜色の太陽と紫がかった空、長い影
       setLight(0x97a4e6, 0x4a3a44, 0.78, 0x564860, 0.30, 0xff9d62, 3.4, 0.58, 0xbd8d7c, 0.0028);
+      // 河川敷は遠景のビル群をフォグで霞ませて奥行きを出す（数を減らした分、強めに）
+      if (this.city && this.city.layout === 'river') this.scene.fog.density = 0.0054;
       this.sunDir.set(-0.72, 0.34, -0.5).normalize();
       this.envExposure = 1.05;
     } else {
@@ -1249,6 +1259,7 @@ export class Game {
     if (this._fpsAcc > 0.5) {
       this.fps = this._fpsN / this._fpsAcc; this._fpsAcc = 0; this._fpsN = 0;
       this._autoQuality(dt);
+      this._autoPixelRatio();
     }
     if (this.paused) { if (render) this.post.render(this.scene, this.camera, this.time); return; }
     this.time += dt;
@@ -1299,6 +1310,26 @@ export class Game {
       }
     }
     void dt;
+  }
+
+  // モバイル：fps が 45 を下回る状態が数秒続いたら、実効 pixelRatio 上限を 2 → 1.5 → 1.25 へ下げる。
+  // 0.5秒ごとの fps を 8 区間（4秒）平均し、一時的なスパイク1回では下げない。
+  // 下がったら戻さない（画質設定を選び直したとき・画質が切り替わったときに先頭へ戻る）。
+  _autoPixelRatio() {
+    if (this.quality !== 'mobile') return;
+    if (this.phase !== 'playing' || this.paused) return;
+    const H = this._prHist;
+    H.push(this.fps); if (H.length > 8) H.shift();
+    if (this._prCool > 0) { this._prCool -= 0.5; return; }
+    if (H.length < 8) return;
+    let sum = 0; for (let i = 0; i < H.length; i++) sum += H[i];
+    const avg = sum / H.length;
+    if (avg < 45 && avg > 5 && this._prStep < MOBILE_PR_STEPS.length - 1) {
+      this._prStep++;
+      H.length = 0; this._prCool = 6;
+      this.applyQuality(this.quality, true);
+      this.qualityAutoRes = this._prStep;
+    }
   }
 
   // 試合開始時に、初回発砲・武器切替・斬撃などで起きる生成／シェーダコンパイルのもたつきを先につぶす

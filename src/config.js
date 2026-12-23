@@ -236,26 +236,26 @@ export const PRESETS = {
   hakuyo: {
     key: 'hakuyo', name: '白鷹隊', primary: '#eef2f8', secondary: '#2f6dff', emblem: 'hawk',
     members: [
-      { name: '白鷹 隼人', role: '攻撃手', main: 'kogetsu', sub: 'asteroid', opt: 'grasshopper', look: { skin: 0xdcb18f, hair: 0x1d1a19, hairStyle: 1, height: 1.02, build: 1.06, gender: 'm' } },
-      { name: '青羽 澪', role: '射手', main: 'hound', sub: 'tomahawk', opt: 'spider', look: { skin: 0xf0cfb2, hair: 0x2f3a55, hairStyle: 2, height: 0.985, build: 0.96, gender: 'f' } },
-      { name: '雪村 迅', role: '狙撃手', main: 'eaglet', sub: 'ibis', opt: 'teleporter', look: { skin: 0xe6c0a1, hair: 0x585d66, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
+      { name: '白鷹 隼人', role: '攻撃手', main: 'kogetsu', sub: 'asteroid', opt: 'grasshopper', look: { skin: 0xdcb18f, hair: 0x2a2521, hairStyle: 1, height: 1.02, build: 1.06, gender: 'm' } },
+      { name: '青羽 澪', role: '射手', main: 'hound', sub: 'tomahawk', opt: 'spider', look: { skin: 0xf0cfb2, hair: 0x2f5fa8, hairStyle: 2, height: 0.985, build: 0.96, gender: 'f' } },
+      { name: '雪村 迅', role: '狙撃手', main: 'eaglet', sub: 'ibis', opt: 'teleporter', look: { skin: 0xe6c0a1, hair: 0xb9c4d2, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
     ],
   },
   ninomiya: {
     key: 'ninomiya', name: '二宮隊', primary: '#17171d', secondary: '#9a4dff', emblem: 'star',
     members: [
-      { name: '黒崎 透真', role: '射手', main: 'asteroid', sub: 'hound', opt: 'bagworm', look: { skin: 0xd9ab86, hair: 0x14121a, hairStyle: 1, height: 1.015, build: 1.02, gender: 'm' } },
-      { name: '紫藤 環', role: '攻撃手', main: 'scorpion', sub: 'viper', opt: 'chameleon', look: { skin: 0xeec9ab, hair: 0x3a2233, hairStyle: 2, height: 0.97, build: 0.93, gender: 'f' } },
-      { name: '夜見 蒼', role: '銃手', main: 'lightning', sub: 'raygust', opt: 'escudo', look: { skin: 0xe2b795, hair: 0x232833, hairStyle: 0, height: 1.03, build: 1.04, gender: 'm' } },
+      { name: '黒崎 透真', role: '射手', main: 'asteroid', sub: 'hound', opt: 'bagworm', look: { skin: 0xd9ab86, hair: 0x241f2e, hairStyle: 1, height: 1.015, build: 1.02, gender: 'm' } },
+      { name: '紫藤 環', role: '攻撃手', main: 'scorpion', sub: 'viper', opt: 'chameleon', look: { skin: 0xeec9ab, hair: 0x6a3a86, hairStyle: 2, height: 0.97, build: 0.93, gender: 'f' } },
+      { name: '夜見 蒼', role: '銃手', main: 'lightning', sub: 'raygust', opt: 'escudo', look: { skin: 0xe2b795, hair: 0x34557a, hairStyle: 0, height: 1.03, build: 1.04, gender: 'm' } },
     ],
   },
   // 近接・旋空弧月＋狙撃軸。接敵したら一気に詰めてくる
   ikoma: {
     key: 'ikoma', name: '生駒隊', primary: '#f5f3ea', secondary: '#e0642a', emblem: 'star',
     members: [
-      { name: '生駒 達人', role: '攻撃手（旋空）', main: 'senku', sub: 'scorpion', opt: 'grasshopper', look: { skin: 0xd8a982, hair: 0x2a1f16, hairStyle: 1, height: 1.04, build: 1.05, gender: 'm' } },
-      { name: '隠岐 孝二', role: '狙撃手', main: 'eaglet', sub: 'lightning', opt: 'bagworm', look: { skin: 0xe7c4a3, hair: 0x1b2320, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
-      { name: '水上 敏志', role: '射手', main: 'asteroid', sub: 'hound', opt: 'escudo', look: { skin: 0xe9c6a9, hair: 0x3b342d, hairStyle: 2, height: 0.98, build: 0.94, gender: 'm' } },
+      { name: '生駒 達人', role: '攻撃手（旋空）', main: 'senku', sub: 'scorpion', opt: 'grasshopper', look: { skin: 0xd8a982, hair: 0x9a5a26, hairStyle: 1, height: 1.04, build: 1.05, gender: 'm' } },
+      { name: '隠岐 孝二', role: '狙撃手', main: 'eaglet', sub: 'lightning', opt: 'bagworm', look: { skin: 0xe7c4a3, hair: 0x2e7358, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
+      { name: '水上 敏志', role: '射手', main: 'asteroid', sub: 'hound', opt: 'escudo', look: { skin: 0xe9c6a9, hair: 0xc8a869, hairStyle: 2, height: 0.98, build: 0.94, gender: 'm' } },
     ],
   },
   // 機動力・新トリガー軸。テレポーターに加え、千佳のアイビスが遠距離から撃ち抜く
@@ -263,8 +263,8 @@ export const PRESETS = {
     key: 'tamakoma2', name: '玉狛第2', primary: '#f7f9ff', secondary: '#25c46a', emblem: 'hawk',
     members: [
       { name: '空閑 遊真', role: '攻撃手', main: 'kogetsu', sub: 'scorpion', opt: 'teleporter', look: { skin: 0xf3d7bb, hair: 0xe8eef5, hairStyle: 0, height: 0.96, build: 0.92, gender: 'm' } },
-      { name: '三雲 修', role: '射手（戦術）', main: 'asteroid', sub: 'tomahawk', opt: 'spider', look: { skin: 0xe8c3a2, hair: 0x232a36, hairStyle: 1, height: 1.0, build: 0.98, gender: 'm' } },
-      { name: '雨取 千佳', role: '狙撃手', main: 'ibis', sub: 'meteora', opt: 'bagworm', look: { skin: 0xf6dcc4, hair: 0x5a3a2a, hairStyle: 2, height: 0.94, build: 0.9, gender: 'f' } },
+      { name: '三雲 修', role: '射手（戦術）', main: 'asteroid', sub: 'tomahawk', opt: 'spider', look: { skin: 0xe8c3a2, hair: 0x3d4c66, hairStyle: 1, height: 1.0, build: 0.98, gender: 'm' } },
+      { name: '雨取 千佳', role: '狙撃手', main: 'ibis', sub: 'meteora', opt: 'bagworm', look: { skin: 0xf6dcc4, hair: 0x8a4e2e, hairStyle: 2, height: 0.94, build: 0.9, gender: 'f' } },
     ],
   },
 };

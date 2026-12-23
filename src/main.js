@@ -145,7 +145,7 @@ function exposeTestAPI(game, ui) {
       return { len: path.length, kinds: path.map(n => n.kind), y: path.map(n => +n.y.toFixed(1)), x: path.map(n => +n.x.toFixed(1)), z: path.map(n => +n.z.toFixed(1)) };
     },
     groundHeight(x, z, y = 0.6) { return game.city.groundHeight(x, z, 0.2, y); },
-    setQuality(q) { ui.settings.quality = q; game.applyQuality(q); return game.quality; },
+    setQuality(q) { ui.settings.quality = q; game._prStep = 0; game._prHist.length = 0; game._prCool = 0; game.applyQuality(q); return game.quality; },
     setView(mode) { const m = game.setViewMode(mode); ui.settings.view = m; ui.saveSettings(); return m; },
     toggleView() { return game.toggleView(); },
     setDifficulty(key) { ui.setDifficulty(key); return game.difficulty; },

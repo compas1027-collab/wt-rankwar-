@@ -24,22 +24,25 @@ export function animeGradientMap(stops) {
 }
 // くっきりした4段セル（暗部を少し持ち上げ、アニメの影色を残す）
 export const TOON_GRAD_CLOTH = animeGradientMap([0.34, 0.56, 0.80, 1.0]);
-export const TOON_GRAD_SKIN = animeGradientMap([0.50, 0.68, 0.87, 1.0]);
+// 肌は影の段をやわらかく（日陰でも黒くならないように）
+export const TOON_GRAD_SKIN = animeGradientMap([0.66, 0.80, 0.93, 1.0]);
 export const TOON_GRAD_HAIR = animeGradientMap([0.40, 0.62, 0.84, 1.0]);
 
-// MeshToonMaterial に「影の色味（肌は赤み・服は青み）」「リムライト」「トリオン発光の増幅」を足す
-export function animeToonPatch(mat, { key = 'a', rim = 0.45, rimColor = 0xbfe2ff, shadowTint = [0.82, 0.87, 1.08], shadow = 0.5 } = {}) {
+// MeshToonMaterial に「影の色味（肌は赤み・服は青み）」「リムライト」「最低照度（日陰でも暗くしすぎない）」を足す
+export function animeToonPatch(mat, { key = 'a', rim = 0.45, rimColor = 0xbfe2ff, shadowTint = [0.82, 0.87, 1.08], shadow = 0.5, minLit = 0, minLitColor = [1, 1, 1] } = {}) {
   const u = {
     uRimColor: { value: new THREE.Color(rimColor) },
     uRimStrength: { value: rim },
     uShadowTint: { value: new THREE.Color(shadowTint[0], shadowTint[1], shadowTint[2]) },
     uShadowStrength: { value: shadow },
+    uMinLit: { value: minLit },
+    uMinLitColor: { value: new THREE.Color(minLitColor[0], minLitColor[1], minLitColor[2]) },
   };
   mat.userData.animeU = u;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, u);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#define TOON', '#define TOON\nuniform vec3 uRimColor; uniform float uRimStrength; uniform vec3 uShadowTint; uniform float uShadowStrength;')
+      .replace('#define TOON', '#define TOON\nuniform vec3 uRimColor; uniform float uRimStrength; uniform vec3 uShadowTint; uniform float uShadowStrength; uniform float uMinLit; uniform vec3 uMinLitColor;')
       .replace('#include <opaque_fragment>', `
         {
           vec3 aN = normalize(vNormal);
@@ -48,6 +51,8 @@ export function animeToonPatch(mat, { key = 'a', rim = 0.45, rimColor = 0xbfe2ff
           float aLit = smoothstep(-0.10, 0.22, aNdl);
           // 影側の色味（肌は赤みを残す／服は青紫の影）
           outgoingLight *= mix(vec3(1.0), mix(uShadowTint, vec3(1.0), aLit), uShadowStrength);
+          // 最低照度：日陰（環境光だけ）でも暗くしすぎない。肌が黒くならない
+          outgoingLight = max(outgoingLight, diffuseColor.rgb * uMinLitColor * uMinLit);
           // 輪郭のリムライト（アニメのエッジ光）
           vec3 aV = normalize(vViewPosition);
           float aRim = pow(1.0 - clamp(dot(aN, aV), 0.0, 1.0), 3.0);
@@ -72,15 +77,16 @@ export function createAnimeToonMaterial(opt = {}) {
 // ---------- 共有マテリアル（全キャラ共通・頂点カラーで色分け） ----------
 // 顔はアニメ調のまま、体型・服の質感・光の当たり方は背景と同じ PBR（物理ベース）の陰影にする。
 const MAT = {
-  cloth: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.0, envMapIntensity: 0.55 }),
-  leather: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.06, envMapIntensity: 0.7 }),
-  // 顔（肌）はアニメ調の明るいセル陰影のまま。服・装備は PBR で背景の光になじませる
+  cloth: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.45 }),
+  leather: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.04, envMapIntensity: 0.5 }),
+  // 顔（肌）はアニメ調の明るいセル陰影のまま。最低照度を入れて日陰でも肌が黒くならないように
   skin: animeToonPatch(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: TOON_GRAD_SKIN }), {
-    key: 'skin', rim: 0.24, rimColor: 0xffe4cc, shadowTint: [1.00, 0.76, 0.70], shadow: 0.72,
+    key: 'skin', rim: 0.2, rimColor: 0xffe8d6, shadowTint: [1.0, 0.86, 0.80], shadow: 0.42, minLit: 0.68, minLitColor: [1.0, 0.93, 0.86],
   }),
-  hair: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.05, envMapIntensity: 0.7 }),
-  // 目は陰影を付けずくっきり見せる（アニメ顔）
-  eye: new THREE.MeshBasicMaterial({ vertexColors: true }),
+  // 髪はつやを抑えたマットな質感（ツヤベタの帯は束の頂点カラーで表現）
+  hair: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.0, envMapIntensity: 0.2 }),
+  // 目は発光させない（emissive なしのリット材質）。影では自然に沈む
+  eye: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.0, envMapIntensity: 0.3 }),
 };
 MAT.cloth.userData.outline = 'cloth';
 MAT.leather.userData.outline = 'cloth';
@@ -129,6 +135,20 @@ class GeoBuilder {
       v.fromBufferAttribute(pos, i).applyMatrix4(m4); this.p.push(v.x, v.y, v.z);
       v.fromBufferAttribute(nor, i).applyMatrix3(nm); v.normalize(); this.n.push(v.x, v.y, v.z);
       this.c.push(color.r, color.g, color.b);
+    }
+    if (g !== geo) g.dispose();
+    return this;
+  }
+  // geo の color 属性（グラデーション係数）に tint を掛けて追加する（髪の束用）
+  addColored(geo, m4, tint) {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    const pos = g.attributes.position, nor = g.attributes.normal, col = g.attributes.color;
+    const nm = new THREE.Matrix3().getNormalMatrix(m4);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m4); this.p.push(v.x, v.y, v.z);
+      v.fromBufferAttribute(nor, i).applyMatrix3(nm); v.normalize(); this.n.push(v.x, v.y, v.z);
+      this.c.push(col.getX(i) * tint.r, col.getY(i) * tint.g, col.getZ(i) * tint.b);
     }
     if (g !== geo) g.dispose();
     return this;
@@ -189,8 +209,10 @@ function fold(geo, amt = 0.035, freq = 3, vfreq = 11) {
 const GEO = {
   box: new THREE.BoxGeometry(1, 1, 1),
   sph: new THREE.SphereGeometry(1, 16, 12),
+  sphMid: new THREE.SphereGeometry(1, 12, 10),
+  sphLo: new THREE.SphereGeometry(1, 10, 8),
   sphHi: new THREE.SphereGeometry(1, 22, 16),
-  eyeSph: new THREE.SphereGeometry(1, 10, 8),
+  eyeSph: new THREE.SphereGeometry(1, 12, 10),
   cyl: new THREE.CylinderGeometry(1, 1, 1, 14, 1),
   cone4: new THREE.ConeGeometry(1, 1, 4),
 };
@@ -230,30 +252,93 @@ function addLimb(gb, col, len, rTop, rBot, zScale = 1, folds = 0) {
   g.dispose();
 }
 
-// ---------- 頭部（顎の細り・鼻・顎先・耳） ----------
+// ---------- 髪の束：根元から毛先へ細くなるレンズ断面（ひし形4頂点）のストランド ----------
+// 色属性には明るさのグラデーション（根元は暗め・中ほどに控えめなツヤ帯・毛先はやや暗め）を入れておき、
+// addColored で髪色を掛ける。
+function strandGeometry(len, w0, w1, thick, bendFwd = 0.02, bendSide = 0, segs = 5) {
+  const pos = [], col = [], idx = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const tt = Math.pow(t, 1.15);
+    const y = -len * t;
+    const zc = bendFwd * tt * tt;
+    const xc = bendSide * tt * tt;
+    const w = Math.max(0.0015, w0 + (w1 - w0) * Math.pow(t, 0.85));
+    const th = Math.max(0.0012, thick * (1 - 0.72 * t));
+    pos.push(xc + w, y, zc, xc, y, zc + th, xc - w, y, zc, xc, y, zc - th);
+    const shade = 0.68 + 0.36 * Math.sin(Math.min(1, t * 1.2) * Math.PI * 0.5);
+    const hi = Math.exp(-Math.pow((t - 0.52) / 0.14, 2)) * 0.16;
+    for (let k = 0; k < 4; k++) col.push(shade + hi, shade + hi, shade + hi);
+  }
+  for (let i = 0; i < segs; i++) {
+    const a = i * 4, b = (i + 1) * 4;
+    for (let k = 0; k < 4; k++) {
+      const k2 = (k + 1) % 4;
+      idx.push(a + k, a + k2, b + k2, a + k, b + k2, b + k);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+const _hsDir = new THREE.Vector3(), _hsScale = new THREE.Vector3(1, 1, 1);
+const _hsQ = new THREE.Quaternion(), _hsQr = new THREE.Quaternion(), _hsM = new THREE.Matrix4();
+const _hsAxis = new THREE.Vector3(0, -1, 0);
+function addHairStrand(gb, baseCol, root, flow, len, w0, w1, thick, bendFwd = 0.02, bendSide = 0, roll = 0, segs = 5) {
+  const g = strandGeometry(len, w0, w1, thick, bendFwd, bendSide, segs);
+  _hsDir.copy(flow).normalize();
+  _hsQ.setFromUnitVectors(_hsAxis, _hsDir);
+  if (roll) { _hsQr.setFromAxisAngle(_hsAxis, roll); _hsQ.multiply(_hsQr); }
+  _hsM.compose(root, _hsQ, _hsScale);
+  gb.addColored(g, _hsM, baseCol);
+  g.dispose();
+}
+
+function hairRng(seed) {
+  let a = (seed | 0) || 1;
+  return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+
+// ---------- 頭部（顎の細り・頬・鼻・頬先・耳） ----------
 function headGeo(skinCol) {
   const gb = new GeoBuilder();
-  const g = new THREE.SphereGeometry(0.1, 26, 20);
+  const g = new THREE.SphereGeometry(0.1, 28, 22);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     if (y < 0) {
       const t = Math.min(1, -y / 0.1);
-      const narrow = 1 - 0.48 * Math.pow(t, 1.45);       // 顎に向けて細く
+      const narrow = 1 - 0.50 * Math.pow(t, 1.5);       // 顎に向けて細く
       x *= narrow;
-      z = z * (0.52 + 0.48 * narrow) + t * t * 0.018;     // 顎先を前へ
-      if (y < -0.082) y = -0.082 - (y + 0.082) * 0.6;     // 顎下を少し短く
-    } else if (z < 0) z *= 1.06;                          // 後頭部
-    if (y > 0.05) x *= 1 - (y - 0.05) * 1.05;             // 頭頂を丸く
+      z = z * (0.55 + 0.45 * narrow) + t * t * 0.020;     // 顎先を前へ
+      if (y < -0.084) y = -0.084 - (y + 0.084) * 0.55;    // 顎下を少し短く
+    } else {
+      if (z < 0) z *= 1.07;                               // 後頭部
+      if (y > 0.055) x *= 1 - (y - 0.055) * 0.95;          // 頭頂を丸く
+    }
+    // 頬のふくらみ（目の下あたりを少し前に）
+    if (y > -0.05 && y < 0.04 && z > 0) {
+      const k = Math.exp(-Math.pow((y + 0.012) / 0.035, 2));
+      z += k * 0.006 * Math.max(0, 1 - Math.abs(x) / 0.08);
+    }
     p.setXYZ(i, x, y, z);
   }
   g.computeVertexNormals();
-  gb.add(g, M(0, 0.088, 0, 1.0, 1.15, 1.03), skinCol);
+  gb.add(g, M(0, 0.088, 0, 0.97, 1.16, 1.02), skinCol);
   g.dispose();
   // 顎先の丸み
-  gb.add(GEO.sph, M(0, 0.047, 0.078, 0.032, 0.024, 0.024), skinCol);
+  gb.add(GEO.sphMid, M(0, 0.045, 0.076, 0.030, 0.023, 0.022), skinCol);
+  // 鼻（小さな立体。アニメ顔らしく控えめに）
+  gb.add(GEO.sphLo, M(0, 0.070, 0.0975, 0.0085, 0.0155, 0.0100, 0.30, 0, 0), skinCol.clone().multiplyScalar(0.96));
   // 耳
-  for (const sx of [-1, 1]) gb.add(GEO.sph, M(sx * 0.094, 0.086, -0.006, 0.012, 0.03, 0.02), skinCol);
+  for (const sx of [-1, 1]) {
+    gb.add(GEO.sphLo, M(sx * 0.092, 0.086, -0.004, 0.0115, 0.0285, 0.0195, 0, 0, sx * 0.12), skinCol);
+    gb.add(GEO.sphLo, M(sx * 0.0945, 0.086, 0.0005, 0.006, 0.017, 0.010, 0, 0, sx * 0.12), skinCol.clone().multiplyScalar(0.90));
+  }
   return gb;
 }
 
@@ -261,141 +346,191 @@ function headGeo(skinCol) {
 function faceGeo(look) {
   const gb = new GeoBuilder();
   const hairC = new THREE.Color().setHex(look.hair);
-  const white = new THREE.Color(0.95, 0.96, 0.99);
-  const irisBase = new THREE.Color(0x2e5580).lerp(hairC, 0.30);
-  const irisBright = irisBase.clone().lerp(new THREE.Color(0x9fe8ff), 0.50);
-  const pupil = new THREE.Color(0.05, 0.055, 0.08);
-  const lash = new THREE.Color(0.07, 0.055, 0.06);
-  const brow = hairC.clone().multiplyScalar(0.55).lerp(new THREE.Color(0x2a2420), 0.4);
-  const lip = new THREE.Color(0.50, 0.25, 0.25);
+  const white = new THREE.Color(0.86, 0.88, 0.92);
+  const irisBase = new THREE.Color(0x24486e).lerp(hairC, 0.35);
+  const irisMid = irisBase.clone().lerp(new THREE.Color(0x6fc6f2), 0.45);
+  const irisBright = irisBase.clone().lerp(new THREE.Color(0xa8ecff), 0.68);
+  const pupil = new THREE.Color(0.045, 0.05, 0.075);
+  const lash = new THREE.Color(0.06, 0.05, 0.055);
+  const brow = hairC.clone().multiplyScalar(0.72).lerp(new THREE.Color(0x241f1b), 0.35);
+  const lip = new THREE.Color(0x9a5a52);
+  const noseShade = new THREE.Color(0.72, 0.55, 0.47);
 
   for (const sx of [-1, 1]) {
     // 顔の曲面に沿うよう、目を少し外側へ向ける
-    const eyeM = M(sx * 0.034, 0.0945, 0.0945, 1, 1, 1, 0, sx * 0.22, sx * -0.05);
+    const eyeM = M(sx * 0.0355, 0.096, 0.0955, 1, 1, 1, 0, sx * 0.20, sx * -0.05);
     const add = (geo, color, lx, ly, lz, sx1, sy1, sz1, rx = 0, ry = 0, rz = 0) => {
       gb.add(geo, new THREE.Matrix4().multiplyMatrices(eyeM, M(lx, ly, lz, sx1, sy1, sz1, rx, ry, rz)), color);
     };
-    // 白目
-    add(GEO.eyeSph, white, 0, 0, 0, 0.0240, 0.0186, 0.0058);
-    // 虹彩（外側）→ 下側の明るいグラデーション → 瞳孔
-    add(GEO.eyeSph, irisBase, 0, -0.0005, 0.0042, 0.0128, 0.0140, 0.0032);
-    add(GEO.eyeSph, irisBright, 0, -0.0052, 0.0060, 0.0084, 0.0074, 0.0022);
-    add(GEO.eyeSph, pupil, 0, -0.0004, 0.0072, 0.0048, 0.0060, 0.0018);
-    // ハイライト（左上の大きな光＋右下の小さな光）
-    add(GEO.eyeSph, white, -0.0046, 0.0058, 0.0084, 0.0042, 0.0046, 0.0013);
-    add(GEO.eyeSph, white, 0.0044, -0.0054, 0.0078, 0.0021, 0.0023, 0.0011);
+    // 白目（縦長のアーモンド形）
+    add(GEO.eyeSph, white, 0, 0, 0, 0.0235, 0.0198, 0.0055);
+    // 虹彩：外輪（濃い）→ 中（明るめ）→ 下側の差し色 → 瞳孔
+    add(GEO.eyeSph, irisBase, 0, -0.0004, 0.0040, 0.0130, 0.0152, 0.0032);
+    add(GEO.eyeSph, irisMid, 0, -0.0018, 0.0053, 0.0108, 0.0126, 0.0026);
+    add(GEO.eyeSph, irisBright, 0, -0.0062, 0.0064, 0.0078, 0.0062, 0.0020);
+    add(GEO.eyeSph, pupil, 0, -0.0002, 0.0074, 0.0046, 0.0062, 0.0016);
+    // 瞳のハイライト（左上の大きい光＋右下の小さい光）
+    add(GEO.eyeSph, white, -0.0050, 0.0060, 0.0086, 0.0044, 0.0048, 0.0012);
+    add(GEO.eyeSph, white, 0.0046, -0.0058, 0.0080, 0.0022, 0.0024, 0.0010);
     // 上まつ毛（太いアイライン＋目尻のはね）
-    add(GEO.box, lash, 0, 0.0164, 0.0044, 0.039, 0.0054, 0.0075, -0.22, 0, sx * 0.10);
-    add(GEO.box, lash, sx * 0.0222, 0.0180, 0.0024, 0.015, 0.0042, 0.0060, -0.15, 0, sx * 0.55);
-    // 下まつ毛
-    add(GEO.box, lash, 0, -0.0168, 0.0030, 0.022, 0.0022, 0.0050, 0, 0, sx * 0.04);
-    // 眉
-    add(GEO.box, brow, 0, 0.0345, 0.0032, 0.040, 0.0060, 0.0080, -0.10, 0, sx * 0.14);
+    add(GEO.box, lash, 0, 0.0172, 0.0040, 0.041, 0.0052, 0.0078, -0.24, 0, sx * 0.09);
+    add(GEO.box, lash, sx * 0.0236, 0.0190, 0.0018, 0.016, 0.0040, 0.0062, -0.16, 0, sx * 0.58);
+    // 下まつ毛（細め）
+    add(GEO.box, lash, 0, -0.0182, 0.0026, 0.022, 0.0019, 0.0050, 0, 0, sx * 0.03);
+    // 眉（やわらかな弓なり）
+    add(GEO.box, brow, 0, 0.0360, 0.0028, 0.040, 0.0054, 0.0076, -0.12, 0, sx * 0.15);
   }
-  // 鼻（影色の小さなマークだけ。輪郭線で鳥のくちばしに見えないように）
-  gb.add(GEO.box, M(0, 0.072, 0.0995, 0.0060, 0.013, 0.0035, 0.2, 0, 0.30), new THREE.Color(0.26, 0.14, 0.11));
+  // 鼻の影（小さなマーク。鼻の立体は headGeo 側）
+  gb.add(GEO.box, M(0.0035, 0.066, 0.1005, 0.0042, 0.0105, 0.0030, 0.2, 0, 0.35), noseShade);
   // 口（やわらかな笑み）
-  gb.add(GEO.box, M(0, 0.034, 0.0945, 0.022, 0.0040, 0.0065), lip);
-  gb.add(GEO.box, M(-0.0145, 0.0358, 0.0925, 0.0085, 0.0030, 0.0058, 0, 0, -0.24), lip);
-  gb.add(GEO.box, M(0.0145, 0.0358, 0.0925, 0.0085, 0.0030, 0.0058, 0, 0, 0.24), lip);
+  gb.add(GEO.box, M(0, 0.0360, 0.0950, 0.020, 0.0036, 0.0062), lip);
+  gb.add(GEO.box, M(-0.0130, 0.0378, 0.0930, 0.0078, 0.0028, 0.0056, 0, 0, -0.28), lip);
+  gb.add(GEO.box, M(0.0130, 0.0378, 0.0930, 0.0078, 0.0028, 0.0056, 0, 0, 0.28), lip);
   return gb;
 }
 
-// ---------- 髪（束感のある前髪・サイド・後ろ髪・アホ毛・ツヤ） ----------
+// ---------- 髪（束・重なり・毛先。1枚のヘルメット状の形は使わない） ----------
 function hairGeo(look) {
   const gb = new GeoBuilder();
   const base = new THREE.Color().setHex(look.hair);
-  const hi = base.clone().lerp(new THREE.Color(0xbfd4f2), 0.10);
-  const dark = base.clone().multiplyScalar(0.62);
   const style = look.hairStyle | 0;
-  // 頭頂のクラウン
-  const crown = new THREE.SphereGeometry(0.107, 26, 12, 0, Math.PI * 2, 0, Math.PI * 0.36);
-  gb.add(crown, M(0, 0.088, -0.004, 1.06, 1.17, 1.06), base);
-  crown.dispose();
-  // 側面・後頭部（顔の正面は空ける）
-  const back = new THREE.SphereGeometry(0.108, 26, 16, Math.PI / 2 + 0.9, Math.PI * 2 - 1.8, 0, Math.PI * 0.72);
-  gb.add(back, M(0, 0.088, -0.004, 1.06, 1.19, 1.08), base);
-  back.dispose();
-  // 後ろ髪のボリューム
-  gb.add(GEO.sph, M(0, 0.056, -0.055, 0.092, 0.088, 0.058), base);
-  // 後頭部の束（首元へ向かう毛束）
-  for (let i = 0; i < 5; i++) {
-    const f = (i / 4 - 0.5);
-    gb.add(GEO.cone4, M(f * 0.13, 0.01, -0.072 + Math.abs(f) * 0.012, 0.034, 0.078, 0.03, Math.PI - 0.12, 0, f * 0.22), i % 2 ? dark : base);
+  const rnd = hairRng((look.hair | 0) * 7 + style * 131 + 17);
+  // 下地のキャップ（毛の色を暗めにした薄い地。地肌が見えすぎないためのみ）
+  const capC = base.clone().multiplyScalar(0.62);
+  const cap = new THREE.SphereGeometry(0.103, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  gb.add(cap, M(0, 0.088, -0.002, 0.99, 1.15, 1.02), capC);
+  cap.dispose();
+  const backCap = new THREE.SphereGeometry(0.1025, 18, 10, Math.PI / 2 + 0.72, Math.PI * 2 - 1.44, 0.12, Math.PI * 0.6);
+  gb.add(backCap, M(0, 0.088, -0.002, 0.99, 1.16, 1.03), capC);
+  backCap.dispose();
+
+  // 頭皮上の根元位置（方向ベクトル→頭の楕円面上の点）
+  const rootOn = (nx, ny, nz) => {
+    const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    return V3(nx * 0.101, 0.088 + ny * 0.116, nz * 0.100 - 0.002);
+  };
+
+  // --- 頭頂〜頭皮を覆う束（頭皮の各位置から生えて、表面に沿って流れ落ちる） ---
+  const crownN = style === 1 ? 18 : 16;
+  for (let i = 0; i < crownN; i++) {
+    const a = (i / crownN) * Math.PI * 2 + rnd() * 0.5;
+    const ring = 0.20 + rnd() * 0.85;          // 上から側面まで散らす
+    const nx = Math.sin(a) * Math.sin(ring), nz = Math.cos(a) * Math.sin(ring), ny = Math.cos(ring);
+    const root = rootOn(nx, ny, nz);
+    const flow = V3(nx * 1.0, -0.90 - rnd() * 0.5, nz * 1.0 + 0.05);
+    const len = (style === 2 ? 0.095 : 0.080) + rnd() * 0.030 + ring * 0.012;
+    addHairStrand(gb, base, root, flow, len, 0.020 + rnd() * 0.008, 0.008, 0.013, 0.014 + rnd() * 0.008, (rnd() - 0.5) * 0.04, (rnd() - 0.5) * 0.6, 5);
   }
-  // もみあげ（頬の横へ）
-  for (const sx of [-1, 1]) {
-    gb.add(GEO.box, M(sx * 0.091, 0.088, 0.002, 0.015, 0.064, 0.038, 0, 0, sx * 0.06), base);
-    gb.add(GEO.cone4, M(sx * 0.089, 0.052, 0.03, 0.024, 0.092, 0.022, Math.PI - 0.06, 0, sx * 0.10), base);
+  // つむじ中心の束（伏せる短めを3本）
+  for (let i = 0; i < 3; i++) {
+    const a = i * 2.1 + 0.4;
+    const root = rootOn(Math.sin(a) * 0.10, 1.0, Math.cos(a) * 0.10);
+    const flow = V3(Math.sin(a) * 0.9, -0.55, Math.cos(a) * 0.9);
+    addHairStrand(gb, base, root, flow, 0.070 + rnd() * 0.012, 0.022, 0.010, 0.013, 0.014, 0, (rnd() - 0.5) * 0.4, 5);
   }
-  // 前髪（額に沿って束を重ねる）
-  const nBang = style === 2 ? 7 : 5;
+  // --- 前髪（細い束を不揃いに重ねる。毛先の高さ・向きを揃えない） ---
+  const nBang = style === 2 ? 13 : style === 1 ? 12 : 11;
   for (let i = 0; i < nBang; i++) {
-    const f = (i / (nBang - 1)) - 0.5;
-    const len = style === 2 ? 0.062 : (style === 1 ? 0.042 : 0.048);
-    const w = style === 2 ? 0.03 : 0.036;
-    const y = 0.170 - Math.abs(f) * 0.018 - (i % 2) * 0.005;
-    const z = 0.095 - Math.abs(f) * 0.025;
-    gb.add(GEO.cone4, M(f * 0.135, y - len * 0.38, z, w, len, 0.026, Math.PI - 0.26, 0, f * 1.0), i % 2 ? hi : base);
+    const f = i / (nBang - 1) - 0.5;
+    const x = f * 1.30 + (rnd() - 0.5) * 0.08;
+    const nz = Math.sqrt(Math.max(0.05, 1 - Math.min(1, x * x) * 0.88));
+    const root = rootOn(x * 0.62, 0.74 + rnd() * 0.06, nz * 0.70);
+    const len = (style === 2 ? 0.048 : 0.038) + rnd() * 0.030 - Math.abs(f) * 0.008;
+    const flow = V3(f * 0.95 + (rnd() - 0.5) * 0.45, -1.0, 0.34 + rnd() * 0.14);
+    addHairStrand(gb, base, root, flow, len, 0.011 + rnd() * 0.005, 0.004, 0.009, 0.016 + rnd() * 0.006, f * 0.02 + (rnd() - 0.5) * 0.03, (rnd() - 0.5) * 0.9, 4);
   }
-  // 額の生え際の被さり（前髪の根元。前髪の後ろに控えめに）
-  gb.add(GEO.sph, M(0, 0.170, 0.046, 0.097, 0.027, 0.04), base);
+  for (let i = 0; i < 5; i++) {
+    const f = (i / 4 - 0.5) * 0.9;
+    const root = rootOn(f * 0.50, 0.86, 0.50);
+    addHairStrand(gb, base, root, V3(f * 0.7, -1.0, 0.44), 0.028 + rnd() * 0.014, 0.012, 0.005, 0.009, 0.010, f * 0.03, (rnd() - 0.5) * 0.6, 4);
+  }
+  // --- もみあげ・サイド ---
+  for (const s of [-1, 1]) {
+    for (let k = 0; k < 2; k++) {
+      const root = rootOn(s * 0.92, 0.42 - k * 0.14, 0.28 - k * 0.18);
+      const len = (style === 2 ? 0.15 : 0.085) + k * 0.012 + rnd() * 0.015;
+      addHairStrand(gb, base, root, V3(s * 0.16, -1.0, 0.18), len, 0.016, 0.006, 0.011, 0.012, s * 0.012, s * 0.3, 5);
+    }
+  }
+  // --- 後ろ髪 ---
+  const nBack = style === 2 ? 12 : 9;
+  for (let i = 0; i < nBack; i++) {
+    const f = (i / (nBack - 1)) - 0.5;
+    const az = Math.PI + f * 2.1;
+    const nx = Math.sin(az), nz = Math.cos(az);
+    const ring = 0.62 + rnd() * 0.35;
+    const root = rootOn(nx * Math.sin(ring), Math.cos(ring), nz * Math.sin(ring));
+    const len = (style === 2 ? 0.24 : 0.10) + rnd() * (style === 2 ? 0.05 : 0.025);
+    const flow = V3(nx * 0.25, -1.0, nz * 0.35 - 0.05);
+    addHairStrand(gb, base, root, flow, len, 0.022 + rnd() * 0.007, 0.008, 0.013, 0.016, (rnd() - 0.5) * 0.02, (rnd() - 0.5) * 0.4, 5);
+  }
   if (style === 1) {
-    // 逆立てた束（後ろへ流す）
-    for (let i = 0; i < 7; i++) {
-      const f = (i / 6) - 0.5;
-      gb.add(GEO.cone4, M(f * 0.13, 0.196 - Math.abs(f) * 0.012, -0.004 - Math.abs(f) * 0.02, 0.032, 0.058 + (i % 2) * 0.018, 0.03, -0.5 + f * 0.4, 0, f * 0.75), i % 2 ? hi : base);
+    // 逆立つ束（頭頂の後ろ寄りから後方へ跳ねる。輪のように立てない）
+    for (let i = 0; i < 6; i++) {
+      const a = -0.55 + (i / 5) * 1.1 + (rnd() - 0.5) * 0.25;
+      const nx = Math.sin(a), nz = -Math.cos(a) * 0.85 - 0.1;
+      const root = rootOn(nx * 0.55, 0.72, nz * 0.55);
+      const flow = V3(nx * 0.32, 0.34 + rnd() * 0.28, nz * 0.55 - 0.55);
+      addHairStrand(gb, base, root, flow, 0.055 + rnd() * 0.028, 0.018, 0.006, 0.011, -0.010, (rnd() - 0.5) * 0.02, (rnd() - 0.5) * 0.5, 5);
+    }
+    // 前髪の跳ね上げを2本
+    for (const s of [-1, 1]) {
+      const root = rootOn(s * 0.34, 0.74, 0.58);
+      addHairStrand(gb, base, root, V3(s * 0.55, 0.38, 0.55), 0.044, 0.012, 0.005, 0.009, -0.008, 0.005, s * 0.2, 4);
     }
   } else if (style === 2) {
-    // 長め（後ろに流す）
-    gb.add(GEO.sph, M(0, 0.018, -0.085, 0.088, 0.14, 0.048), base);
-    for (const sx of [-1, 1]) {
-      gb.add(GEO.cone4, M(sx * 0.083, 0.012, -0.058, 0.042, 0.24, 0.04, Math.PI - 0.06, 0, sx * 0.06), base);
-      gb.add(GEO.cone4, M(sx * 0.04, -0.01, -0.092, 0.04, 0.2, 0.038, Math.PI - 0.02, 0, sx * 0.03), dark);
-      gb.add(GEO.cone4, M(sx * 0.095, 0.045, 0.018, 0.028, 0.13, 0.026, Math.PI - 0.03, 0, sx * 0.10), base);
+    // 長い後ろ髪の重ね（毛先）
+    for (let i = 0; i < 5; i++) {
+      const f = (i / 4 - 0.5) * 1.1;
+      const root = rootOn(f * 0.55, 0.05, -0.92);
+      addHairStrand(gb, base.clone().multiplyScalar(0.92), root, V3(f * 0.16, -1.0, -0.12), 0.20 + rnd() * 0.06, 0.024, 0.010, 0.014, 0.012, f * 0.015, 0, 5);
     }
   } else {
-    // アホ毛
-    gb.add(GEO.cone4, M(0.012, 0.224, 0.008, 0.015, 0.064, 0.013, 0.28, 0, -0.5), base);
+    // アホ毛（細い1束）
+    const root = rootOn(0.06, 0.97, 0.12);
+    addHairStrand(gb, base, root, V3(-0.35, 0.85, 0.25), 0.075, 0.011, 0.004, 0.007, -0.012, 0.01, 0.3, 4);
   }
-  // ハイライトの帯（ツヤベタ）
-  gb.add(GEO.sph, M(-0.038, 0.158, 0.068, 0.03, 0.012, 0.015, 0, 0, 0.28), hi);
-  gb.add(GEO.sph, M(0.04, 0.16, 0.062, 0.028, 0.011, 0.014, 0, 0, -0.28), hi);
   return gb;
 }
 
-// ---------- 手（指あり／ミトン） ----------
+// ---------- 手（丸みのある指・手のひら・甲のガード） ----------
 function handGeo(col, gloveCol, grip = true, accent = null) {
   const gb = new GeoBuilder();
-  // 手のひら
-  gb.add(GEO.box, M(0, -0.045, 0, 0.072, 0.085, 0.036), gloveCol);
-  gb.add(GEO.sph, M(0, -0.006, 0, 0.036, 0.03, 0.019), gloveCol);
+  // 手のひら（薄い楕円体）と手首
+  gb.add(GEO.sphMid, M(0, -0.047, 0.000, 0.037, 0.050, 0.019), gloveCol);
+  gb.add(GEO.sphLo, M(0, -0.006, 0.000, 0.031, 0.032, 0.021), gloveCol);
   // 甲のガード
-  if (accent) gb.add(GEO.box, M(0, -0.032, 0.02, 0.062, 0.034, 0.012), accent);
-  // 指4本（2関節）
-  const fingers = [[-0.027, 0.088], [-0.009, 0.095], [0.009, 0.092], [0.026, 0.078]];
+  if (accent) gb.add(GEO.box, M(0, -0.034, 0.0165, 0.056, 0.038, 0.009), accent);
+  // 指4本：2関節のカプセル
+  const fingers = [[-0.0260, 0.080, 0.0092], [-0.0088, 0.090, 0.0098], [0.0090, 0.086, 0.0095], [0.0258, 0.074, 0.0088]];
   for (let i = 0; i < 4; i++) {
-    const [fx, len] = fingers[i];
-    const curl = grip ? 1 : 0;
-    const a1 = curl * -1.15, a2 = curl * -1.3;
-    const p1 = M(fx, -0.086, 0.006, 0.017, len * 0.55, 0.017, a1, 0, 0);
-    gb.add(GEO.box, p1, gloveCol);
-    // 2節目
-    const y2 = -0.086 - Math.cos(a1) * len * 0.55, z2 = 0.006 + Math.sin(-a1) * len * 0.55;
-    gb.add(GEO.box, M(fx, y2, z2, 0.015, len * 0.45, 0.015, a1 + a2, 0, 0), gloveCol);
+    const [fx, len, rad] = fingers[i];
+    const curl = grip ? 1 : 0.30;
+    const a1 = curl * -1.05, a2 = curl * -1.30;
+    const l1 = len * 0.54, l2 = len * 0.46;
+    const c1 = new THREE.CapsuleGeometry(rad, l1, 2, 6); c1.translate(0, -l1 / 2 - rad * 0.4, 0);
+    gb.add(c1, M(fx, -0.089, 0.005, 1, 1, 1, a1, 0, 0), gloveCol); c1.dispose();
+    const y2 = -0.089 - Math.cos(a1) * (l1 * 0.96), z2 = 0.005 + Math.sin(-a1) * (l1 * 0.96);
+    const c2 = new THREE.CapsuleGeometry(rad * 0.9, l2, 2, 6); c2.translate(0, -l2 / 2 - rad * 0.3, 0);
+    gb.add(c2, M(fx, y2, z2, 1, 1, 1, a1 + a2, 0, 0), gloveCol); c2.dispose();
   }
   // 親指
-  gb.add(GEO.box, M(-0.042, -0.05, 0.018, 0.02, 0.052, 0.02, grip ? -0.9 : -0.3, 0, grip ? 0.7 : 0.35), gloveCol);
-  if (grip) gb.add(GEO.box, M(-0.03, -0.078, 0.033, 0.018, 0.03, 0.018, -1.5, 0, 0.9), gloveCol);
+  const th = new THREE.CapsuleGeometry(0.0115, 0.030, 2, 6); th.translate(0, -0.015, 0);
+  gb.add(th, M(-0.041, -0.048, 0.014, 1, 1, 1, grip ? -0.9 : -0.3, 0, grip ? 0.7 : 0.35), gloveCol); th.dispose();
+  if (grip) {
+    const th2 = new THREE.CapsuleGeometry(0.0105, 0.020, 2, 6); th2.translate(0, -0.010, 0);
+    gb.add(th2, M(-0.030, -0.080, 0.034, 1, 1, 1, -1.5, 0, 0.9), gloveCol); th2.dispose();
+  }
   return gb;
 }
 
 function mittenGeo(gloveCol) {
   const gb = new GeoBuilder();
   gb.add(GEO.box, M(0, -0.055, 0.004, 0.074, 0.1, 0.042), gloveCol);
-  gb.add(GEO.sph, M(0, -0.1, 0.012, 0.036, 0.03, 0.024), gloveCol);
+  gb.add(GEO.sphLo, M(0, -0.1, 0.012, 0.036, 0.03, 0.024), gloveCol);
   return gb;
 }
+
 
 // ============================================================
 export class Human {
@@ -460,10 +595,12 @@ export class Human {
     const prim = new THREE.Color(P.primary);
     const sec = new THREE.Color(P.secondary);
     const suit = prim.clone().lerp(new THREE.Color(0xffffff), 0.05);
+    const suitShade = suit.clone().multiplyScalar(0.86);
     const suitDark = prim.clone().multiplyScalar(0.42).lerp(new THREE.Color(0x0d0f14), 0.5);
     const accent = sec.clone();
-    const glow = sec.clone().lerp(new THREE.Color(0xffffff), 0.18).multiplyScalar(3.4);
+    const glow = sec.clone().lerp(new THREE.Color(0xffffff), 0.18).multiplyScalar(2.6);
     const pants = prim.clone().multiplyScalar(0.28).lerp(new THREE.Color(0x101318), 0.55);
+    const pantsShade = pants.clone().multiplyScalar(0.82);
     const dark = new THREE.Color(0x14161c);
     const boot = new THREE.Color(0x0e1015);
     const glove = new THREE.Color(0x1b1e25).lerp(prim, 0.18);
@@ -476,119 +613,151 @@ export class Human {
     root.scale.setScalar(scl);  // 身長差はルートの等倍スケールで（足元基準）
     const J = this.J;
 
-    // ---- 骨盤 ----
+    // ---- 骨盤（丸みのある腰まわり＋ベルト・ポーチ） ----
     J.hips = this._joint(root, 0, 0.94, 0);
     const gbHip = new GeoBuilder();
-    gbHip.add(GEO.cyl, M(0, 0.09 * build, 0, 0.132 * build, 0.19, 0.135 * build), pants);
-    gbHip.add(GEO.sph, M(0, 0.085, 0, 0.138 * build, 0.11, 0.104 * build), pants);
-    // ベルト
-    gbHip.add(GEO.cyl, M(0, -0.03, 0, 0.143 * build, 0.055, 0.143 * build), dark);
-    gbHip.add(GEO.box, M(0, -0.03, 0.1 * build, 0.055, 0.045, 0.022), accent);
-    gbHip.add(GEO.box, M(0, -0.03, 0.113 * build, 0.026, 0.02, 0.01), glow);
+    {
+      const prof = [[0.118, 0.115], [0.140, 0.085], [0.148, 0.03], [0.146, -0.02], [0.138, -0.065], [0.115, -0.095]];
+      const hipG = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r * build, y)), 18);
+      hipG.scale(1, 1, 0.74); hipG.computeVertexNormals();
+      gbHip.add(hipG, M(0, 0.015, 0), pants); hipG.dispose();
+    }
+    // ベルト（厚みのある帯）とバックル
+    gbHip.add(GEO.cyl, M(0, -0.028, 0, 0.148 * build, 0.040, 0.112 * build), dark);
+    gbHip.add(GEO.box, M(0, -0.028, 0.108 * build, 0.050, 0.038, 0.020), accent);
+    gbHip.add(GEO.box, M(0, -0.028, 0.119 * build, 0.024, 0.018, 0.010), glow);
     // 腰ポーチ
     for (const s of [-1, 1]) {
-      gbHip.add(GEO.box, M(s * 0.148 * build, -0.02, 0.015, 0.04, 0.085, 0.078, 0, 0, s * 0.12), dark);
-      gbHip.add(GEO.box, M(s * 0.168 * build, -0.02, 0.015, 0.01, 0.058, 0.052, 0, 0, s * 0.12), accent);
+      gbHip.add(GEO.box, M(s * 0.152 * build, -0.02, 0.012, 0.038, 0.080, 0.072, 0, 0, s * 0.12), dark);
+      gbHip.add(GEO.box, M(s * 0.171 * build, -0.02, 0.012, 0.010, 0.052, 0.046, 0, 0, s * 0.12), accent);
     }
-    // 腰の装甲
-    for (const s of [-1, 1]) gbHip.add(GEO.box, M(s * 0.128 * build, 0.012, 0.012, 0.048, 0.1, 0.135, 0, 0, s * 0.18), pad);
-    // 後ろの短いコートテール
-    gbHip.add(GEO.box, M(0, -0.055, -0.1 * build, 0.21 * build, 0.15, 0.028, 0.16, 0, 0), suitDark);
-    gbHip.add(GEO.box, M(0, -0.126, -0.116 * build, 0.18 * build, 0.012, 0.032, 0.16, 0, 0), accent);
+    // 腰の装甲（薄く丸みのあるパネル。服になじませる）
+    for (const s of [-1, 1]) gbHip.add(GEO.sphLo, M(s * 0.130 * build, 0.006, 0.010, 0.040, 0.085, 0.095, 0, 0, s * 0.20), suitShade);
+    // 後ろの短いコートテール（厚み付け）
+    gbHip.add(GEO.box, M(0, -0.060, -0.098 * build, 0.205 * build, 0.145, 0.030, 0.16, 0, 0), suitDark);
+    gbHip.add(GEO.box, M(0, -0.131, -0.114 * build, 0.176 * build, 0.012, 0.034, 0.16, 0, 0), accent);
     this._mesh(gbHip, MAT.cloth, J.hips, -1, false, 0.012);
 
-    // ---- 脊椎 ----
+    // ---- 脊椎（インナー） ----
     J.spine = this._joint(J.hips, 0, 0.085, 0);
     const gbSpine = new GeoBuilder();
-    // 腰のくびれを埋めるインナー（上半身とズボンの境目に隙間が見えないよう太めに重ねる）
-    gbSpine.add(GEO.cyl, M(0, 0.075, 0, 0.128 * build, 0.15, 0.101 * build), suitDark);
-    gbSpine.add(GEO.box, M(0, 0.08, 0.086 * build, 0.016, 0.1, 0.008), suit);
+    gbSpine.add(GEO.cyl, M(0, 0.075, 0, 0.126 * build, 0.15, 0.094 * build), suitDark);
+    gbSpine.add(GEO.box, M(0, 0.08, 0.084 * build, 0.014, 0.1, 0.008), suit);
     this._mesh(gbSpine, MAT.cloth, J.spine, -1, false, 0.011);
 
-    // ---- 胸 ----
+    // ---- 胸（ラテで作った立体的な胴。シワ・厚み・なじむ胸パネル） ----
     J.chest = this._joint(J.spine, 0, 0.14, 0);
     const gbChest = new GeoBuilder();
     const chestR = 0.148 * build;
-    const cg = new THREE.CylinderGeometry(chestR * 1.1, chestR * 0.86, 0.30, 18, 2);
-    cg.translate(0, 0.15, 0);
-    fold(cg, 0.022, 3, 8);
-    gbChest.add(cg, M(0, 0, 0, 1, 1, 0.72), suit);
-    cg.dispose();
-    // 胸板（切り替えしパネル）
-    const panel = new THREE.CylinderGeometry(chestR * 1.15, chestR * 0.93, 0.2, 18, 1, true, -0.62, 1.24);
-    panel.translate(0, 0.195, 0);
-    gbChest.add(panel, M(0, 0, 0, 1, 1, 0.75), pad);
-    panel.dispose();
+    {
+      const prof = [
+        [chestR * 0.80, 0.00], [chestR * 0.86, 0.04], [chestR * 0.95, 0.10],
+        [chestR * 1.05, 0.17], [chestR * 1.08, 0.22], [chestR * 1.03, 0.265],
+        [chestR * 0.86, 0.295], [chestR * 0.55, 0.305],
+      ];
+      const tg = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 20);
+      tg.scale(1, 1, 0.70);
+      // 服のシワ：高さ・角度でうねらせる（前面は少し強め）
+      const p = tg.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        const a = Math.atan2(x, z), r = Math.hypot(x, z) || 1e-6;
+        const w = 1 + Math.sin(a * 5 + y * 34) * 0.016 + Math.sin(y * 52 + a * 2) * 0.012 + Math.sin(a * 2.0 + y * 9) * 0.03 * Math.max(0, z / r);
+        p.setXYZ(i, x * w, y, z * w);
+      }
+      tg.computeVertexNormals();
+      gbChest.add(tg, M(0, 0, 0), suit);
+      tg.dispose();
+      // 胸の切り替えパネル：同じ服色の薄い重ね（厚みは縁取りで出す。板っぽく浮かせない）
+      const panel = new THREE.CylinderGeometry(chestR * 1.085, chestR * 0.875, 0.17, 20, 2, true, -0.78, 1.56);
+      panel.translate(0, 0.185, 0);
+      const pp = panel.attributes.position;
+      for (let i = 0; i < pp.count; i++) {
+        const x = pp.getX(i), y = pp.getY(i), z = pp.getZ(i);
+        pp.setXYZ(i, x, y, z + Math.sin(y * 40) * 0.0035);
+      }
+      panel.computeVertexNormals();
+      gbChest.add(panel, M(0, 0, 0, 1, 1, 0.71), suitShade);
+      panel.dispose();
+      // パネルの縁取り（細いアクセントライン）
+      gbChest.add(GEO.box, M(0, 0.102, chestR * 0.70 + 0.006, 0.165, 0.008, 0.012), accent);
+    }
     // 襟のVライン
     for (const s of [-1, 1]) gbChest.add(GEO.box, M(s * 0.045, 0.292, 0.086, 0.012, 0.11, 0.012, 0, 0, s * 0.42), accent);
-    // 肩まわりの三角筋部
-    for (const s of [-1, 1]) gbChest.add(GEO.sph, M(s * 0.147 * build, 0.275, 0, 0.074, 0.064, 0.064), suit);
-    // 肩章（エポレット）
+    // 肩まわりの三角筋（suit色で腕の肩と滑らかにつながる）
+    for (const s of [-1, 1]) gbChest.add(GEO.sph, M(s * 0.145 * build, 0.270, 0, 0.066, 0.062, 0.062), suit);
+    // 肩章（薄く小さめに）
     for (const s of [-1, 1]) {
-      gbChest.add(GEO.box, M(s * 0.152 * build, 0.327, 0, 0.1, 0.026, 0.09, 0, 0, s * -0.16), accent);
-      gbChest.add(GEO.box, M(s * 0.152 * build, 0.342, 0.012, 0.056, 0.008, 0.032), glow);
+      gbChest.add(GEO.box, M(s * 0.150 * build, 0.325, 0, 0.094, 0.020, 0.086, 0, 0, s * -0.18), accent);
+      gbChest.add(GEO.box, M(s * 0.150 * build, 0.338, 0.012, 0.050, 0.007, 0.030), glow);
     }
-    // 首もと
-    gbChest.add(GEO.cyl, M(0, 0.31, 0, 0.066 * build, 0.05, 0.06 * build), suitDark);
-    // 立ち襟
-    const collar = new THREE.CylinderGeometry(0.082 * build, 0.074 * build, 0.062, 16, 1, true);
-    gbChest.add(collar, M(0, 0.328, 0, 1, 1, 0.86), suit);
-    collar.dispose();
-    gbChest.add(GEO.cyl, M(0, 0.356, 0, 0.083 * build, 0.013, 0.072 * build), accent);
+    // 首もと（インナー）と立ち襟（厚み付け）
+    gbChest.add(GEO.cyl, M(0, 0.305, 0, 0.062 * build, 0.05, 0.056 * build), suitDark);
+    {
+      const collar = new THREE.CylinderGeometry(0.080 * build, 0.072 * build, 0.062, 18, 1, true);
+      gbChest.add(collar, M(0, 0.326, 0, 1, 1, 0.86), suit);
+      const collarIn = new THREE.CylinderGeometry(0.072 * build, 0.066 * build, 0.062, 18, 1, true);
+      gbChest.add(collarIn, M(0, 0.326, 0, 1, 1, 0.86), suitDark);
+      collar.dispose(); collarIn.dispose();
+      gbChest.add(GEO.cyl, M(0, 0.354, 0, 0.083 * build, 0.012, 0.072 * build), accent);
+    }
     // 胸のトリオン発光ライン
-    gbChest.add(GEO.box, M(0, 0.19, 0.112 * build, 0.011, 0.14, 0.007), glow);
+    gbChest.add(GEO.box, M(0, 0.19, 0.113 * build, 0.010, 0.13, 0.006), glow);
     for (const s of [-1, 1]) {
-      gbChest.add(GEO.box, M(s * 0.056, 0.235, 0.107 * build, 0.006, 0.1, 0.007, 0, 0, s * 0.24), glow);
-      gbChest.add(GEO.box, M(s * 0.06, 0.14, 0.1 * build, 0.032, 0.11, 0.012, 0, 0, s * 0.48), accent);
+      gbChest.add(GEO.box, M(s * 0.056, 0.235, 0.108 * build, 0.005, 0.09, 0.006, 0, 0, s * 0.24), glow);
+      gbChest.add(GEO.box, M(s * 0.062, 0.14, 0.099 * build, 0.026, 0.085, 0.008, 0, 0, s * 0.46), suitShade);
     }
-    // 胸バッジ（隊章の小さなプレート）
-    gbChest.add(GEO.box, M(0.064 * build, 0.262, 0.106 * build, 0.052, 0.03, 0.008), accent);
-    gbChest.add(GEO.box, M(0.064 * build, 0.262, 0.111 * build, 0.03, 0.012, 0.006), glow);
+    // 胸バッジ
+    gbChest.add(GEO.box, M(0.062 * build, 0.262, 0.107 * build, 0.048, 0.028, 0.007), accent);
+    gbChest.add(GEO.box, M(0.062 * build, 0.262, 0.112 * build, 0.027, 0.011, 0.005), glow);
     // 背中の発光ライン
-    gbChest.add(GEO.box, M(0, 0.125, -0.11 * build, 0.12, 0.008, 0.006), glow);
-    gbChest.add(GEO.box, M(0, 0.095, -0.108 * build, 0.008, 0.06, 0.006), glow);
+    gbChest.add(GEO.box, M(0, 0.125, -0.112 * build, 0.12, 0.007, 0.006), glow);
+    gbChest.add(GEO.box, M(0, 0.095, -0.110 * build, 0.007, 0.06, 0.006), glow);
     this._mesh(gbChest, MAT.cloth, J.chest, -1, false, 0.012);
 
     // ---- 首 ----
     J.neck = this._joint(J.chest, 0, 0.30, 0);
     const gbNeck = new GeoBuilder();
-    gbNeck.add(GEO.cyl, M(0, 0.075, 0.002, 0.052 * build, 0.09, 0.048 * build), skin);
+    gbNeck.add(GEO.cyl, M(0, 0.075, 0.002, 0.050 * build, 0.092, 0.046 * build), skin);
     this._mesh(gbNeck, MAT.skin, J.neck, -1, false, 0.006);
 
-    // ---- 頭 ----
+    // ---- 頭・顔・髪 ----
     J.head = this._joint(J.neck, 0, 0.085, 0);
     // 頭は影の自己陰影（鼻の影など）で顔が汚れないよう castShadow を切る
     this._mesh(headGeo(skin), MAT.skin, J.head, -1, true, 0.0075);
     this._mesh(faceGeo(L), MAT.eye, J.head, 1);
     this._mesh(hairGeo(L), MAT.hair, J.head, -1, false, 0.0085);
 
-    // ---- 腕 ----
+    // ---- 腕（肩・肘を滑らかにつなぐ） ----
     const armLen = 0.285, foreLen = 0.26;
     for (const side of ['L', 'R']) {
       const s = side === 'L' ? 1 : -1;
       J['clav' + side] = this._joint(J.chest, s * 0.10 * build, 0.255, 0);
       J['arm' + side] = this._joint(J['clav' + side], s * 0.085 * build, 0, 0);
       const gbA = new GeoBuilder();
-      // 肩の装甲
-      gbA.add(GEO.sph, M(0, 0.012, 0, 0.064, 0.057, 0.062), pad);
-      addLimb(gbA, suit, armLen, 0.055 * build, 0.042 * build, 0.95, 0.03);
+      // 肩の関節（suit色で三角筋とつながる丸み）
+      gbA.add(GEO.sph, M(0, 0.006, 0, 0.062, 0.060, 0.060), suit);
+      addLimb(gbA, suit, armLen, 0.055 * build, 0.043 * build, 0.95, 0.045);
       // 上腕のバンド・発光ライン
-      gbA.add(GEO.box, M(s * 0.052 * build, -0.11, 0.0, 0.008, 0.085, 0.02), glow);
-      gbA.add(GEO.cyl, M(0, -0.145, 0, 0.051 * build, 0.028, 0.049 * build), accent);
-      gbA.add(GEO.cyl, M(0, -0.17, 0, 0.049 * build, 0.02, 0.047 * build), suitDark);
+      gbA.add(GEO.box, M(s * 0.052 * build, -0.115, 0.0, 0.007, 0.08, 0.019), glow);
+      gbA.add(GEO.cyl, M(0, -0.145, 0, 0.050 * build, 0.026, 0.048 * build), accent);
+      gbA.add(GEO.cyl, M(0, -0.170, 0, 0.048 * build, 0.020, 0.046 * build), suitShade);
+      // 袖のたるみ（小さなシワ）
+      gbA.add(GEO.sphLo, M(0, -0.235, 0.030, 0.030, 0.020, 0.016), suitShade);
       this._mesh(gbA, MAT.cloth, J['arm' + side], -1, false, 0.011);
 
       J['elbow' + side] = this._joint(J['arm' + side], 0, -armLen, 0);
       const gbE = new GeoBuilder();
-      addLimb(gbE, suit, foreLen, 0.042 * build, 0.033 * build, 0.95, 0.03);
-      // 肘パッド
-      gbE.add(GEO.sph, M(0, 0.002, 0, 0.047, 0.046, 0.047), pad);
-      gbE.add(GEO.box, M(0, 0.006, 0.046, 0.022, 0.008, 0.008), glow);
-      // 前腕：トリガー発光ブレスレット
-      gbE.add(GEO.cyl, M(0, -foreLen + 0.088, 0, 0.039 * build, 0.022, 0.039 * build), dark);
-      gbE.add(GEO.cyl, M(0, -foreLen + 0.08, 0, 0.0405 * build, 0.008, 0.0405 * build), glow);
-      // 手首のグローブ
-      gbE.add(GEO.cyl, M(0, -foreLen + 0.03, 0, 0.036 * build, 0.075, 0.036 * build), glove);
+      // 肘の関節（suit色。上腕・前腕の間を丸く埋める）
+      gbE.add(GEO.sphMid, M(0, 0.002, 0, 0.045, 0.047, 0.045), suit);
+      addLimb(gbE, suit, foreLen, 0.043 * build, 0.033 * build, 0.95, 0.045);
+      // 肘パッド（小さめ・suitShadeで服になじませる）
+      gbE.add(GEO.sphLo, M(0, 0.004, -0.030, 0.036, 0.040, 0.026), suitShade);
+      gbE.add(GEO.box, M(0, 0.006, 0.046, 0.020, 0.007, 0.008), glow);
+      // 前腕：トリガー発光ブレスレットと袖口
+      gbE.add(GEO.cyl, M(0, -foreLen + 0.088, 0, 0.0385 * build, 0.022, 0.0385 * build), dark);
+      gbE.add(GEO.cyl, M(0, -foreLen + 0.080, 0, 0.040 * build, 0.008, 0.040 * build), glow);
+      gbE.add(GEO.cyl, M(0, -foreLen + 0.030, 0, 0.0355 * build, 0.070, 0.0355 * build), glove);
       this._mesh(gbE, MAT.cloth, J['elbow' + side], -1, false, 0.01);
 
       J['wrist' + side] = this._joint(J['elbow' + side], 0, -foreLen, 0);
@@ -599,46 +768,49 @@ export class Human {
       if (mitt) mitt.userData.mitt = true;
     }
 
-    // ---- 脚 ----
+    // ---- 脚（膝を滑らかにつなぐ） ----
     const thighLen = 0.42, shinLen = 0.40;
     for (const side of ['L', 'R']) {
       const s = side === 'L' ? 1 : -1;
       J['thigh' + side] = this._joint(J.hips, s * 0.088 * build, -0.045, 0);
       const gbT = new GeoBuilder();
-      addLimb(gbT, pants, thighLen, 0.082 * build, 0.064 * build, 1.0, 0.025);
-      // 腿のポーチ
-      gbT.add(GEO.box, M(s * 0.07 * build, -0.26, 0.012, 0.046, 0.1, 0.078, 0, 0, s * 0.1), dark);
-      gbT.add(GEO.box, M(s * 0.07 * build, -0.235, 0.052, 0.042, 0.014, 0.007), accent);
-      // 外ももの発光ライン・腿バンド
-      gbT.add(GEO.box, M(s * 0.086 * build, -0.13, 0.0, 0.008, 0.12, 0.018), glow);
-      gbT.add(GEO.cyl, M(0, -0.375, 0, 0.068 * build, 0.026, 0.064 * build), accent);
+      addLimb(gbT, pants, thighLen, 0.082 * build, 0.065 * build, 1.0, 0.035);
+      // 腿のポーチとバンド
+      gbT.add(GEO.box, M(s * 0.070 * build, -0.26, 0.012, 0.044, 0.095, 0.074, 0, 0, s * 0.1), dark);
+      gbT.add(GEO.box, M(s * 0.070 * build, -0.235, 0.051, 0.040, 0.013, 0.007), accent);
+      gbT.add(GEO.box, M(s * 0.086 * build, -0.13, 0.0, 0.007, 0.115, 0.017), glow);
+      gbT.add(GEO.cyl, M(0, -0.375, 0, 0.067 * build, 0.025, 0.063 * build), accent);
+      // 腿の布のシワ（内もも側）
+      gbT.add(GEO.sphLo, M(-s * 0.040 * build, -0.20, 0.030, 0.022, 0.055, 0.020, 0.1, 0, s * 0.2), pantsShade);
       this._mesh(gbT, MAT.cloth, J['thigh' + side], -1, false, 0.012);
 
       J['shin' + side] = this._joint(J['thigh' + side], 0, -thighLen, 0);
       const gbS = new GeoBuilder();
-      addLimb(gbS, pants, shinLen, 0.064 * build, 0.042 * build, 1.0, 0.03);
+      // 膝の関節（pants色で大腿・下腿の間を丸く埋める）
+      gbS.add(GEO.sphMid, M(0, 0.002, 0, 0.066 * build, 0.068, 0.064 * build), pants);
+      addLimb(gbS, pants, shinLen, 0.064 * build, 0.042 * build, 1.0, 0.04);
       // 膝パッド
-      gbS.add(GEO.sph, M(0, 0.006, 0.014, 0.053, 0.056, 0.05), pad);
-      gbS.add(GEO.box, M(0, 0.006, 0.058, 0.03, 0.01, 0.01), glow);
+      gbS.add(GEO.sphLo, M(0, 0.004, 0.030, 0.050, 0.056, 0.038), suitShade);
+      gbS.add(GEO.box, M(0, 0.006, 0.062, 0.028, 0.009, 0.008), glow);
       // すね当て
-      gbS.add(GEO.box, M(0, -0.16, 0.046, 0.062, 0.19, 0.025, 0.05, 0, 0), accent);
-      gbS.add(GEO.box, M(0, -0.16, 0.06, 0.012, 0.15, 0.008, 0.05, 0, 0), glow);
+      gbS.add(GEO.box, M(0, -0.16, 0.044, 0.056, 0.185, 0.020, 0.05, 0, 0), accent);
+      gbS.add(GEO.box, M(0, -0.16, 0.056, 0.011, 0.145, 0.007, 0.05, 0, 0), glow);
       this._mesh(gbS, MAT.cloth, J['shin' + side], -1, false, 0.012);
       // ブーツの筒（革の質感）とトップの縁
       const gbBS = new GeoBuilder();
       const bootH = 0.19;
-      const bg = limbGeo(0.049 * build, 0.044 * build, bootH, 14, 0.02);
+      const bg = limbGeo(0.049 * build, 0.044 * build, bootH, 16, 0.02);
       gbBS.add(bg, M(0, -shinLen + 0.01 + bootH, 0, 1, 1, 1.06), boot); bg.dispose();
-      gbBS.add(GEO.cyl, M(0, -shinLen + 0.19, 0, 0.05 * build, 0.03, 0.053 * build), accent);
+      gbBS.add(GEO.cyl, M(0, -shinLen + 0.19, 0, 0.050 * build, 0.028, 0.053 * build), accent);
       this._mesh(gbBS, MAT.leather, J['shin' + side], -1, false, 0.009);
 
       J['ankle' + side] = this._joint(J['shin' + side], 0, -shinLen, 0);
       const gbF = new GeoBuilder();
-      gbF.add(GEO.sph, M(0, -0.045, 0.0, 0.05, 0.05, 0.055), boot);
-      gbF.add(GEO.sph, M(0, -0.052, 0.05, 0.05, 0.042, 0.105), boot);
-      gbF.add(GEO.sph, M(0, -0.055, 0.135, 0.046, 0.038, 0.05), boot);
-      gbF.add(GEO.box, M(0, -0.086, 0.05, 0.088, 0.022, 0.2), new THREE.Color(0x0a0b0e));
-      gbF.add(GEO.box, M(0, -0.032, 0.1, 0.064, 0.012, 0.06), accent);
+      gbF.add(GEO.sphMid, M(0, -0.045, 0.0, 0.050, 0.050, 0.055), boot);
+      gbF.add(GEO.sphMid, M(0, -0.052, 0.05, 0.050, 0.042, 0.105), boot);
+      gbF.add(GEO.sphLo, M(0, -0.055, 0.135, 0.046, 0.038, 0.050), boot);
+      gbF.add(GEO.box, M(0, -0.086, 0.05, 0.086, 0.020, 0.198), new THREE.Color(0x0a0b0e));
+      gbF.add(GEO.box, M(0, -0.032, 0.10, 0.060, 0.011, 0.058), accent);
       this._mesh(gbF, MAT.leather, J['ankle' + side], -1, true, 0.009);
     }
 

@@ -63,6 +63,7 @@ export function loadAllAssets() {
   const sets = ['asphalt', 'concrete', 'brick', 'paving', 'bark', 'grass'];
   const texP = Promise.all(sets.map((n) => loadSet(n).then((s) => { state.tex[n] = s; }).catch(() => { state.tex[n] = null; })));
   const leafP = loadTex(`${BASE}tex/leaf.png`, true);
+  const leafClusterP = loadTex(`${BASE}tex/leaf_cluster.png`, true);
   const treeP = Promise.all([loadJSON(`${BASE}trees/tree_oak.json`), loadTex(`${BASE}trees/tree_far.png`, true)])
     .then(([data, farTex]) => {
       if (data && farTex) {
@@ -71,7 +72,7 @@ export function loadAllAssets() {
         state.tree = { data, farTex };
       }
     }).catch(() => {});
-  state.promise = Promise.all([texP, leafP.then((t) => { state.tex.leaf = t; }), treeP]).then(() => {
+  state.promise = Promise.all([texP, leafP.then((t) => { state.tex.leaf = t; }), leafClusterP.then((t) => { state.tex.leafCluster = t; }), treeP]).then(() => {
     state.done = true;
     const subs = state.subs.splice(0);
     for (const cb of subs) { try { cb(state); } catch (e) { console.warn('asset subscriber failed', e); } }
@@ -88,6 +89,7 @@ export function onAssetsReady(cb) {
 export function assetsDone() { return state.done; }
 export function getTexSet(name) { return state.tex[name] || null; }
 export function getLeafTex() { return state.tex.leaf || null; }
+export function getLeafClusterTex() { return state.tex.leafCluster || state.tex.leaf || null; }
 export function getTreeAsset() { return state.tree; }
 
 // 素材の色画像を Canvas の repeating pattern として使う補助（読込前は null）

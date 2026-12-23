@@ -1,6 +1,6 @@
 // ===== 市街地・ビル内部・物理・破壊システム =====
 import * as THREE from 'three';
-import { setAssetsAnisotropy, loadAllAssets, onAssetsReady, assetsDone, getTexSet, getLeafTex, getTreeAsset, texPattern } from './assets.js';
+import { setAssetsAnisotropy, loadAllAssets, onAssetsReady, assetsDone, getTexSet, getLeafTex, getLeafClusterTex, getTreeAsset, texPattern } from './assets.js';
 
 export const FLOOR_H = 4;
 const WALL_T = 0.3;
@@ -120,66 +120,68 @@ function concreteTextures() {
   return out;
 }
 
-// オフィスビルのカーテンウォール（反射ガラスのグリッド）
+// オフィスビルのカーテンウォール（フラットな灰寄りのガラス＋細いアルミ枠）
 function officeTextures() {
   const out = [];
   for (let stage = 0; stage < 3; stage++) {
     const rnd = mulberry32(310 + stage * 7);
     const c = makeCanvas(256, 256), g = c.getContext('2d');
-    g.fillStyle = '#20262e'; g.fillRect(0, 0, 256, 256);
-    // 2×2のガラスパネル
+    // 枠（細いアルミフレーム）
+    g.fillStyle = '#8d949b'; g.fillRect(0, 0, 256, 256);
+    // 2×2のガラスパネル：平らなガラス。膨らんだ凹凸や強い映り込みの楔形は描かない
     for (let py = 0; py < 2; py++) for (let px = 0; px < 2; px++) {
-      const x0 = px * 128 + 7, y0 = py * 128 + 7, w = 114, h = 114;
-      const gr = g.createLinearGradient(x0, y0, x0 + w, y0 + h);
-      const tone = 0.85 + rnd() * 0.3;
-      gr.addColorStop(0, `rgb(${96 * tone | 0},${132 * tone | 0},${170 * tone | 0})`);
-      gr.addColorStop(0.45, `rgb(${48 * tone | 0},${74 * tone | 0},${104 * tone | 0})`);
-      gr.addColorStop(1, `rgb(${26 * tone | 0},${40 * tone | 0},${60 * tone | 0})`);
+      const x0 = px * 128 + 4, y0 = py * 128 + 5, w = 120, h = 118;
+      const tone = 0.95 + rnd() * 0.10;
+      const gr = g.createLinearGradient(0, y0, 0, y0 + h);
+      gr.addColorStop(0, `rgb(${212 * tone | 0},${208 * tone | 0},${200 * tone | 0})`);
+      gr.addColorStop(0.5, `rgb(${172 * tone | 0},${170 * tone | 0},${166 * tone | 0})`);
+      gr.addColorStop(1, `rgb(${142 * tone | 0},${141 * tone | 0},${140 * tone | 0})`);
       g.fillStyle = gr; g.fillRect(x0, y0, w, h);
-      // 空の映り込み（斜めのハイライト）
+      // 空の映り込みはごく淡い斜めの帯を1本だけ
       g.save(); g.beginPath(); g.rect(x0, y0, w, h); g.clip();
-      g.fillStyle = 'rgba(200,225,255,0.18)';
-      g.beginPath(); g.moveTo(x0 + 10, y0); g.lineTo(x0 + 42, y0); g.lineTo(x0, y0 + 70); g.lineTo(x0, y0 + 30); g.fill();
-      g.fillStyle = 'rgba(220,235,255,0.10)';
-      g.beginPath(); g.moveTo(x0 + 76, y0); g.lineTo(x0 + 88, y0); g.lineTo(x0 + 22, y0 + h); g.lineTo(x0 + 10, y0 + h); g.fill();
-      // 室内のブラインド／天井照明の気配
-      if (rnd() < 0.45) {
-        g.fillStyle = 'rgba(230,235,240,0.16)';
-        const bh = 10 + rnd() * 34; g.fillRect(x0, y0, w, bh);
-        g.strokeStyle = 'rgba(255,255,255,0.08)'; g.lineWidth = 1;
+      g.fillStyle = 'rgba(235,236,234,0.10)';
+      g.beginPath(); g.moveTo(x0 + 8, y0); g.lineTo(x0 + 40, y0); g.lineTo(x0 + 2, y0 + h); g.lineTo(x0 - 30, y0 + h); g.fill();
+      // 室内のブラインド（弱め）
+      if (rnd() < 0.32) {
+        g.fillStyle = 'rgba(225,230,236,0.09)';
+        const bh = 12 + rnd() * 30; g.fillRect(x0, y0, w, bh);
+        g.strokeStyle = 'rgba(255,255,255,0.05)'; g.lineWidth = 1;
         for (let ly = y0 + 3; ly < y0 + bh; ly += 4) { g.beginPath(); g.moveTo(x0, ly); g.lineTo(x0 + w, ly); g.stroke(); }
       }
-      if (rnd() < 0.3) { g.fillStyle = 'rgba(255,236,190,0.22)'; g.fillRect(x0 + 8 + rnd() * 60, y0 + 4, 26, 3); }
-      // 下枠の影
-      g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(x0, y0 + h - 5, w, 5);
+      // 下枠の影（細く）
+      g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(x0, y0 + h - 2, w, 2);
+      // 破損段階（ひび・穴）は従来どおり
       if (stage >= 1 && rnd() < 0.7) {
-        g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 1.3;
+        g.strokeStyle = 'rgba(235,240,244,0.7)'; g.lineWidth = 1.1;
         const cx = x0 + 20 + rnd() * 74, cy = y0 + 20 + rnd() * 74;
         for (let i = 0; i < 9; i++) { const a = i / 9 * 6.283 + rnd() * 0.3; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * (16 + rnd() * 44), cy + Math.sin(a) * (16 + rnd() * 44)); g.stroke(); }
       }
       if (stage >= 2 && rnd() < 0.7) {
-        g.fillStyle = 'rgba(12,16,22,0.9)';
+        g.fillStyle = 'rgba(40,46,52,0.85)';
         g.beginPath(); const cx = x0 + 30 + rnd() * 54, cy = y0 + 30 + rnd() * 54; g.moveTo(cx, cy);
         for (let k = 0; k < 8; k++) { const a = k / 8 * 6.283; const rr = 14 + rnd() * 28; g.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
         g.fill();
       }
       g.restore();
     }
-    // アルミフレームのハイライト
-    g.strokeStyle = 'rgba(190,205,220,0.5)'; g.lineWidth = 2;
-    g.strokeRect(1, 1, 254, 254); g.beginPath(); g.moveTo(128, 0); g.lineTo(128, 256); g.moveTo(0, 128); g.lineTo(256, 128); g.stroke();
+    // 細い中桟（縦横）と外枠のハイライト
+    g.strokeStyle = 'rgba(178,186,194,0.85)'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(128, 0); g.lineTo(128, 256); g.moveTo(0, 128); g.lineTo(256, 128); g.stroke();
+    g.strokeStyle = 'rgba(220,226,232,0.35)'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(126, 0); g.lineTo(126, 256); g.moveTo(0, 126); g.lineTo(256, 126); g.stroke();
+    g.strokeStyle = 'rgba(176,183,190,0.9)'; g.lineWidth = 5;
+    g.strokeRect(2.5, 2.5, 251, 251);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-    // 粗さ(G)・金属度(B)マップ：ガラス面はつるつるの金属光沢（空を映す）、フレームは粗い
+    // 粗さ(G)・金属度(B)マップ：ガラス面はなめらかなガラス（強すぎない金属度）、フレームは粗い
     const rc = makeCanvas(256, 256), gr = rc.getContext('2d');
-    gr.fillStyle = 'rgb(0,150,90)'; gr.fillRect(0, 0, 256, 256);
+    gr.fillStyle = 'rgb(0,170,64)'; gr.fillRect(0, 0, 256, 256);
     const rr = mulberry32(900 + stage);
     for (let py = 0; py < 2; py++) for (let px = 0; px < 2; px++) {
-      const x0 = px * 128 + 7, y0 = py * 128 + 7, w = 114, h = 114;
+      const x0 = px * 128 + 4, y0 = py * 128 + 5, w = 120, h = 118;
       const rg = gr.createLinearGradient(x0, y0, x0 + w * 0.6, y0 + h);
-      rg.addColorStop(0, 'rgb(0,10,245)'); rg.addColorStop(0.6, 'rgb(0,22,235)'); rg.addColorStop(1, 'rgb(0,40,225)');
+      rg.addColorStop(0, 'rgb(0,112,8)'); rg.addColorStop(0.6, 'rgb(0,116,8)'); rg.addColorStop(1, 'rgb(0,124,6)');
       gr.fillStyle = rg; gr.fillRect(x0, y0, w, h);
-      // ガラスの拭きムラ
-      for (let i = 0; i < 3; i++) { gr.fillStyle = `rgba(0,${70 + rr() * 60 | 0},210,0.28)`; gr.fillRect(x0 + rr() * w, y0, 2 + rr() * 5, h); }
+      for (let i = 0; i < 2; i++) { gr.fillStyle = `rgba(0,${66 + rr() * 30 | 0},136,0.20)`; gr.fillRect(x0 + rr() * w, y0, 2 + rr() * 4, h); }
     }
     const rm = new THREE.CanvasTexture(rc); rm.colorSpace = THREE.NoColorSpace; rm.anisotropy = 4;
     // 夜に灯る窓（エミッシブ）マップ：一部の窓だけ暖色で光る
@@ -187,9 +189,8 @@ function officeTextures() {
     eg.fillStyle = '#000000'; eg.fillRect(0, 0, 256, 256);
     const ernd = mulberry32(700 + stage * 13);
     for (let py = 0; py < 6; py++) for (let px = 0; px < 6; px++) {
-      // パネルを 6×6 の小窓に分け、一部の部屋だけ灯りがついたように描く
       const x0 = px * 42 + 7, y0 = py * 42 + 7, w = 28, h = 30;
-      if (ernd() < 0.2) {
+      if (ernd() < 0.14) {
         const warm = ernd() < 0.82;
         const cc = warm ? `rgba(${205 + ernd() * 36 | 0},${150 + ernd() * 30 | 0},${84 + ernd() * 36 | 0},` : `rgba(${140 + ernd() * 30 | 0},${172 + ernd() * 20 | 0},${205 + ernd() * 26 | 0},`;
         const a = 0.4 + ernd() * 0.4;
@@ -317,32 +318,31 @@ function skylineTextures() {
   const e = makeCanvas(S, S), ge = e.getContext('2d');
   const rnd = mulberry32(11);
   const grad = g.createLinearGradient(0, 0, 0, S);
-  grad.addColorStop(0, '#9aabc2'); grad.addColorStop(1, '#74869e');
+  grad.addColorStop(0, '#9aa4ae'); grad.addColorStop(1, '#78828d');
   g.fillStyle = grad; g.fillRect(0, 0, S, S);
   ge.fillStyle = '#000000'; ge.fillRect(0, 0, S, S);
   const cols = 8, rows = 8, cw = S / cols, rh = S / rows;
   for (let ry = 0; ry < rows; ry++) {
-    g.fillStyle = 'rgba(44,56,74,0.42)'; g.fillRect(0, ry * rh, S, 4);
-    g.fillStyle = 'rgba(225,234,244,0.25)'; g.fillRect(0, ry * rh + 4, S, 2);
+    g.fillStyle = 'rgba(48,56,66,0.42)'; g.fillRect(0, ry * rh, S, 4);
+    g.fillStyle = 'rgba(225,232,240,0.25)'; g.fillRect(0, ry * rh + 4, S, 2);
     for (let cx = 0; cx < cols; cx++) {
       const x = cx * cw + 5, y = ry * rh + 10, w = cw - 10, h = rh - 18;
       const v = 0.85 + rnd() * 0.32;
       const gl = g.createLinearGradient(0, y, 0, y + h);
-      gl.addColorStop(0, `rgb(${128 * v | 0},${158 * v | 0},${192 * v | 0})`);
-      gl.addColorStop(0.55, `rgb(${62 * v | 0},${86 * v | 0},${116 * v | 0})`);
-      gl.addColorStop(1, `rgb(${36 * v | 0},${52 * v | 0},${74 * v | 0})`);
+      gl.addColorStop(0, `rgb(${120 * v | 0},${132 * v | 0},${146 * v | 0})`);
+      gl.addColorStop(0.55, `rgb(${86 * v | 0},${98 * v | 0},${112 * v | 0})`);
+      gl.addColorStop(1, `rgb(${62 * v | 0},${72 * v | 0},${84 * v | 0})`);
       g.fillStyle = gl; g.fillRect(x, y, w, h);
       // 空の映り込み（斜めのハイライト）
       g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
-      g.fillStyle = 'rgba(214,232,255,0.18)';
+      g.fillStyle = 'rgba(214,228,244,0.14)';
       g.beginPath(); g.moveTo(x + w * 0.12, y); g.lineTo(x + w * 0.44, y); g.lineTo(x + w * 0.06, y + h); g.lineTo(x - w * 0.26, y + h); g.fill();
       g.restore();
-      g.fillStyle = 'rgba(54,66,84,0.55)'; g.fillRect(cx * cw, ry * rh, 3.5, rh);
-      // 夜の明かり（一部の窓だけ灯る）
+      g.fillStyle = 'rgba(54,62,72,0.55)'; g.fillRect(cx * cw, ry * rh, 3.5, rh);
+      // 夜の明かり（一部の窓だけ灯る）：書き込むのはエミッシブマップだけ。昼の map には焼き込まない
       if (rnd() < 0.24) {
         const warm = rnd() < 0.72; const k = 0.55 + rnd() * 0.45;
         const col = warm ? `rgb(${255 * k | 0},${212 * k | 0},${140 * k | 0})` : `rgb(${200 * k | 0},${230 * k | 0},${255 * k | 0})`;
-        g.fillStyle = col; g.fillRect(x + 3, y + 3, w - 6, h - 6);
         ge.fillStyle = col; ge.fillRect(x + 3, y + 3, w - 6, h - 6);
       }
     }
@@ -594,10 +594,10 @@ function grassTexture() {
 function waterTexture() {
   const S = 512, c = makeCanvas(S, S), g = c.getContext('2d');
   const rnd = mulberry32(17);
-  noiseFill(g, S, S, [30, 58, 82], 12, rnd);
+  noiseFill(g, S, S, [36, 86, 118], 14, rnd);
   for (let i = 0; i < 420; i++) {
     const y = rnd() * S, x = rnd() * S, w = 20 + rnd() * 90;
-    g.strokeStyle = `rgba(160,210,235,${0.03 + rnd() * 0.09})`; g.lineWidth = 1 + rnd() * 2;
+    g.strokeStyle = `rgba(170,220,240,${0.05 + rnd() * 0.10})`; g.lineWidth = 1 + rnd() * 2;
     g.beginPath(); g.moveTo(x, y); g.lineTo(x + w, y + (rnd() - 0.5) * 4); g.stroke();
   }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 2);
@@ -726,7 +726,8 @@ function makeRailBeamGeo() {
 function waterNormalTexture() {
   const S = 256;
   const h = new Float32Array(S * S);
-  const waves = [[2, 1, 0.5, 0.3], [3, -2, 0.36, 1.1], [5, 3, 0.28, 2.4], [7, -5, 0.2, 0.7], [11, 6, 0.13, 1.6], [13, -8, 0.09, 0.2]];
+  // 方向の偏りで縞に見えないよう、反対向きの波も混ぜる
+  const waves = [[2, 1, 0.42, 0.3], [1, -2, 0.36, 1.1], [3, -2, 0.30, 2.4], [2, 3, 0.28, 0.9], [5, 3, 0.22, 2.0], [-3, 5, 0.20, 0.4], [7, -5, 0.16, 0.7], [5, 7, 0.14, 1.9], [11, 6, 0.11, 1.6], [-6, 11, 0.10, 0.8], [13, -8, 0.08, 0.2], [9, 12, 0.07, 2.7]];
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     let v = 0;
     for (const [fx, fy, amp, ph] of waves) v += Math.sin((x / S) * Math.PI * 2 * fx + (y / S) * Math.PI * 2 * fy + ph) * amp;
@@ -782,6 +783,8 @@ class InstPool {
       scene.add(im); return im;
     });
     this.free = caps.map(c => { const a = []; for (let k = c - 1; k >= 0; k--) a.push(k); return a; });
+    this.used = caps.map(() => new Set());   // 使用中のインスタンス番号
+    this.slotH = caps.map(c => new Array(c).fill(null));   // 番号→ハンドル（削除時に末尾を詰めて更新する）
     this.dirty = new Set();
   }
   add(m, color, stage = 0) {
@@ -791,22 +794,39 @@ class InstPool {
     const idx = this.free[s].pop();
     const mesh = this.meshes[s];
     mesh.setMatrixAt(idx, m); if (color) mesh.setColorAt(idx, color);
+    const h = { s, idx, m, c: color };
+    this.slotH[s][idx] = h; this.used[s].add(idx);
     this.dirty.add(s);
-    return { s, idx, m, c: color };
+    return h;
   }
   remove(h) {
     if (!h || h.idx < 0) return;
-    this.meshes[h.s].setMatrixAt(h.idx, ZERO_M);
-    this.free[h.s].push(h.idx); this.dirty.add(h.s); h.idx = -1;
+    const s = h.s, mesh = this.meshes[s];
+    // 末尾の使用番号を空き番号へ詰める（使用番号が常に 0..count-1 に並ぶので、count で切っても漏れず、無駄なゼロ行列も増えない）
+    let last = -1;
+    for (const i of this.used[s]) if (i > last) last = i;
+    if (last !== h.idx && last >= 0) {
+      const mh = this.slotH[s][last];
+      mesh.setMatrixAt(h.idx, mh.m);
+      if (mh.c) mesh.setColorAt(h.idx, mh.c);
+      this.slotH[s][h.idx] = mh; mh.idx = h.idx;
+      mesh.setMatrixAt(last, ZERO_M); this.slotH[s][last] = null;
+      this.used[s].delete(last);
+    } else {
+      this.slotH[s][last] = null;
+      this.used[s].delete(last);
+    }
+    this.free[s].push(last); this.dirty.add(s); h.idx = -1;
   }
   setStage(h, s) {
     if (!h || h.idx < 0) return;
     s = Math.min(s, this.meshes.length - 1);
     if (h.s === s || !this.free[s].length) return;
-    this.meshes[h.s].setMatrixAt(h.idx, ZERO_M); this.free[h.s].push(h.idx); this.dirty.add(h.s);
-    const idx = this.free[s].pop();
-    this.meshes[s].setMatrixAt(idx, h.m); if (h.c) this.meshes[s].setColorAt(idx, h.c);
-    this.dirty.add(s); h.s = s; h.idx = idx;
+    // 詰め直しで h の番号は変わるので、新しいハンドルを返す
+    const m = h.m, c = h.c;
+    this.remove(h);
+    const nh = this.add(m, c, s);
+    if (nh) { h.s = nh.s; h.idx = nh.idx; this.slotH[nh.s][nh.idx] = h; }
   }
   setColor(h, c) {
     if (!h || h.idx < 0) return; h.c = c; this.meshes[h.s].setColorAt(h.idx, c); this.dirty.add(h.s);
@@ -818,7 +838,7 @@ class InstPool {
     }
     this.dirty.clear();
     for (let i = 0; i < this.meshes.length; i++) {
-      const c = this.caps[i] - this.free[i].length;
+      const c = this.used[i].size;
       if (this.meshes[i].count !== c) this.meshes[i].count = c;
     }
   }
@@ -949,7 +969,8 @@ export class City {
   // ステージ切替用：この街が作ったオブジェクトをすべて片付ける
   dispose() {
     this._disposed = true;
-    this.treeItems = null; this.treePools = null; this.treeFarPool = null;
+    this.treeItems = null; this.treePools = null; this.treeFarPool = null; this.treeFarMat = null; this.treeLeafMat = null;
+    this.skylineMat = null; this.skylineEmiMap = null;
     if (this.root.parent) this.root.parent.remove(this.root);
     const seen = new Set();
     this.root.traverse((o) => {
@@ -982,7 +1003,7 @@ export class City {
     // 壁面の細かい箱は影を落とさない（建物ごとの影プロキシ _buildShadowProxy に任せる＝シャドウパスの三角形を大幅削減）
     const mkPool = (mats, cap) => { const p = new InstPool(s, boxGeo, mats, cap, { cast: false, receive: true }); p.isFacade = true; return p; };
     this.pConcrete = mkPool(this.texConcrete.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.86, metalness: 0.04, envMapIntensity: 0.55 })), [5800, 1700, 1000]);
-    this.pOffice = mkPool(this.texOffice.map(t => new THREE.MeshStandardMaterial({ map: t.map, roughnessMap: t.rm, metalnessMap: t.rm, emissiveMap: t.em, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0, roughness: 1.0, metalness: 1.0, envMapIntensity: 1.6 })), [2400, 650, 450]);
+    this.pOffice = mkPool(this.texOffice.map(t => new THREE.MeshStandardMaterial({ map: t.map, roughnessMap: t.rm, metalnessMap: t.rm, emissiveMap: t.em, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0, roughness: 1.0, metalness: 1.0, envMapIntensity: 0.28 })), [2400, 650, 450]);
     this.pBrick = mkPool(this.texBrick.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, metalness: 0.04, envMapIntensity: 0.5 })), [1400, 420, 300]);
     const gMats = this.texGlass.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.06, metalness: 0.5, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.8 }));
     this.pGlass = new InstPool(s, boxGeo, gMats, [2600, 700], { cast: false, receive: false });
@@ -1129,16 +1150,19 @@ export class City {
       const rep = 260 / 6.5;
       const setT = (t, rp) => { if (!t) return null; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rp, rp); return t; };
       this.grassMat.map = setT(grass.color, rep);
-      if (grass.normal) { this.grassMat.normalMap = setT(grass.normal, rep); this.grassMat.normalScale.set(0.7, 0.7); }
-      if (grass.rough) this.grassMat.roughnessMap = setT(grass.rough, rep);
-      this.grassMat.roughness = 1.0; this.grassMat.color.setRGB(0.92, 0.95, 0.86); this.grassMat.needsUpdate = true;
+      if (grass.normal) { this.grassMat.normalMap = setT(grass.normal, rep); this.grassMat.normalScale.set(0.42, 0.42); }
+      // 芝の粗さマップは暗く（つるつる＝鏡面ギラつきの原因）なっていたため使わない。拡散寄りのつや消しにする
+      this.grassMat.roughnessMap = null;
+      this.grassMat.roughness = 1.0; this.grassMat.metalness = 0.0; this.grassMat.envMapIntensity = 0.08;
+      this.grassMat.color.setRGB(0.92, 0.95, 0.86); this.grassMat.needsUpdate = true;
       if (this.grassSlopeMat) {
         const g2 = grass.color.clone(); g2.wrapS = g2.wrapT = THREE.RepeatWrapping; g2.repeat.set(1, 1); g2.userData.shared = true; g2.needsUpdate = true;
         this.grassSlopeMat.map = g2;
         if (grass.normal) {
           const n2 = grass.normal.clone(); n2.wrapS = n2.wrapT = THREE.RepeatWrapping; n2.repeat.set(1, 1); n2.userData.shared = true; n2.needsUpdate = true;
-          this.grassSlopeMat.normalMap = n2; this.grassSlopeMat.normalScale.set(1.0, 1.0);
+          this.grassSlopeMat.normalMap = n2; this.grassSlopeMat.normalScale.set(0.42, 0.42);
         }
+        this.grassSlopeMat.roughness = 1.0; this.grassSlopeMat.metalness = 0.0; this.grassSlopeMat.envMapIntensity = 0.06;
         this.grassSlopeMat.color.setRGB(0.92, 0.95, 0.86); this.grassSlopeMat.needsUpdate = true;
       }
     }
@@ -1163,8 +1187,10 @@ export class City {
   }
 
   // ---- 街路樹：ez-tree (MIT) から書き出した Oak Small の3段LODを InstancedMesh で並べる ----
+  // 葉は「小さい葉が多数ついた枝葉クラスター」の透過テクスチャを1枚の葉カードに貼る（三角形は増やさない）
   _applyTrees() {
-    const ta = getTreeAsset(); const leafTex = getLeafTex();
+    const ta = getTreeAsset(); const leafCluster = getLeafClusterTex(); const leafSingle = getLeafTex();
+    const leafTex = leafCluster || leafSingle;
     if (!ta || !leafTex || !this.treeSpots || !this.treeSpots.length || this.treeItems) return;
     const d = ta.data, s = this.scene;
     // 手続きの仮ツリー（円柱＋二十面体）を外す
@@ -1188,7 +1214,9 @@ export class City {
       if (bark.normal) { barkMat.normalMap = bark.normal; barkMat.normalScale.set(0.9, 0.9); }
       if (bark.rough) barkMat.roughnessMap = bark.rough; barkMat.roughness = 1.0;
     }
-    const leafMat = new THREE.MeshStandardMaterial({ map: leafTex, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.85, metalness: 0.0, envMapIntensity: 0.3 });
+    const leafMat = new THREE.MeshStandardMaterial({ map: leafTex, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.25, emissive: new THREE.Color(0.34, 0.40, 0.28), emissiveMap: leafTex, emissiveIntensity: 0.42 });
+    // 近景と遠景の葉の明るさ・色味をそろえるため、遠景ビルボードはライト依存をやめて色を環境ごとに調整する
+    this.treeLeafMat = leafMat;
     const geoNB = buildGeo(d.near.branches), geoNL = buildGeo(d.near.leaves);
     const geoMB = buildGeo(d.mid.branches), geoML = buildGeo(d.mid.leaves);
     this.treePools = {
@@ -1212,8 +1240,10 @@ export class City {
       1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0], 3));
     fg.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
     fg.computeBoundingSphere();
-    const farMat = new THREE.MeshStandardMaterial({ map: ta.farTex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9, metalness: 0.0, envMapIntensity: 0.25 });
+    const farMat = new THREE.MeshBasicMaterial({ map: ta.farTex, alphaTest: 0.4, side: THREE.DoubleSide, fog: true, color: new THREE.Color(0.62, 0.70, 0.58) });
+    this.treeFarMat = farMat;
     this.treeFarPool = new InstPool(s, fg, [farMat], [this.treeSpots.length + 4], { cast: false, receive: false });
+    this._applyTreeEnvTint();
     this.treeItems = this.treeSpots.map((sp) => {
       const k = sp.hgt / d.height;   // 目標の木の高さ(約6〜7m)に合わせてスケール
       const mm = new THREE.Matrix4().makeRotationY(sp.rot);
@@ -1236,6 +1266,15 @@ export class City {
     else if (stage === 1) { it.hB = P.midB.add(it.m, null, 0); it.hL = P.midL.add(it.m, col, 0); }
     else { it.hF = this.treeFarPool.add(it.m, col, 0); }
     it.stage = stage;
+  }
+
+  // 遠景の木の色味を環境の光に合わせる（近景の葉と同じ明るさ・色に）
+  _applyTreeEnvTint() {
+    if (!this.treeFarMat) return;
+    const env = this.envLook || this.env;
+    const tint = env === 'night' ? [0.10, 0.13, 0.20] : env === 'dusk' ? [0.52, 0.40, 0.36] : env === 'fog' ? [0.52, 0.58, 0.62] : [0.62, 0.70, 0.58];
+    this.treeFarMat.color.setRGB(tint[0], tint[1], tint[2]);
+    this.treeFarMat.needsUpdate = false;
   }
 
   _updateTrees(dt, camPos, q) {
@@ -1326,8 +1365,8 @@ export class City {
     this.waterNormal = waterNormalTexture(); this.waterNormal.repeat.set(26, 9);
     this.waterTex = waterTexture();
     this.waterMat = new THREE.MeshStandardMaterial({
-      map: this.waterTex, color: 0x6fa6bd, roughness: 0.06, metalness: 0.68, envMapIntensity: 1.85,
-      normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.4, 0.4), transparent: true, opacity: 0.94,
+      map: this.waterTex, color: 0x6ab4d4, roughness: 0.5, metalness: 0.04, envMapIntensity: 0.45,
+      normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.45, 0.45),
     });
     const water = new THREE.Mesh(new THREE.PlaneGeometry(244, 84).rotateX(-Math.PI / 2), this.waterMat);
     water.position.set(0, 0.1, 0); this.scene.add(water);
@@ -1522,6 +1561,7 @@ export class City {
   setEnvLook(env) {
     this.envLook = env;
     const night = env === 'night', dusk = env === 'dusk', fog = env === 'fog';
+    this._applyTreeEnvTint();
     // オフィス窓：夜は室内灯（窓の一部）が暖色で灯る。夕方・霧はほんのり
     const ei = night ? 0.7 : dusk ? 0.26 : fog ? 0.18 : 0.0;
     if (this.pOffice) this.pOffice.meshes.forEach((mesh, i) => {
@@ -1666,7 +1706,11 @@ export class City {
     b.height = b.floors * FLOOR_H;
     // 外観スタイルに応じたファサードプールと色味
     b.pool = b.style === 'office' ? this.pOffice : b.style === 'shop' ? this.pBrick : this.pConcrete;
-    if (b.style === 'office') b.tint = new THREE.Color(0.80 + r() * 0.16, 0.86 + r() * 0.12, 0.94 + r() * 0.08);
+    if (b.style === 'office') {
+      b.tint = new THREE.Color(0.88 + r() * 0.08, 0.89 + r() * 0.08, 0.90 + r() * 0.08);
+      // 壁タイル用：空の青い環境光で青っぽく転ばないよう、暖色寄りの明るいグレーで補正（乱数は消費しない）
+      b.wallTint = new THREE.Color(1.46 + (b.tint.g - 0.89) * 1.0, 1.06 + (b.tint.b - 0.90) * 1.0, 0.78 + (b.tint.r - 0.88) * 1.0);
+    }
     else if (b.style === 'shop') b.tint = new THREE.Color(0.92 + r() * 0.1, 0.84 + r() * 0.1, 0.76 + r() * 0.1);
     b.stairX = [[b.x0 + 0.4, b.x0 + 2.2], [b.x0 + 2.4, b.x0 + 4.2]];
     b.stairZ0 = b.z0 + 1.6; b.stairLen = 5.5;
@@ -1776,6 +1820,7 @@ export class City {
     const winProb = b.style === 'office' ? 0.5 : b.style === 'shop' ? 0.6 : 0.35;
     const litProb = 0.35 + r() * 0.4;
     const pool = b.pool || this.pConcrete;
+    const wallTint = b.wallTint || b.tint;
     const darkGlass = new THREE.Color(0.22, 0.29, 0.4);
     const pillarColor = b.tint.clone().multiplyScalar(0.8);
     for (let f = 0; f < b.floors; f++) {
@@ -1800,7 +1845,7 @@ export class City {
             if (f === 0) b.facade1[sd.key].push({ a0: eA0, a1, kind: 'door' });
             continue;
           }
-          const color = b.tint;
+          const color = wallTint;
           const isWin = (f === 0 ? r() < winProb * 0.8 : r() < winProb) && !(sd.key === 'W' && f === 0 && i < 3);
           if (isWin) {
             const shop = f === 0 && b.style === 'shop';
@@ -1824,7 +1869,7 @@ export class City {
     }
     // パラペット
     const roofY = b.height;
-    const pc = b.tint.clone().multiplyScalar(0.9);
+    const pc = wallTint.clone().multiplyScalar(0.9);
     const fe = b.fireEscape;
     const feTop = fe ? ((fe.floors - 1) % 2 === 0 ? fe.start + fe.len + 0.75 : fe.start - 0.75) : null;
     for (const sd of sides) {
@@ -2595,9 +2640,14 @@ export class City {
   _buildSkyline() {
     const r = this.rnd;
     const { map, emissive } = skylineTextures();
-    const emiI = this.env === 'night' ? 1.35 : this.env === 'fog' ? 0.75 : this.env === 'dusk' ? 0.95 : 0.42;
+    // 昼は窓明かり完全にゼロ。夕方・霧は控えめ、夜だけ灯す
+    const emiI = this.env === 'night' ? 1.35 : this.env === 'fog' ? 0.5 : this.env === 'dusk' ? 0.42 : 0.0;
     const mat = new THREE.MeshLambertMaterial({ map, emissive: new THREE.Color(1, 1, 1), emissiveMap: emissive, emissiveIntensity: emiI });
     this.skylineMat = mat;
+    this.skylineEmiBase = emiI;
+    this.skylineEmiMap = emissive;
+    const river = this.layout === 'river';
+    const nA = river ? 60 : 112, nB = river ? 64 : 124, nC = river ? 42 : 92;
     const roofBatch = new BoxBatch();
     const roofCol = new THREE.Color(0.42, 0.48, 0.58);
     // 近景リング（142〜188m）：窓のある中層ビル
@@ -2616,8 +2666,8 @@ export class City {
         antBatch.boxC(ax - 1.4, h + 0.5 + ah * 0.8, az - 0.08, ax + 1.4, h + 0.5 + ah * 0.8 + 0.12, az + 0.08, new THREE.Color(0.36, 0.4, 0.47), 1 / 8);
       }
     };
-    for (let i = 0; i < 112; i++) {
-      const a = (i / 112) * Math.PI * 2 + (r() - 0.5) * 0.04;
+    for (let i = 0; i < nA; i++) {
+      const a = (i / nA) * Math.PI * 2 + (r() - 0.5) * 0.04;
       const dist = 142 + r() * 46;
       const x = Math.cos(a) * dist, z = Math.sin(a) * dist;
       const w = 11 + r() * 18, d = 11 + r() * 18, h = 14 + r() * 34;
@@ -2627,8 +2677,8 @@ export class City {
     const meshA = new THREE.Mesh(bbA.build(), mat); this.scene.add(meshA);
     // 中景リング（194〜282m）：背の高いビル群
     const bbB = new BoxBatch();
-    for (let i = 0; i < 124; i++) {
-      const a = (i / 124) * Math.PI * 2 + (r() - 0.5) * 0.04;
+    for (let i = 0; i < nB; i++) {
+      const a = (i / nB) * Math.PI * 2 + (r() - 0.5) * 0.04;
       const dist = 194 + r() * 88;
       const x = Math.cos(a) * dist, z = Math.sin(a) * dist;
       const w = 14 + r() * 24, d = 14 + r() * 24, h = 22 + r() * 68;
@@ -2642,8 +2692,8 @@ export class City {
     this.scene.add(meshAnt);
     // 超遠景リング（300〜410m）：空に溶ける高層シルエット（山の稜線が上に覗く高さ）
     const bbC = new BoxBatch();
-    for (let i = 0; i < 92; i++) {
-      const a = (i / 92) * Math.PI * 2 + (r() - 0.5) * 0.05;
+    for (let i = 0; i < nC; i++) {
+      const a = (i / nC) * Math.PI * 2 + (r() - 0.5) * 0.05;
       const dist = 300 + r() * 110;
       const x = Math.cos(a) * dist, z = Math.sin(a) * dist;
       const w = 18 + r() * 34, d = 18 + r() * 34, h = 26 + r() * 58;

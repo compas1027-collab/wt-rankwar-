@@ -19,6 +19,7 @@ https://docs.ambientcg.com/license/
 | `assets/tex/paving_color.jpg` / `paving_normal.jpg` / `paving_rough.jpg` | Paving Stones 128 | ambientCG (Lennart Demes) | https://ambientcg.com/view?id=PavingStones128 | CC0 1.0 | 歩道の舗装 |
 | `assets/tex/bark_color.jpg` / `bark_normal.jpg` / `bark_rough.jpg` | Bark 002 | ambientCG (Lennart Demes) | https://ambientcg.com/view?id=Bark002 | CC0 1.0 | 街路樹の幹・枝 |
 | `assets/tex/leaf.png` | Leaf 001 | ambientCG (Lennart Demes) | https://ambientcg.com/view?id=Leaf001 | CC0 1.0 | 街路樹の葉（Color と Opacity を合成して 1 枚の透過 PNG に加工） |
+| `assets/tex/leaf_cluster.png` | Leaf 001（加工） | ambientCG (Lennart Demes) | https://ambientcg.com/view?id=Leaf001 | CC0 1.0 | 街路樹の枝葉クラスター透過テクスチャ（`leaf.png` の単葉を縮小・回転・色調変更して枝に多数並べ、1枚に合成した二次加工物。近景・中景の葉カードに貼り、葉を密に見せる） |
 | `assets/tex/grass_color.jpg` / `grass_normal.jpg` / `grass_rough.jpg` | Grass 004 | ambientCG (Lennart Demes) | https://ambientcg.com/view?id=Grass004 | CC0 1.0 | 河川敷の芝生・土手の法面 |
 
 ## 樹木メッシュ・遠景スプライト（@dgreenheck/ez-tree — MIT）
