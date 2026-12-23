@@ -2619,10 +2619,10 @@ export class City {
   }
 
   // ====== 破壊 ======
-  damageTile(tile, dmg, point = null) {
+  damageTile(tile, dmg, point = null, attacker = null) {
     if (!tile || !tile.alive) return false;
     tile.hp -= dmg;
-    if (tile.hp <= 0) { this.breakTile(tile, point); return true; }
+    if (tile.hp <= 0) { this.breakTile(tile, point, attacker); return true; }
     if (tile.escudo) {
       // 残量に応じて壁を少し透かす
       tile.stage = tile.hp / tile.maxHp < 0.4 ? 2 : 1;
@@ -2642,13 +2642,13 @@ export class City {
     return false;
   }
 
-  breakTile(tile, point = null) {
+  breakTile(tile, point = null, attacker = null) {
     if (!tile.alive) return;
     tile.alive = false; tile.hp = 0;
     if (!tile.escudo) this.stats.broken++;
     for (const c of tile.colliders) c.active = false;
     for (const p of tile.parts) { if (p.pool) { if (p.h && p.h.idx >= 0 && p.pool.remove) p.pool.remove(p.h); } else if (p.mesh) p.mesh.visible = false; }
-    if (tile.escudo) { if (this.onTileBreak) this.onTileBreak(tile, point || tile.center); return; }
+    if (tile.escudo) { if (this.onTileBreak) this.onTileBreak(tile, point || tile.center, attacker); return; }
     if (tile.door) tile.door.broken = true;
     // 破片
     const size = _v.subVectors(tile.max, tile.min);
@@ -2663,19 +2663,19 @@ export class City {
       const n = Math.min(22, 6 + vol * 4 | 0);
       this.spawnDebris(tile, n, tile.color || new THREE.Color(0.7, 0.7, 0.68), 0.25, 0.75, at);
     }
-    for (const ch of tile.children) if (ch.alive) this.breakTile(ch, null);
+    for (const ch of tile.children) if (ch.alive) this.breakTile(ch, null, attacker);
     // 柱の折損：上の部材にダメージ連鎖
     if (tile.type === 'pillar') {
       const c = tile.center;
       this._query(c.x - 3, c.z - 3, c.x + 3, c.z + 3, (col) => {
         if (col.tile && col.tile !== tile && col.tile.alive && col.minY >= tile.min.y - 0.1 && col.minY <= tile.max.y + 1.5 && col.tile.type !== 'pillar')
-          this.damageTile(col.tile, 90, null);
+          this.damageTile(col.tile, 90, null, attacker);
       });
     }
-    if (this.onTileBreak) this.onTileBreak(tile, at);
+    if (this.onTileBreak) this.onTileBreak(tile, at, attacker);
   }
 
-  explode(point, radius, dmg) {
+  explode(point, radius, dmg, attacker = null) {
     const tiles = new Set();
     this._query(point.x - radius, point.z - radius, point.x + radius, point.z + radius, (c) => {
       if (!c.tile || !c.tile.alive) return;
@@ -2687,12 +2687,12 @@ export class City {
     });
     let broke = 0;
     for (const t of tiles) {
-      if (this.damageTile(t, dmg * (1 - 0.7 * t._ed / radius), point)) broke++;
+      if (this.damageTile(t, dmg * (1 - 0.7 * t._ed / radius), point, attacker)) broke++;
     }
     return broke;
   }
 
-  damageArc(origin, fwd, range, cosHalf, dmg) {
+  damageArc(origin, fwd, range, cosHalf, dmg, attacker = null) {
     const tiles = new Set();
     this._query(origin.x - range, origin.z - range, origin.x + range, origin.z + range, (c) => {
       if (!c.tile || !c.tile.alive) return;
@@ -2708,7 +2708,7 @@ export class City {
     let broke = 0;
     for (const t of tiles) {
       const mul = (t.type === 'glass' || t.type === 'door') ? 4 : (t.type === 'cover' || t.type === 'partition' || t.type === 'lamp') ? 1.5 : 1;
-      if (this.damageTile(t, dmg * mul, t.center)) broke++;
+      if (this.damageTile(t, dmg * mul, t.center, attacker)) broke++;
     }
     return broke;
   }

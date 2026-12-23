@@ -357,7 +357,7 @@ export class Game {
     if (this.city) this.city.dispose();
     this.city = new City(this.scene, { layout: stage.layout, env: stage.env });
     this.city.build();
-    this.city.onTileBreak = (tile, p) => this._onTileBreak(tile, p);
+    this.city.onTileBreak = (tile, p, attacker) => this._onTileBreak(tile, p, attacker);
     this._applyEnvironment(stage.env);
     if (this.ui && this.ui.mmBase !== undefined) this.ui._buildMinimapBase();
     return this.city;
@@ -464,6 +464,7 @@ export class Game {
   }
 
   startMatch(setup, { skipCountdown = false, stage = null } = {}) {
+    this.clearResultTimer();
     if (stage) this.setStage(stage);
     for (const a of this.actors) this.scene.remove(a.model);
     this.actors = []; this.ais = [];
@@ -674,7 +675,7 @@ export class Game {
     this.shakeAmt = Math.min(0.8, this.shakeAmt + amount);
   }
 
-  _onTileBreak(tile, p) {
+  _onTileBreak(tile, p, attacker = null) {
     const P = this.weapons.particles;
     if (tile.escudo) {
       // エスクードの破壊：シールド破砕の演出
@@ -685,10 +686,13 @@ export class Game {
     const glass = tile.type === 'glass' || tile.type === 'door';
     audio.play(glass ? 'glass' : 'crumble', p);
     if (!glass) P.burst(tile.center, 10, new THREE.Color(0.55, 0.52, 0.48), 3, 1.4, 1.2, -0.3);
-    if (tile.type === 'car') this.weapons.explode(tile.center.clone(), { radius: 4.5, dmg: 25, wallDmg: 90 }, null);
+    // 車を壊した人を爆発の攻撃者として扱う
+    if (tile.type === 'car') this.weapons.explode(tile.center.clone(), { radius: 4.5, dmg: 25, wallDmg: 90 }, attacker);
   }
 
   _checkWipe() {
+    // 練習モード（復帰あり）では全滅終了・生存点を無効にする
+    if (this.ruleOptions.respawn) return;
     const alive = [0, 0];
     for (const a of this.actors) if (!a.dead) alive[a.team]++;
     if (this.phase !== 'playing') return;
@@ -709,7 +713,13 @@ export class Game {
       reason, winner, survivor, score: [...this.score],
       rows: this.actors.map(a => ({ name: a.name, team: a.team, kills: a.stats.kills, deaths: a.stats.deaths, dmg: Math.round(a.stats.dmg), alive: !a.dead, isPlayer: a.isPlayer })),
     };
-    setTimeout(() => this.ui.showResult(this.result, this.teams), 1600);
+    this.clearResultTimer();
+    this._resultTimer = setTimeout(() => { this._resultTimer = 0; this.ui.showResult(this.result, this.teams); }, 1600);
+  }
+
+  // 結果画面を出すタイマーを解除する（タイトルへ戻る・新しい試合の開始時）
+  clearResultTimer() {
+    if (this._resultTimer) { clearTimeout(this._resultTimer); this._resultTimer = 0; }
   }
 
   // ---------- ロックオン ----------
@@ -764,7 +774,7 @@ export class Game {
     const lt = p.lockTarget;
     if (lt) {
       if (lt.dead) p.lockTarget = null;
-      else {
+      else if (S.lockAssist !== false) {
         const c = lt.center(_v);
         const eye = p.eye(_v2);
         const tyaw = Math.atan2(-(c.x - eye.x), -(c.z - eye.z));
@@ -773,6 +783,12 @@ export class Game {
         this.camYaw += dy2 * k;
         const tp = Math.atan2(c.y - eye.y, Math.hypot(c.x - eye.x, c.z - eye.z)) - 0.02;
         this.camPitch += (tp - this.camPitch) * k;
+        if (!this.city.lineOfSight(eye, c)) this.lockLostT += dt; else this.lockLostT = 0;
+        if (this.lockLostT > 2.5 || eye.distanceTo(c) > 140) { p.lockTarget = null; audio.play('unlock'); }
+      } else {
+        // ロックオン追従OFF：カメラは自動で追わせない（ロック表示・誘導弾の対象指定は残す）
+        const c = lt.center(_v);
+        const eye = p.eye(_v2);
         if (!this.city.lineOfSight(eye, c)) this.lockLostT += dt; else this.lockLostT = 0;
         if (this.lockLostT > 2.5 || eye.distanceTo(c) > 140) { p.lockTarget = null; audio.play('unlock'); }
       }
@@ -836,22 +852,37 @@ export class Game {
     if (inp.attack || inp.shield || p.ads || lt) p.anim.aimT = Math.max(p.anim.aimT, 0.6);
   }
 
+  // 武器を初めて持つときだけ満タンにする（2回目以降は残弾を引き継ぐ）
+  _takeWeaponAmmo(p, key) {
+    if (p.mag[key] === undefined) p.mag[key] = WEAPONS[key].mag || 0;
+  }
+
   selectWeapon(key) {
     const p = this.player;
     if (!p || !WEAPONS[key]) return;
+    const owned = p.loadout.main === key || p.loadout.sub === key;
+    // 通常の試合は編成したMAIN/SUBのみ。全13種の切替は練習モード限定
+    if (!owned && !this.ruleOptions.respawn) {
+      this.ui.flash('編成したMAIN/SUBのみ切替可能（全武器は練習モード）', 1.4);
+      return;
+    }
     if (p.loadout.main === key) p.slot = 'main';
     else if (p.loadout.sub === key) p.slot = 'sub';
-    else if (p.slot === 'main') { p.loadout.sub = key; p.mag[key] = WEAPONS[key].mag || 0; p.slot = 'sub'; }
-    else { p.loadout.main = key; p.mag[key] = WEAPONS[key].mag || 0; p.slot = 'main'; }
+    else if (p.slot === 'main') { p.loadout.sub = key; this._takeWeaponAmmo(p, key); p.slot = 'sub'; }
+    else { p.loadout.main = key; this._takeWeaponAmmo(p, key); p.slot = 'main'; }
     p.reloadT = 0;
     audio.play('swap');
     this.ui.flash(`${WEAPONS[key].name}${p.slot === 'main' ? '（MAIN）' : '（SUB）'}`);
   }
 
-  // [ / ] キー：今のスロットの武器を全13種から前後に切替
+  // [ / ] キー：今のスロットの武器を全13種から前後に切替（練習モード限定）
   cycleWeapon(dir) {
     const p = this.player;
     if (!p || p.dead) return;
+    if (!this.ruleOptions.respawn) {
+      this.ui.flash('全武器の切替は練習モード限定（通常は Q で MAIN/SUB）', 1.4);
+      return;
+    }
     const slot = p.slot;
     const cur = p.loadout[slot];
     const i = WEAPON_ORDER.indexOf(cur);
@@ -859,7 +890,7 @@ export class Game {
     const other = slot === 'main' ? 'sub' : 'main';
     if (p.loadout[other] === key) p.loadout[other] = cur;   // 同じ武器が両枠に残らないよう入れ替え
     p.loadout[slot] = key;
-    p.mag[key] = WEAPONS[key].mag || 0;
+    this._takeWeaponAmmo(p, key);
     p.reloadT = 0; p._shownWeapon = null; p._equipVisual();
     audio.play('swap');
     this.ui.flash(`${WEAPONS[key].name}（${slot === 'main' ? 'MAIN' : 'SUB'}）`);

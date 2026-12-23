@@ -332,7 +332,7 @@ export class WeaponSystem {
       end = wh.point;
       this._impactFx(wh.point, w.color, dir);
       if (wh.tile) {
-        const broke = this.city.damageTile(wh.tile, w.wallDmg, wh.point);
+        const broke = this.city.damageTile(wh.tile, w.wallDmg, wh.point, a);
         // ガラスや軽い物は貫通して進む
         if (broke && (wh.tile.type === 'glass' || wh.tile.type === 'door' || wh.tile.type === 'partition' || wh.tile.type === 'lamp')) {
           remain -= wh.t + 0.05; origin = wh.point.clone().addScaledVector(dir, 0.05); continue;
@@ -351,7 +351,7 @@ export class WeaponSystem {
       if (!h.tile) continue; // 床スラブ・階段は貫通
       if (!h.tile.alive) continue;
       const pt = o.clone().addScaledVector(dir, h.t);
-      this.city.damageTile(h.tile, w.wallDmg, pt);
+      this.city.damageTile(h.tile, w.wallDmg, pt, a);
       this._impactFx(pt, w.color, dir, 10);
       pierced++;
       if (pierced >= w.pierceWalls) { endT = h.t; break; }
@@ -445,7 +445,7 @@ export class WeaponSystem {
       this.hitActor(e, dmg, a, _v1.normalize(), { melee: true, point: e.center(new THREE.Vector3()) });
       hit = true;
     }
-    const broke = this.city.damageArc(o, f, w.range + 0.4, cosHalf, w.wallDmg * (step === 2 ? 1.6 : 1));
+    const broke = this.city.damageArc(o, f, w.range + 0.4, cosHalf, w.wallDmg * (step === 2 ? 1.6 : 1), a);
     this._slashFx(a, w, step);
     if (hit || broke) this.game.shake(0.12, a.pos);
   }
@@ -482,7 +482,8 @@ export class WeaponSystem {
     if (opts.weight) { t.weightT = 6; }
     if (dmg <= 0.01) { game.onDamage(t, 0, attacker, true); return; }
     t.hp -= dmg;
-    t.lastHitT = game.time; t.lastAttacker = attacker;
+    // 攻撃者がいる時だけ撃破の記録を更新する（車の爆発・自爆など攻撃者なしのダメージで上書きしない）
+    if (attacker) { t.lastHitT = game.time; t.lastAttacker = attacker; }
     if (dir) t.lastHitDir.copy(dir);
     t.anim.hitT = Math.min(0.3, 0.1 + dmg / 200);
     if (attacker) attacker.stats.dmg += Math.min(dmg, dmg + t.hp);
@@ -494,7 +495,7 @@ export class WeaponSystem {
 
   explode(p, w, owner) {
     const radius = w.radius;
-    const broke = this.city.explode(p, radius, w.wallDmg);
+    const broke = this.city.explode(p, radius, w.wallDmg, owner);
     for (const e of this.actors) {
       if (e.dead || (owner && e.team === owner.team && e !== owner)) continue;
       const c = e.center(_v1);
@@ -528,10 +529,12 @@ export class WeaponSystem {
       this.game.toggleChameleon(a, !a.chameleon); a.optCd = o.cooldown; return true;
     }
     if (o.key === 'teleporter') {
+      if (a.trion < o.cost) { if (a.isPlayer) this.game.ui.flash('トリオン不足'); return false; }
       if (!this._teleport(a, o)) return false;
       a.trion -= o.cost; a.optCd = o.cooldown; return true;
     }
     if (o.key === 'escudo') {
+      if (a.trion < o.cost) { if (a.isPlayer) this.game.ui.flash('トリオン不足'); return false; }
       if (!this._escudo(a, o)) return false;
       a.trion -= o.cost; a.optCd = o.cooldown; return true;
     }
@@ -841,7 +844,7 @@ export class WeaponSystem {
           if (p.w.explosive && !p.lead) { this.explode(pt.addScaledVector(dir, -0.2), p.w, p.owner); removed = true; }
           else {
             this._impactFx(pt, p.lead ? 0x333333 : p.w.color, dir, 5);
-            const broke = wh.tile ? city.damageTile(wh.tile, p.lead ? 4 : p.w.wallDmg, pt) : false;
+            const broke = wh.tile ? city.damageTile(wh.tile, p.lead ? 4 : p.w.wallDmg, pt, p.owner) : false;
             if (broke && wh.tile && (wh.tile.type === 'glass' || wh.tile.type === 'door')) {
               p.pos.copy(pt).addScaledVector(dir, 0.1); // ガラスを割って貫通
             } else if (p.wave && broke && wh.tile && (wh.tile.type === 'cover' || wh.tile.type === 'partition' || wh.tile.type === 'escudo')) {

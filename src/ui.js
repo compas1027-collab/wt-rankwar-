@@ -183,7 +183,7 @@ export class UI {
     click('btnToForm', () => { this.buildFormation(); this.showScreen('formation'); });
     click('bSettings', () => this.openSettings(true));
     click('btnCloseSettings', () => this.closeSettings());
-    click('btnQuit', () => { this.closeSettings(); this.game.phase = 'menu'; for (const a of this.game.actors) a.model.visible = false; this.showScreen('title'); });
+    click('btnQuit', () => { this.closeSettings(); this.game.clearResultTimer(); this.game.phase = 'menu'; for (const a of this.game.actors) a.model.visible = false; this.showScreen('title'); });
     click('btnSettingsTitle', () => this.openSettings(false));
     click('btnGuide', () => this.openGuide(false));
     click('btnGuideClose', () => { this.closeGuide(); });
