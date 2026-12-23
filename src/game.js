@@ -12,6 +12,7 @@ import { loadAllAssets, setAssetsAnisotropy } from './assets.js';
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 const _pivot = new THREE.Vector3(), _back = new THREE.Vector3();
+const _ccA = new THREE.Vector3(), _ccB = new THREE.Vector3();
 const _trionC = new THREE.Color(0.45, 1.5, 2.2);
 
 // 雪粒の丸いテクスチャ（外部画像なし）
@@ -140,6 +141,7 @@ export class Game {
     this.paused = false;
     this.hitstop = 0; this.endSlowT = 0;
     this.ruleOptions = { respawn: false };
+    this.commentaryState = null; this._contactT = 0;
     this.fps = 60; this._fpsAcc = 0; this._fpsN = 0;
     this._acc = 0; this._shadowTick = 0; this._spread = 0;
     this._lastUpd = 0; this._lastRen = 0;
@@ -608,12 +610,89 @@ export class Game {
     this.result = null;
     this.hitstop = 0; this.endSlowT = 0; this._acc = 0;
     this.ui.onMatchStart(this);
+    this._resetCommentary();
     if (skipCountdown) { this.phase = 'playing'; this.countdown = 0; }
     else { this.phase = 'countdown'; this.countdown = RULES.countdown + 0.99; this._lastCount = -1; }
     // 初回発砲・武器切替・斬撃・シェーダコンパイルで起きる引っかかりを試合前につぶす
     // （カウントダウン中の1フレームで済ませるため、開始処理そのものは止めない）
     if (this._prewarmTimer) clearTimeout(this._prewarmTimer);
     this._prewarmTimer = setTimeout(() => { this._prewarmTimer = 0; this.prewarm(); }, 30);
+  }
+
+  // ---------- 実況テキスト ----------
+  _resetCommentary() {
+    this.commentaryState = {
+      firstContact: false, thirty: false, kills: 0, prevAlive: [3, 3],
+      lastOne: [false, false], lastLeader: -1, trailed: [false, false],
+    };
+    this._contactT = 0.5;
+    if (this.ui && this.ui.commentary) {
+      this.ui.commentary.reset();
+      this._say('match_start');
+    }
+  }
+
+  _say(scene, vars = null) {
+    const ui = this.ui, C = ui && ui.commentary;
+    if (!C) return false;
+    if (ui.settings && ui.settings.commentary === false) return false;   // 設定OFF
+    return C.say(scene, vars);
+  }
+
+  // 場面：最初の接敵（敵と視線が通る、または近接）を最初の1回だけ
+  _updateCommentaryContact() {
+    const st = this.commentaryState;
+    if (!st || st.firstContact) return;
+    this._contactT -= 1 / 60;
+    if (this._contactT > 0) return;
+    this._contactT = 0.2;
+    let seen = false;
+    for (const a of this.actors) {
+      if (a.dead || a.team !== 0) continue;
+      const eye = a.eye(_ccA);
+      for (const b of this.actors) {
+        if (b.dead || b.team !== 1) continue;
+        if (Math.abs(a.pos.x - b.pos.x) > 60 || Math.abs(a.pos.z - b.pos.z) > 60) continue;
+        if (this.city.lineOfSight(eye, b.center(_ccB))) { seen = true; break; }
+      }
+      if (seen) break;
+    }
+    if (seen) { st.firstContact = true; this._say('first_contact'); }
+  }
+
+  // 場面：撃破まわり（最初の撃破・同じ人の2人目の撃破・残り1人・逆転）。重要度の高いものから順に出す
+  _commentaryOnBailout(victim, killer, before) {
+    const st = this.commentaryState;
+    if (!st) return;
+    st.kills++;
+    const name = killer ? String(killer.name).split(' ')[0] : String(victim.name).split(' ')[0];
+    // 逆転：先にリードを許したチームがリードを奪い返した（同点を挟んでの勝ち越しも含む）
+    const now = this.score[0] > this.score[1] ? 0 : this.score[1] > this.score[0] ? 1 : -1;
+    if (now >= 0) {
+      st.trailed[1 - now] = true;
+      if (st.lastLeader !== now && st.trailed[now]) {
+        st.trailed[now] = false;
+        this._say('comeback', { team: this.teams[now].name });
+      }
+    }
+    st.lastLeader = now;
+    // 残り1人（練習モードでは出さない）
+    if (!this.ruleOptions.respawn) {
+      const alive = [0, 0];
+      for (const a of this.actors) if (!a.dead) alive[a.team]++;
+      for (let t = 0; t < 2; t++) {
+        if (alive[t] === 1 && st.prevAlive[t] > 1 && !st.lastOne[t]) {
+          st.lastOne[t] = true;
+          this._say('last_one', { team: this.teams[t].name });
+        }
+      }
+    }
+    // 同じ人の2人目の撃破
+    if (killer && killer.stats.kills === 2) this._say('second_kill', { name });
+    // 最初の撃破
+    if (st.kills === 1) this._say('first_kill', { name });
+    st.prevAlive = [0, 0];
+    for (const a of this.actors) if (!a.dead) st.prevAlive[a.team]++;
   }
 
   // ---------- 判定コールバック ----------
@@ -635,6 +714,7 @@ export class Game {
 
   bailout(victim, killer) {
     if (victim.dead) return;
+    const before = [this.score[0], this.score[1]];
     if (victim.isPlayer) this.clearAimToggle();
     victim.dead = true; victim.stats.deaths++;
     victim.shieldOn = false; victim.bagworm = false; victim.ads = false;
@@ -656,6 +736,7 @@ export class Game {
     else if (killer && killer.isPlayer) this.ui.bigMessage('撃破', `${victim.name}隊員 ベイルアウト！`, 1.8);
     else this.ui.bigMessage('ベイルアウト', `${victim.name}隊員`, 1.2);
     if (this.ruleOptions.respawn) victim.respawnT = BODY.respawnDelay;
+    this._commentaryOnBailout(victim, killer, before);
     this._checkWipe();
   }
 
@@ -809,6 +890,7 @@ export class Game {
       rows: this.actors.map(a => ({ name: a.name, team: a.team, kills: a.stats.kills, deaths: a.stats.deaths, dmg: Math.round(a.stats.dmg), alive: !a.dead, isPlayer: a.isPlayer })),
     };
     this.clearResultTimer();
+    this._say('match_end', { winner: winner >= 0 ? this.teams[winner].name + 'の勝利' : '引き分け' });
     this._resultTimer = setTimeout(() => { this._resultTimer = 0; this.ui.showResult(this.result, this.teams); }, 1600);
   }
 
@@ -1243,9 +1325,14 @@ export class Game {
     this.weapons.update(h);
     this.city.update(h, this.actors, this.camera.position, this.qcfg);
     if (active) {
+      if (!this.commentaryState.thirty && this.matchTime > 30 && this.matchTime - h <= 30) {
+        this.commentaryState.thirty = true;
+        this._say('thirty_left');
+      }
       this.matchTime -= h;
       if (this.matchTime <= 0) { this.matchTime = 0; this.endMatch('時間切れ'); }
     }
+    if (active) this._updateCommentaryContact();
   }
 
   renderFrame(dt, alpha, render = true) {

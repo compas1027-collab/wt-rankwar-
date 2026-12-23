@@ -42,6 +42,25 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 @keyframes pulse { 50% { opacity: 0.55; } }
 #stageTag { font-size: 10px; color: #9fd8ff; letter-spacing: 1px; padding-left: 8px; border-left: 1px solid var(--line); white-space: nowrap; }
 
+/* ---------- 実況テキスト（#topbar のすぐ下に1行・濃い半透明バー＋黄色ラベル＋白文字） ---------- */
+#commentary {
+  position: absolute; top: calc(46px + var(--st)); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 6px; padding: 3px 11px 3px 4px;
+  max-width: calc(100vw - var(--sl) - var(--sr) - 300px);
+  background: rgba(8, 13, 24, 0.86); border: 1px solid rgba(255, 207, 58, 0.38); border-radius: 5px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); opacity: 0; transition: opacity .18s;
+  pointer-events: none; white-space: nowrap; overflow: hidden; z-index: 6;
+}
+#commentary.show { opacity: 1; }
+#commentary .cm-label {
+  flex: 0 0 auto; background: #ffce3a; color: #1a1304; font-weight: 900; font-size: 12px;
+  letter-spacing: 1px; line-height: 1; padding: 4px 6px; border-radius: 3px;
+}
+#commentaryText {
+  font-size: clamp(11px, 1.55vw, 15px); font-weight: 700; color: #ffffff; letter-spacing: .04em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+
 #teamList { position: absolute; top: calc(8px + var(--st)); left: calc(8px + var(--sl)); width: 168px; display: flex; flex-direction: column; gap: 2px; }
 .tl { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto 3px; column-gap: 4px; background: var(--ui); padding: 2px 6px 3px; border-left: 3px solid var(--ally); font-size: 10.5px; border-radius: 3px; }
 .tl.enemy { border-left-color: var(--enemy); }
@@ -363,4 +382,6 @@ body.touch #bView { display: none; }
 }
 @media (max-width: 720px) and (orientation: landscape) {
   body.touch #bFull { display: none; }
+  /* 中央の大きな文字（「撃破」等）も右のVIEWボタンに重ならない位置へ寄せる */
+  #bigMsg { left: 43%; }
 }

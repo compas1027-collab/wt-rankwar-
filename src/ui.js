@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset, STAGES, STAGE_ORDER, COMMANDS, COMMAND_ORDER, LOADOUT_PRESETS, DIFFICULTY, DIFFICULTY_ORDER } from './config.js';
 import { audio } from './audio.js';
 import { WORLD_HALF, FLOOR_H } from './city.js';
+import { Commentary } from './commentary.js';
 
 const $ = (id) => document.getElementById(id);
 const SETTINGS_KEY = 'wt3on3_settings_v2';
@@ -16,6 +17,7 @@ const DEFAULTS = {
   quality: 'high', renderScale: 1.0, autoQuality: false, showFps: false,
   volume: 0.7, exposure: 1.0, respawn: false, muted: false, touchScale: 1.0,
   view: 'tps', difficulty: 'normal',
+  commentary: true,
   _v: SETTINGS_VERSION,
 };
 
@@ -43,6 +45,7 @@ export class UI {
     this._cache = {};
     this.setup = null;
     this.pausedByUser = false;
+    this.commentary = new Commentary();
   }
 
   saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch { /* ignore */ } }
@@ -51,6 +54,7 @@ export class UI {
     this.game = game;
     this.setup = game.defaultSetup('hakuyo');
     this.setup.stage = 'city_day';
+    this.commentary.bind($('commentary'), $('commentaryText'));
     this._bindScreens();
     this._bindSettings();
     this._bindDifficulty();
@@ -183,7 +187,7 @@ export class UI {
     click('btnToForm', () => { this.buildFormation(); this.showScreen('formation'); });
     click('bSettings', () => this.openSettings(true));
     click('btnCloseSettings', () => this.closeSettings());
-    click('btnQuit', () => { this.closeSettings(); this.game.clearResultTimer(); this.game.phase = 'menu'; for (const a of this.game.actors) a.model.visible = false; this.showScreen('title'); });
+    click('btnQuit', () => { this.closeSettings(); this.game.clearResultTimer(); this.game.phase = 'menu'; this.commentary.clear(); for (const a of this.game.actors) a.model.visible = false; this.showScreen('title'); });
     click('btnSettingsTitle', () => this.openSettings(false));
     click('btnGuide', () => this.openGuide(false));
     click('btnGuideClose', () => { this.closeGuide(); });
@@ -220,6 +224,7 @@ export class UI {
       $('sVol').value = S.volume; $('sVolVal').textContent = (+S.volume).toFixed(2);
       $('sExp').value = S.exposure; $('sExpVal').textContent = (+S.exposure).toFixed(2);
       $('sRespawn').checked = S.respawn;
+      if ($('sCommentary')) $('sCommentary').checked = S.commentary !== false;
       if ($('sView')) $('sView').value = this.game ? this.game.viewMode : (S.view || 'tps');
       if ($('sDifficulty')) $('sDifficulty').value = DIFFICULTY[S.difficulty] ? S.difficulty : 'normal';
       if ($('sTouch')) { $('sTouch').value = S.touchScale; $('sTouchVal').textContent = (+S.touchScale).toFixed(2); }
@@ -249,6 +254,7 @@ export class UI {
     on('sVol', 'volume', e => +e.value, () => audio.setVolume(this.settings.volume));
     on('sExp', 'exposure', e => +e.value, () => this.game.applyQuality(this.settings.quality));
     on('sRespawn', 'respawn', e => e.checked, () => { this.game.ruleOptions.respawn = this.settings.respawn; });
+    on('sCommentary', 'commentary', e => e.checked, () => { if (!this.settings.commentary) this.commentary.reset(); });
     on('sTouch', 'touchScale', e => +e.value, () => this._applyTouchScale());
     on('sView', 'view', e => e.value, () => { this.game.setViewMode(this.settings.view); this.syncViewUI(); });
     on('sDifficulty', 'difficulty', e => e.value, () => { this.game.setDifficulty(this.settings.difficulty); this.syncDifficultyUI(); });
@@ -324,6 +330,7 @@ export class UI {
     $('bigMsg').classList.remove('show'); this._msgT = 0;
     $('flash').classList.remove('show'); this._flashT = 0;
     $('hitmarker').classList.remove('show'); this._hitT = 0;
+    this.commentary.reset();
     this._cache = {};
     this._buildTeamList(game);
     this._updateCommandUI(game);
@@ -1099,6 +1106,9 @@ export class UI {
       } else lb.style.display = 'none';
     } else lb.style.display = 'none';
     if (this._hitT > 0) { this._hitT -= dt; if (this._hitT <= 0) $('hitmarker').classList.remove('show'); }
+    // 実況テキスト：設定ONのときだけ進める（ポーズ中は呼ばれないのでタイマーも止まる）
+    if (this.settings.commentary === false) { if (this.commentary.t > 0) this.commentary.reset(); }
+    else this.commentary.update(dt);
     if (this._flashT > 0) { this._flashT -= dt; if (this._flashT <= 0) $('flash').classList.remove('show'); }
     if (this._msgT > 0) { this._msgT -= dt; if (this._msgT <= 0) $('bigMsg').classList.remove('show'); }
     if (this._dmgT > 0) { this._dmgT -= dt; const o = Math.max(0, this._dmgT * 1.6); $('dmgVignette').style.opacity = o.toFixed(2); $('dmgArrow').style.opacity = Math.min(1, o).toFixed(2); }
