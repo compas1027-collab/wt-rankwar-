@@ -8,6 +8,7 @@ import { WeaponSystem } from './weapons.js';
 import { AIController } from './ai.js';
 import { PostFX } from './postfx.js';
 import { createAnimeToonMaterial, TOON_GRAD_CLOTH } from './human.js';
+import { loadAllAssets, setAssetsAnisotropy } from './assets.js';
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
 const _pivot = new THREE.Vector3(), _back = new THREE.Vector3();
@@ -29,16 +30,50 @@ function snowDotTexture() {
   return _snowTex;
 }
 
+// 雲の密度マップ（1回だけ手続き生成してテクスチャに焼く。シェーダー内fbmより桁違いに軽い）
+let _cloudTex = null;
+function cloudTexture() {
+  if (_cloudTex) return _cloudTex;
+  const W = 512, H = 256;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const img = g.createImageData(W, H); const d = img.data;
+  const hash = (ix, iy) => { let h = Math.imul(ix, 374761393) + Math.imul(iy, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967295; };
+  const vn = (x, y, px) => {
+    const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const x0 = ((xi % px) + px) % px, x1 = (x0 + 1) % px;
+    const a = hash(x0, yi), b = hash(x1, yi), cc = hash(x0, yi + 1), dd = hash(x1, yi + 1);
+    return (a + (b - a) * u) * (1 - v) + (cc + (dd - cc) * u) * v;
+  };
+  const fbm = (x, y, px, oct) => { let s = 0, amp = 0.5, f = 1, tot = 0; for (let i = 0; i < oct; i++) { s += vn(x * f, y * f, px * f) * amp; tot += amp; f *= 2; amp *= 0.5; } return s / tot; };
+  for (let py = 0; py < H; py++) {
+    const vy = py / H;
+    for (let px = 0; px < W; px++) {
+      const u = px / W;
+      const n = fbm(u * 8, vy * 4.0, 8, 4) * 0.68 + fbm(u * 16 + 3.1, vy * 8 + 1.7, 16, 3) * 0.32;
+      const val = Math.max(0, Math.min(1, (n - 0.42) * 2.7));
+      const k = (py * W + px) * 4;
+      d[k] = val * 255; d[k + 1] = val * 255; d[k + 2] = val * 255; d[k + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  _cloudTex = new THREE.CanvasTexture(c);
+  _cloudTex.wrapS = _cloudTex.wrapT = THREE.RepeatWrapping;
+  _cloudTex.colorSpace = THREE.NoColorSpace;
+  return _cloudTex;
+}
+
 // 画質プリセット（操作感を落とさない範囲で見た目を落とす）
 // outline: キャラのアニメ輪郭線（モバイル・最低画質では省略して軽量化）
 export const QUALITY = {
-  high: { prCap: 2.0, renderScale: 1.0, shadow: 2048, shadowFov: 46, samples: 2, post: true, bloom: 0.78, bloomThreshold: 0.66, bloomKnee: 0.28, sat: 1.15, contrast: 1.07, vignette: 0.42, grain: 0.010, shadowEvery: 1, lodFar: 55, lodMid: 20, pLight: 6, outline: true },
-  mid: { prCap: 1.5, renderScale: 0.9, shadow: 1024, shadowFov: 42, samples: 2, post: true, bloom: 0.62, bloomThreshold: 0.67, bloomKnee: 0.28, sat: 1.13, contrast: 1.06, vignette: 0.4, grain: 0.008, shadowEvery: 2, lodFar: 45, lodMid: 16, pLight: 3, outline: true },
-  low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.3, bloomThreshold: 0.68, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.34, grain: 0.0, shadowEvery: 3, lodFar: 38, lodMid: 12, pLight: 0, outline: true },
+  high: { prCap: 2.0, renderScale: 1.0, shadow: 2048, shadowFov: 46, samples: 2, post: true, bloom: 0.78, bloomThreshold: 0.66, bloomKnee: 0.28, sat: 1.12, contrast: 1.06, vignette: 0.42, grain: 0.010, shadowEvery: 1, lodFar: 60, lodMid: 22, pLight: 6, outline: true, ao: 0.85 },
+  mid: { prCap: 1.5, renderScale: 0.9, shadow: 1024, shadowFov: 42, samples: 2, post: true, bloom: 0.62, bloomThreshold: 0.67, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.4, grain: 0.008, shadowEvery: 2, lodFar: 52, lodMid: 18, pLight: 3, outline: true, ao: 0.72 },
+  low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.3, bloomThreshold: 0.68, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.34, grain: 0.0, shadowEvery: 3, lodFar: 40, lodMid: 14, pLight: 0, outline: true, ao: 0 },
   // スマホ向け：影を落とし、解像度を下げても操作感は維持（トゥーンはそのまま・輪郭線は省略）
   // renderScale は 1.0 基準（0.7 は粗く見えるため 2026-12 に 1.0 へ変更）
-  mobile: { prCap: 1.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 0, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 32, lodMid: 12, pLight: 0, outline: false },
-  off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, bloomThreshold: 0.7, bloomKnee: 0.3, sat: 1.08, contrast: 1.04, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 10, pLight: 0, outline: false },
+  mobile: { prCap: 1.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 0, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 34, lodMid: 12, pLight: 0, outline: false, ao: 0 },
+  off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, bloomThreshold: 0.7, bloomKnee: 0.3, sat: 1.08, contrast: 1.04, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 0, pLight: 0, outline: false, ao: 0, treeFar: true },
 };
 export const QUALITY_ORDER = ['high', 'mid', 'low', 'mobile', 'off'];
 
@@ -61,6 +96,8 @@ export class Game {
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.shadowMap.autoUpdate = false;
     r.info.autoReset = false;
+    try { setAssetsAnisotropy(r.capabilities.getMaxAnisotropy()); } catch (e) {}
+    loadAllAssets();
     try {
       this.post = new PostFX(r);
     } catch (e) {
@@ -134,6 +171,7 @@ export class Game {
       this.post.params.bloom = Q.bloom; this.post.params.vignette = Q.vignette; this.post.params.grain = Q.grain;
       if (Q.bloomThreshold !== undefined) this.post.params.threshold = Q.bloomThreshold;
       if (Q.bloomKnee !== undefined) this.post.params.knee = Q.bloomKnee;
+      this.post.params.ao = Q.ao || 0;
       if (Q.sat !== undefined) this.post.params.sat = Q.sat;
       if (Q.contrast !== undefined) this.post.params.contrast = Q.contrast;
       this.post.params.exposure = (S.exposure || 1.0) * (this.envExposure || 1);
@@ -291,43 +329,59 @@ export class Game {
   _setupSky() {
     const mat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { sunDir: { value: this.sunDir }, night: { value: 0 }, overcast: { value: 0 } },
+      uniforms: { sunDir: { value: this.sunDir }, night: { value: 0 }, overcast: { value: 0 }, dusk: { value: 0 }, cloudTex: { value: cloudTexture() } },
       vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = modelViewMatrix*vec4(position,1.0); gl_Position = projectionMatrix*p; }`,
-      fragmentShader: `varying vec3 vDir; uniform vec3 sunDir; uniform float night; uniform float overcast;
-        float hash21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
-        float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
-          float a=hash21(i), b=hash21(i+vec2(1.0,0.0)), c=hash21(i+vec2(0.0,1.0)), d=hash21(i+vec2(1.0,1.0));
-          return mix(mix(a,b,f.x), mix(c,d,f.x), f.y); }
-        float fbm(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<4;i++){ s+=a*vnoise(p); p=p*2.03+vec2(17.0,9.0); a*=0.5; } return s; }
+      fragmentShader: `varying vec3 vDir; uniform vec3 sunDir; uniform float night; uniform float overcast; uniform float dusk; uniform sampler2D cloudTex;
         void main(){
           vec3 d = normalize(vDir);
           float h = d.y;
-          vec3 zenith = mix(mix(vec3(0.09,0.20,0.46), vec3(0.008,0.012,0.045), night), vec3(0.42,0.48,0.56), overcast*0.92);
-          vec3 midc = mix(mix(vec3(0.32,0.47,0.70), vec3(0.025,0.04,0.11), night), vec3(0.62,0.66,0.72), overcast*0.95);
-          vec3 horizon = mix(mix(vec3(0.92,0.72,0.54), vec3(0.10,0.15,0.34), night), vec3(0.78,0.80,0.83), overcast);
-          vec3 col = mix(horizon, midc, smoothstep(0.0, 0.18, h));
-          col = mix(col, zenith, smoothstep(0.14, 0.72, h));
-          // 雲（平面投影のfbm）
-          if (h > 0.01) {
-            vec2 cuv = d.xz / (h + 0.18) * 1.4 + vec2(0.35, 0.1);
-            float cl = smoothstep(0.46, 0.80, fbm(cuv * 1.25));
-            float cfade = smoothstep(0.01, 0.14, h) * (1.0 - smoothstep(0.55, 0.95, h) * 0.4);
-            vec3 cloudCol = mix(mix(vec3(1.05,0.82,0.68), vec3(0.10,0.13,0.22), night), vec3(0.88,0.90,0.93), overcast);
-            cloudCol = mix(cloudCol, horizon*1.05, (1.0 - smoothstep(0.02, 0.4, h)) * 0.5);
-            float amt = cl * cfade * mix(0.72, 1.0, overcast);
-            col = mix(col, cloudCol, min(1.0, amt));
+          // 環境ごとの空の色（昼→夕方→夜）
+          vec3 zen = mix(mix(vec3(0.075,0.25,0.60), vec3(0.15,0.14,0.38), dusk), vec3(0.008,0.012,0.045), night);
+          vec3 midc = mix(mix(vec3(0.30,0.53,0.86), vec3(0.62,0.38,0.47), dusk), vec3(0.022,0.035,0.10), night);
+          vec3 hor = mix(mix(vec3(0.74,0.84,0.94), vec3(1.00,0.64,0.36), dusk), vec3(0.085,0.115,0.23), night);
+          // 曇天（霧雪）は全体を灰色へ
+          float ov = overcast;
+          zen = mix(zen, vec3(0.42,0.46,0.52), ov);
+          midc = mix(midc, vec3(0.60,0.64,0.69), ov);
+          hor = mix(hor, vec3(0.80,0.82,0.85), ov);
+          vec3 col = mix(hor, midc, smoothstep(0.0, 0.16, h));
+          col = mix(col, zen, smoothstep(0.12, 0.68, h));
+          vec3 sd3 = normalize(sunDir);
+          float sd = max(0.0, dot(d, sd3));
+          // 太陽の方向の光の帯（夕方は特に強く）
+          float horizBand = exp(-abs(h) * 9.0);
+          col += vec3(1.0,0.55,0.28) * pow(sd, 3.0) * horizBand * (0.22 + 0.6 * dusk) * (1.0 - night * 0.6) * (1.0 - ov * 0.8);
+          // 雲（焼いた密度マップを2枚重ねてサンプル）
+          if (h > 0.0) {
+            vec2 cuv = d.xz / (h + 0.16) * 0.085 + vec2(0.13, 0.42);
+            float c1 = texture2D(cloudTex, cuv).r;
+            float c2 = texture2D(cloudTex, cuv * 2.4 + vec2(0.37, 0.11)).r;
+            float cov = c1 * 0.66 + c2 * 0.34;
+            float cl = smoothstep(0.44 - ov * 0.22, 0.82 - ov * 0.13, cov);
+            float cfade = smoothstep(0.0, 0.14, h) * (1.0 - smoothstep(0.6, 0.98, h) * 0.35);
+            vec3 cloudLit = mix(vec3(1.02, 0.96, 0.9), vec3(1.0, 0.62, 0.42), dusk * 0.7);
+            cloudLit = mix(cloudLit, vec3(0.88, 0.9, 0.93), ov);
+            cloudLit = mix(cloudLit, vec3(0.10, 0.13, 0.22), night);
+            float bright = clamp(0.72 + 0.55 * pow(sd, 2.0) + 0.3 * (1.0 - c2), 0.0, 1.4);
+            vec3 cloudCol = cloudLit * bright;
+            cloudCol = mix(cloudCol, hor * 1.04, (1.0 - smoothstep(0.02, 0.34, h)) * 0.55);
+            col = mix(col, cloudCol, clamp(cl * cfade * mix(0.78, 1.0, ov), 0.0, 1.0));
           }
-          float sd = max(0.0, dot(d, normalize(sunDir)));
-          float open = 1.0 - overcast * 0.85;
-          // 太陽の光背と円盤
-          col += (vec3(1.0,0.62,0.32) * pow(sd, 6.0) * 0.45 + vec3(1.0,0.85,0.6) * pow(sd, 48.0) * 0.9 + vec3(1.0,0.96,0.86) * smoothstep(0.9992, 0.9998, sd) * 8.0) * open * (1.0 - night*0.85);
-          // 月（夜）
+          // 太陽の円盤と光背
+          float open = 1.0 - ov * 0.88;
+          float sunUp = smoothstep(-0.05, 0.08, sd3.y);
+          col += (vec3(1.0,0.85,0.66) * pow(sd, 48.0) * 0.9 + vec3(1.0,0.96,0.86) * smoothstep(0.9992, 0.9998, sd) * 10.0) * open * (1.0 - night) * sunUp;
+          // 月と星（夜）
           float md = max(0.0, dot(d, normalize(vec3(0.35,0.55,-0.4))));
-          col += vec3(0.85,0.9,1.0) * smoothstep(0.9992, 0.99985, md) * night * 2.2 * (1.0 - overcast*0.6) + vec3(0.25,0.35,0.6) * pow(md, 60.0) * night * 0.5;
-          if (h < 0.0) col = mix(horizon*0.55, mix(vec3(0.05,0.055,0.07), vec3(0.06,0.07,0.1), night), smoothstep(0.0,-0.22,h));
-          // 星
-          float st = step(0.9984, hash21(floor(d.xz / (abs(d.y)+0.3) * 220.0)));
-          col += vec3(0.9,0.95,1.0) * st * smoothstep(0.2, 0.55, h) * night * 2.4 * (1.0 - overcast);
+          col += vec3(0.85,0.9,1.0) * smoothstep(0.9992, 0.99985, md) * night * 2.2 * open + vec3(0.25,0.35,0.6) * pow(md, 60.0) * night * 0.5 * open;
+          if (night > 0.01) {
+            vec2 sp = floor(d.xz / (abs(d.y) + 0.3) * 220.0);
+            float st = step(0.9984, fract(sin(dot(sp, vec2(12.9898, 78.233))) * 43758.5453));
+            col += vec3(0.9, 0.95, 1.0) * st * smoothstep(0.15, 0.5, h) * night * 2.2 * (1.0 - ov);
+          }
+          if (h < 0.0) col = mix(hor * 0.6, mix(vec3(0.09,0.095,0.10), vec3(0.02,0.025,0.04), night), smoothstep(0.0, -0.25, h));
+          // 空気遠近の霞：地平線付近を空の色へ寄せる
+          col = mix(col, hor, (1.0 - smoothstep(0.0, 0.22, abs(h))) * (0.22 + 0.5 * ov));
           gl_FragColor = vec4(col, 1.0);
           #include <colorspace_fragment>
         }`,
@@ -336,20 +390,35 @@ export class Game {
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(820, 32, 16), mat);
     this.sky.renderOrder = -1;
     this.scene.add(this.sky);
-    // 環境マップ（PBRの映り込み用）
+    this._pmrem = null; this._envScene = null; this._envSkyMat = null; this._envRT = null;
+  }
+
+  // 空の見た目に合わせて環境マップ（PMREM）を作り直す（ガラスや金属の映り込みに使う）
+  _updateEnvMap(env) {
     try {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      pmrem.compileEquirectangularShader();
-      const envScene = new THREE.Scene();
-      const envSky = new THREE.Mesh(new THREE.SphereGeometry(20, 24, 12), mat);
-      envScene.add(envSky);
-      // 地面側の反射（暗い地面）
-      const g = new THREE.Mesh(new THREE.SphereGeometry(19, 16, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
-        new THREE.MeshBasicMaterial({ color: 0x14161c, side: THREE.BackSide }));
-      envScene.add(g);
-      const rt = pmrem.fromScene(envScene, 0.02, 0.1, 100);
+      if (!this._pmrem) this._pmrem = new THREE.PMREMGenerator(this.renderer);
+      if (!this._envScene) {
+        this._envSkyMat = new THREE.ShaderMaterial({
+          side: THREE.BackSide, depthWrite: false, fog: false,
+          uniforms: { sunDir: { value: this.sunDir }, night: { value: 0 }, overcast: { value: 0 }, dusk: { value: 0 }, cloudTex: { value: cloudTexture() } },
+          vertexShader: this.skyMat.vertexShader, fragmentShader: this.skyMat.fragmentShader,
+        });
+        this._envScene = new THREE.Scene();
+        this._envScene.add(new THREE.Mesh(new THREE.SphereGeometry(20, 24, 12), this._envSkyMat));
+        this._envGround = new THREE.Mesh(new THREE.SphereGeometry(19, 16, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
+          new THREE.MeshBasicMaterial({ color: 0x14161c, side: THREE.BackSide }));
+        this._envScene.add(this._envGround);
+      }
+      const su = this.skyMat.uniforms, eu = this._envSkyMat.uniforms;
+      eu.night.value = su.night.value; eu.overcast.value = su.overcast.value; eu.dusk.value = su.dusk.value;
+      eu.sunDir.value.copy(this.sunDir);
+      const gc = { day: 0x646a72, dusk: 0x5a463e, night: 0x0a0c14, fog: 0x7e8288 }[env] || 0x646a72;
+      this._envGround.material.color.set(gc);
+      const rt = this._pmrem.fromScene(this._envScene, 0.035, 0.1, 100);
+      const old = this._envRT;
       this.scene.environment = rt.texture;
-      pmrem.dispose();
+      this._envRT = rt;
+      if (old && old !== rt) old.dispose();
     } catch (e) { console.warn('env map failed', e); }
   }
 
@@ -373,10 +442,10 @@ export class Game {
   }
 
   _applyEnvironment(env) {
-    const S = this.scene;
     const sky = this.skyMat.uniforms;
     sky.night = sky.night || { value: 0 };
     sky.overcast = sky.overcast || { value: 0 };
+    sky.dusk = sky.dusk || { value: 0 };
     const setLight = (hemiSky, hemiGround, hemiI, amb, ambI, sunColor, sunI, fillI, fogColor, fogDensity) => {
       this.hemi.color.set(hemiSky); this.hemi.groundColor.set(hemiGround); this.hemi.intensity = hemiI;
       this.ambient.color.set(amb); this.ambient.intensity = ambI;
@@ -386,27 +455,27 @@ export class Game {
       this.scene.background = this.scene.fog.color;
     };
     if (env === 'night') {
-      sky.night.value = 1; sky.overcast.value = 0;
-      setLight(0x283566, 0x0b0c18, 0.22, 0x171c32, 0.14, 0xa4b8ff, 0.5, 0.34, 0x070a14, 0.0052);
+      sky.night.value = 1; sky.overcast.value = 0; sky.dusk.value = 0;
+      setLight(0x2c3b6c, 0x0a0c16, 0.30, 0x1a2140, 0.16, 0xa8bcff, 0.55, 0.32, 0x0a0f1e, 0.0048);
       this.sunDir.set(-0.35, 0.72, -0.4).normalize();
       this.roomLights.forEach(l => { l.color.set(0xffd9a8); l.distance = 26; });
-      this.envExposure = 1.2;
+      this.envExposure = 1.18;
     } else if (env === 'fog') {
-      sky.night.value = 0; sky.overcast.value = 1;
-      setLight(0xb9c7df, 0x3a3a42, 0.8, 0x6a7280, 0.42, 0xdfe6f2, 1.7, 0.6, 0xb7c2d2, 0.026);
+      sky.night.value = 0; sky.overcast.value = 1; sky.dusk.value = 0;
+      setLight(0xc4cfe0, 0x5a5c64, 0.95, 0x7b8494, 0.42, 0xe6ecf5, 1.55, 0.55, 0xc2cbd6, 0.022);
       this.sunDir.set(-0.72, 0.5, -0.5).normalize();
       this.roomLights.forEach(l => l.color.set(0xffe8c0));
       this.envExposure = 1.0;
     } else if (env === 'dusk') {
-      sky.night.value = 0; sky.overcast.value = 0.25;
-      setLight(0x8a9ce0, 0x3e3448, 0.62, 0x4a4a60, 0.3, 0xff9a5c, 2.95, 0.58, 0x9a7a70, 0.0030);
-      this.sunDir.set(-0.72, 0.34, -0.5).normalize();
-      this.envExposure = 1.03;
+      sky.night.value = 0; sky.overcast.value = 0.18; sky.dusk.value = 1;
+      setLight(0x9aa6e8, 0x4a3a44, 0.66, 0x5a4a60, 0.28, 0xffa066, 2.95, 0.58, 0xc2927f, 0.0030);
+      this.sunDir.set(-0.72, 0.30, -0.5).normalize();
+      this.envExposure = 1.02;
     } else {
       // 昼：澄んだ青空と暖かい日差し、遠景が霞む空気遠近
-      sky.night.value = 0; sky.overcast.value = 0.06;
-      setLight(0xb2ccff, 0x42425f, 0.68, 0x4a5680, 0.30, 0xffd3a0, 3.4, 0.6, 0xbccadf, 0.0021);
-      this.sunDir.set(-0.72, 0.44, -0.5).normalize();
+      sky.night.value = 0; sky.overcast.value = 0.0; sky.dusk.value = 0;
+      setLight(0xbcd4ff, 0x62625a, 0.80, 0x56648c, 0.26, 0xffe2b4, 3.35, 0.52, 0xc6d6ea, 0.0024);
+      this.sunDir.set(-0.52, 0.70, -0.50).normalize();
       this.envExposure = 1.0;
     }
     // 露出を環境に合わせる（applyQuality 側の値と合わせる）
@@ -414,6 +483,8 @@ export class Game {
     this.renderer.toneMappingExposure = 1.12 * (st.exposure || 1.0) * (this.envExposure || 1);
     if (this.post && this.post.params) this.post.params.exposure = (st.exposure || 1.0) * (this.envExposure || 1);
     this.skyMat.needsUpdate = true;
+    this._updateEnvMap(env);
+    if (this.city && this.city.setEnvLook) this.city.setEnvLook(env);
     // 雪（霧ステージ）
     this._setSnow(env === 'fog' ? 2600 : 0);
   }
@@ -1147,7 +1218,7 @@ export class Game {
       for (const a of this.actors) if (a.dead && a.respawnT > 0) { a.respawnT -= h; if (a.respawnT <= 0) this.revive(a); }
     }
     this.weapons.update(h);
-    this.city.update(h, this.actors);
+    this.city.update(h, this.actors, this.camera.position, this.qcfg);
     if (active) {
       this.matchTime -= h;
       if (this.matchTime <= 0) { this.matchTime = 0; this.endMatch('時間切れ'); }
@@ -1186,7 +1257,7 @@ export class Game {
       const t = this.time * 0.05;
       this.camera.position.set(Math.cos(t) * 70, 32, Math.sin(t) * 70);
       this.camera.lookAt(0, 6, 0);
-      this.city.update(dt, []);
+      this.city.update(dt, [], this.camera.position, this.qcfg);
       this.weapons.update(dt);
       this._updateSnow(dt);
       this._updateLights(dt);

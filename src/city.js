@@ -1,5 +1,6 @@
 // ===== 市街地・ビル内部・物理・破壊システム =====
 import * as THREE from 'three';
+import { setAssetsAnisotropy, loadAllAssets, onAssetsReady, assetsDone, getTexSet, getLeafTex, getTreeAsset, texPattern } from './assets.js';
 
 export const FLOOR_H = 4;
 const WALL_T = 0.3;
@@ -168,7 +169,20 @@ function officeTextures() {
     g.strokeStyle = 'rgba(190,205,220,0.5)'; g.lineWidth = 2;
     g.strokeRect(1, 1, 254, 254); g.beginPath(); g.moveTo(128, 0); g.lineTo(128, 256); g.moveTo(0, 128); g.lineTo(256, 128); g.stroke();
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-    out.push(t);
+    // 粗さ(G)・金属度(B)マップ：ガラス面はつるつるの金属光沢（空を映す）、フレームは粗い
+    const rc = makeCanvas(256, 256), gr = rc.getContext('2d');
+    gr.fillStyle = 'rgb(0,150,90)'; gr.fillRect(0, 0, 256, 256);
+    const rr = mulberry32(900 + stage);
+    for (let py = 0; py < 2; py++) for (let px = 0; px < 2; px++) {
+      const x0 = px * 128 + 7, y0 = py * 128 + 7, w = 114, h = 114;
+      const rg = gr.createLinearGradient(x0, y0, x0 + w * 0.6, y0 + h);
+      rg.addColorStop(0, 'rgb(0,10,245)'); rg.addColorStop(0.6, 'rgb(0,22,235)'); rg.addColorStop(1, 'rgb(0,40,225)');
+      gr.fillStyle = rg; gr.fillRect(x0, y0, w, h);
+      // ガラスの拭きムラ
+      for (let i = 0; i < 3; i++) { gr.fillStyle = `rgba(0,${70 + rr() * 60 | 0},210,0.28)`; gr.fillRect(x0 + rr() * w, y0, 2 + rr() * 5, h); }
+    }
+    const rm = new THREE.CanvasTexture(rc); rm.colorSpace = THREE.NoColorSpace; rm.anisotropy = 4;
+    out.push({ map: t, rm });
   }
   return out;
 }
@@ -374,14 +388,15 @@ function shutterTexture() {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
-function groundTexture() {
-  const S = 2048, scale = S / 260; // 260m を 2048px
-  const c = makeCanvas(S, S), g = c.getContext('2d');
-  const rnd = mulberry32(42);
-  // アスファルト：細かな粒径感のあるベース（明るめに調整）
-  grainFill(g, S, S, [74, 76, 82], 20, rnd, 2);
+// 路面の重ね描き（歩道・白線・横断歩道・側溝・点字ブロック・広場・汚れ）。
+// 透明背景のオーバーレイとして描き、アスファルト本体は PBR テクスチャ（assets/tex/asphalt_*）に重ねる。
+// 素材が読めないときは、この上に手続き生成のアスファルトを敷いた1枚絵をフォールバックとして使う。
+function drawGroundOverlay(g, S, withPaving) {
+  const scale = S / 260; // 260m を S px
   const P = (v) => (v + 130) * scale;
-  // 路面の色むら・タイヤ跡
+  const rnd = mulberry32(42);
+  const pat = withPaving ? texPattern(g, 'paving', (3.2 * scale) / 1024) : null;
+  // 道路の汚れ・タイヤ跡（半透明でアスファルトに重ねる）
   for (const r of ROADS) {
     for (const horiz of [true, false]) {
       for (let k = 0; k < 22; k++) {
@@ -389,47 +404,44 @@ function groundTexture() {
         const off = (rnd() - 0.5) * 7;
         const x = horiz ? along : r + off, z = horiz ? r + off : along;
         const gr = g.createRadialGradient(P(x), P(z), 0, P(x), P(z), (2 + rnd() * 4) * scale);
-        gr.addColorStop(0, rnd() < 0.5 ? 'rgba(25,26,28,0.13)' : 'rgba(95,97,100,0.10)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+        gr.addColorStop(0, rnd() < 0.5 ? 'rgba(20,21,24,0.16)' : 'rgba(120,124,130,0.08)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
         g.fillStyle = gr; g.fillRect(P(x - 6), P(z - 6), 12 * scale, 12 * scale);
       }
     }
   }
-  // アスファルトのひび割れ
-  g.save();
-  g.strokeStyle = 'rgba(16,16,18,0.4)'; g.lineWidth = 1;
-  for (let i = 0; i < 90; i++) {
-    let x = rnd() * S, y = rnd() * S, a = rnd() * 6.28;
-    g.beginPath(); g.moveTo(x, y);
-    for (let s = 0; s < 6; s++) { a += (rnd() - 0.5) * 1.1; x += Math.cos(a) * (6 + rnd() * 14); y += Math.sin(a) * (6 + rnd() * 14); g.lineTo(x, y); }
-    g.stroke();
-  }
-  g.restore();
-  // 歩道（インターロッキング舖装＋縁石）
+  // 歩道（舗装＋縁石）
   for (const cx of MIDS) for (const cz of MIDS) {
-    g.fillStyle = '#8b8984';
-    g.fillRect(P(cx - 15), P(cz - 15), 30 * scale, 30 * scale);
-    // ブロックの目地（互い違い）
-    g.strokeStyle = 'rgba(40,38,36,0.34)'; g.lineWidth = 1;
-    for (let row = 0; row <= 20; row++) {
-      const z = cz - 15 + row * 1.5;
-      g.beginPath(); g.moveTo(P(cx - 15), P(z)); g.lineTo(P(cx + 15), P(z)); g.stroke();
-      const off = (row % 2) * 0.75;
-      for (let k = 0; k <= 20; k++) {
-        const x = cx - 15 + k * 1.5 + off;
-        if (x > cx + 15) continue;
-        g.beginPath(); g.moveTo(P(x), P(z)); g.lineTo(P(x), P(z + 1.5)); g.stroke();
+    const bx = P(cx - 15), bz = P(cz - 15), bw = 30 * scale;
+    if (pat) {
+      g.save(); g.beginPath(); g.rect(bx, bz, bw, bw); g.clip();
+      g.fillStyle = '#95938c'; g.fillRect(bx, bz, bw, bw);
+      g.fillStyle = pat; g.fillRect(bx, bz, bw, bw);
+      g.restore();
+    } else {
+      g.fillStyle = '#8b8984'; g.fillRect(bx, bz, bw, bw);
+      // ブロックの目地（互い違い）
+      g.strokeStyle = 'rgba(40,38,36,0.34)'; g.lineWidth = 1;
+      for (let row = 0; row <= 20; row++) {
+        const z = cz - 15 + row * 1.5;
+        g.beginPath(); g.moveTo(P(cx - 15), P(z)); g.lineTo(P(cx + 15), P(z)); g.stroke();
+        const off = (row % 2) * 0.75;
+        for (let k = 0; k <= 20; k++) {
+          const x = cx - 15 + k * 1.5 + off;
+          if (x > cx + 15) continue;
+          g.beginPath(); g.moveTo(P(x), P(z)); g.lineTo(P(x), P(z + 1.5)); g.stroke();
+        }
       }
     }
-    // 舖装の色ムラ
+    // 舗装の色ムラ
     for (let k = 0; k < 26; k++) {
-      g.fillStyle = rnd() < 0.5 ? 'rgba(255,255,250,0.06)' : 'rgba(30,28,25,0.08)';
+      g.fillStyle = rnd() < 0.5 ? 'rgba(255,255,250,0.05)' : 'rgba(30,28,25,0.07)';
       g.fillRect(P(cx - 15 + rnd() * 28), P(cz - 15 + rnd() * 28), (1 + rnd() * 2) * scale, (1 + rnd() * 2) * scale);
     }
     // 縁石（明るい石＋影）
-    g.fillStyle = '#b3b0a8';
+    g.fillStyle = '#b9b6ae';
     g.fillRect(P(cx - 15), P(cz - 15), 30 * scale, 0.3 * scale); g.fillRect(P(cx - 15), P(cz + 14.7), 30 * scale, 0.3 * scale);
     g.fillRect(P(cx - 15), P(cz - 15), 0.3 * scale, 30 * scale); g.fillRect(P(cx + 14.7), P(cz - 15), 0.3 * scale, 30 * scale);
-    g.fillStyle = 'rgba(15,15,15,0.45)';
+    g.fillStyle = 'rgba(15,15,15,0.5)';
     g.fillRect(P(cx - 15), P(cz - 15) + 0.3 * scale, 30 * scale, 0.18 * scale);
     g.fillRect(P(cx - 15) + 0.3 * scale, P(cz - 15), 0.18 * scale, 30 * scale);
   }
@@ -519,8 +531,24 @@ function groundTexture() {
     g.fillStyle = rnd() < 0.75 ? `rgba(18,18,20,${rnd() * 0.14})` : `rgba(140,145,150,${rnd() * 0.08})`;
     g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
   }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16;
-  return t;
+}
+
+// 手続き生成のアスファルト（フォールバック用の1枚絵：従来の見た目）
+function groundFallbackCanvas(overlayCanvas, S) {
+  const c = makeCanvas(S, S), g = c.getContext('2d');
+  const rnd = mulberry32(43);
+  grainFill(g, S, S, [74, 76, 82], 20, rnd, 2);
+  g.save();
+  g.strokeStyle = 'rgba(16,16,18,0.4)'; g.lineWidth = 1;
+  for (let i = 0; i < 90; i++) {
+    let x = rnd() * S, y = rnd() * S, a = rnd() * 6.28;
+    g.beginPath(); g.moveTo(x, y);
+    for (let s = 0; s < 6; s++) { a += (rnd() - 0.5) * 1.1; x += Math.cos(a) * (6 + rnd() * 14); y += Math.sin(a) * (6 + rnd() * 14); g.lineTo(x, y); }
+    g.stroke();
+  }
+  g.restore();
+  g.drawImage(overlayCanvas, 0, 0);
+  return c;
 }
 
 // 河川敷の草地（土と芝のまだら）
@@ -737,6 +765,7 @@ export class City {
     this.lightSpots = [];
     this.lamps = [];
     this.extras = [];
+    this.treeSpots = [];
     this._stamp = 1;
     this.onTileBreak = null; // (tile, point) => {}
     this.stats = { broken: 0 };
@@ -749,6 +778,8 @@ export class City {
 
   // ステージ切替用：この街が作ったオブジェクトをすべて片付ける
   dispose() {
+    this._disposed = true;
+    this.treeItems = null; this.treePools = null; this.treeFarPool = null;
     if (this.root.parent) this.root.parent.remove(this.root);
     const seen = new Set();
     this.root.traverse((o) => {
@@ -758,7 +789,7 @@ export class City {
       for (const m of mats) {
         if (!m || seen.has(m)) continue;
         seen.add(m);
-        for (const k in m) { const v = m[k]; if (v && v.isTexture && !seen.has(v)) { seen.add(v); v.dispose(); } }
+        for (const k in m) { const v = m[k]; if (v && v.isTexture && !seen.has(v)) { seen.add(v); if (!v.userData || !v.userData.shared) v.dispose(); } }
         m.dispose && m.dispose();
       }
     });
@@ -778,24 +809,25 @@ export class City {
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
     this.boxGeo = boxGeo;
     // ファサード別のPBRマテリアル（破損段階0/1/2の3段）
-    const mkPool = (mats, cap) => { const p = new InstPool(s, boxGeo, mats, cap); p.isFacade = true; return p; };
+    // 壁面の細かい箱は影を落とさない（建物ごとの影プロキシ _buildShadowProxy に任せる＝シャドウパスの三角形を大幅削減）
+    const mkPool = (mats, cap) => { const p = new InstPool(s, boxGeo, mats, cap, { cast: false, receive: true }); p.isFacade = true; return p; };
     this.pConcrete = mkPool(this.texConcrete.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.86, metalness: 0.04, envMapIntensity: 0.55 })), [5800, 1700, 1000]);
-    this.pOffice = mkPool(this.texOffice.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.16, metalness: 0.62, envMapIntensity: 1.5 })), [2400, 650, 450]);
+    this.pOffice = mkPool(this.texOffice.map(t => new THREE.MeshStandardMaterial({ map: t.map, roughnessMap: t.rm, metalnessMap: t.rm, roughness: 1.0, metalness: 1.0, envMapIntensity: 1.6 })), [2400, 650, 450]);
     this.pBrick = mkPool(this.texBrick.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, metalness: 0.04, envMapIntensity: 0.5 })), [1400, 420, 300]);
-    const gMats = this.texGlass.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.1, metalness: 0.4, transparent: true, opacity: 0.84, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.3 }));
+    const gMats = this.texGlass.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.06, metalness: 0.5, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.8 }));
     this.pGlass = new InstPool(s, boxGeo, gMats, [2600, 700], { cast: false, receive: false });
     this.pGlass.isFacade = true;
     this.pGlass.meshes.forEach(m => m.renderOrder = 2);
     this.pCar = new InstPool(s, boxGeo, [new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.65, envMapIntensity: 1.2 })], [80]);
     this.pCarTop = new InstPool(s, boxGeo, [new THREE.MeshStandardMaterial({ color: 0x1a2028, roughness: 0.08, metalness: 0.85, envMapIntensity: 1.4 })], [80]);
-    this.pWheel = new InstPool(s, new THREE.CylinderGeometry(0.38, 0.38, 0.3, 12).rotateZ(Math.PI / 2), [new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 })], [320]);
+    this.pWheel = new InstPool(s, new THREE.CylinderGeometry(0.38, 0.38, 0.3, 12).rotateZ(Math.PI / 2), [new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 })], [320], { cast: false, receive: true });
     this.pLight = new InstPool(s, boxGeo, [new THREE.MeshBasicMaterial({ color: 0xffffff })], [600], { cast: false, receive: false });
     this.pPole = new InstPool(s, new THREE.CylinderGeometry(0.5, 0.5, 1, 10), [new THREE.MeshStandardMaterial({ color: 0x343940, roughness: 0.5, metalness: 0.6, envMapIntensity: 0.9 })], [340]);
     // 植栽の幹・葉、屋上の給水タンク、マンホール等の円柱プロップ
     this.pTrunk = new InstPool(s, new THREE.CylinderGeometry(1, 1.15, 1, 7), [new THREE.MeshStandardMaterial({ color: 0x5b4634, roughness: 0.94 })], [160]);
     this.pLeaf = new InstPool(s, new THREE.IcosahedronGeometry(1, 0), [new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.0, flatShading: true })], [420]);
     this.pTank = new InstPool(s, new THREE.CylinderGeometry(1, 1, 1, 14), [new THREE.MeshStandardMaterial({ color: 0xb8bec6, roughness: 0.4, metalness: 0.62, envMapIntensity: 1.0 })], [80]);
-    this.pMetalCyl = new InstPool(s, new THREE.CylinderGeometry(1, 1, 1, 20), [new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.62, envMapIntensity: 0.9 })], [320]);
+    this.pMetalCyl = new InstPool(s, new THREE.CylinderGeometry(1, 1, 1, 20), [new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.62, envMapIntensity: 0.9 })], [320], { cast: false, receive: true });
     const poolTex = (() => { const c = makeCanvas(64, 64), g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,200,120,0.55)'); gr.addColorStop(1, 'rgba(255,180,100,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
     this.pGlow = new InstPool(s, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), [new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })], [120], { cast: false, receive: false });
 
@@ -806,14 +838,25 @@ export class City {
     this.glowBatch = new BoxBatch(true);     // 信号・自販機等の小さな発光体（頂点カラー）
     this.signBatch = new QuadBatch();        // 店舗看板・シャッター（アトラスで1ドローコール）
 
-    // 地面
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: groundTexture(), roughness: 0.88, metalness: 0.03, envMapIntensity: 0.3 }));
+    // 地面：アスファルト本体（素材が読めれば PBR テクスチャ）＋白線・歩道などのオーバーレイ。
+    // 素材が無ければ手続き生成の1枚絵（フォールバック）でそのまま表示する。
+    this.groundOverlayCanvas = makeCanvas(2048, 2048);
+    drawGroundOverlay(this.groundOverlayCanvas.getContext('2d'), 2048, assetsDone());
+    const fallbackCanvas = groundFallbackCanvas(this.groundOverlayCanvas, 2048);
+    const groundTex = new THREE.CanvasTexture(fallbackCanvas); groundTex.colorSpace = THREE.SRGBColorSpace; groundTex.anisotropy = 16;
+    this.groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.9, metalness: 0.02, envMapIntensity: 0.3 });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260).rotateX(-Math.PI / 2), this.groundMat);
     ground.receiveShadow = true; s.add(ground);
     this.ground = ground;
+    this.overlayTex = new THREE.CanvasTexture(this.groundOverlayCanvas); this.overlayTex.colorSpace = THREE.SRGBColorSpace; this.overlayTex.anisotropy = 16;
+    this.overlayMat = new THREE.MeshStandardMaterial({ map: this.overlayTex, transparent: true, roughness: 0.82, metalness: 0.02, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, envMapIntensity: 0.35 });
+    const overlay = new THREE.Mesh(new THREE.PlaneGeometry(260, 260).rotateX(-Math.PI / 2), this.overlayMat);
+    overlay.position.y = 0.015; overlay.receiveShadow = true; overlay.renderOrder = 1; overlay.visible = false;
+    s.add(overlay); this.groundOverlay = overlay;
 
     if (this.layout === 'river') this._buildRiverLayout();
     else this._buildCityBlocks();
+    this._buildShadowProxy();
     this._buildSkyline();
     this._buildDistantScenery();
     // 河川敷は川（水面）の中に街道ノードを作らないよう、岸辺専用のナビを作る
@@ -823,15 +866,15 @@ export class City {
 
     const floorMat = new THREE.MeshStandardMaterial({ map: floorTexture(), roughness: 0.82, metalness: 0.02, envMapIntensity: 0.35 });
     const stat = new THREE.Mesh(this.batch.build(), floorMat);
-    stat.castShadow = true; stat.receiveShadow = true; s.add(stat);
+    stat.castShadow = false; stat.receiveShadow = true; s.add(stat);
     // 屋上の防水面
-    const roofMat = new THREE.MeshStandardMaterial({ map: roofTexture(), roughness: 0.9, metalness: 0.03, envMapIntensity: 0.4 });
+    const roofMat = this.roofMat = new THREE.MeshStandardMaterial({ map: roofTexture(), roughness: 0.9, metalness: 0.03, envMapIntensity: 0.4 });
     const roof = new THREE.Mesh(this.roofBatch.build(), roofMat);
-    roof.castShadow = true; roof.receiveShadow = true; s.add(roof);
+    roof.castShadow = false; roof.receiveShadow = true; s.add(roof);
     // 街プロップ（信号機・ガードレール・自販機・屋上手すり等）を結合描画
     const propMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.28, envMapIntensity: 0.7 });
     const props = new THREE.Mesh(this.propBatch.build(), propMat);
-    props.castShadow = true; props.receiveShadow = true; s.add(props);
+    props.castShadow = false; props.receiveShadow = true; s.add(props);   // 結合プロップ(約9万三角形)は影を落とさない（影は影プロキシと小物・キャラに限定）
     const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
     const glows = new THREE.Mesh(this.glowBatch.build(), glowMat);
     s.add(glows);
@@ -850,6 +893,165 @@ export class City {
     this._initDebris();
     this._initEscudoPool();
     this.flush();
+    this._bindAssets();
+  }
+
+  // 建物の影を落とすためだけの単純な箱（メイン描画には色も深さも書かない）
+  _buildShadowProxy() {
+    if (!this.buildings.length) return;
+    const bb = new BoxBatch();
+    for (const b of this.buildings) bb.box(b.x0 - 0.15, 0, b.z0 - 0.15, b.x1 + 0.15, b.height + 1.1, b.z1 + 0.15, 0.5);
+    const mat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false });
+    const mesh = new THREE.Mesh(bb.build(), mat);
+    mesh.castShadow = true; mesh.receiveShadow = false; mesh.frustumCulled = false; mesh.renderOrder = -10;
+    this.scene.add(mesh);
+    this.shadowProxy = mesh;
+  }
+
+  // ---- 外部素材（CC0/MIT）の適用。読めなければ何もしない（手続き生成のまま遊べる） ----
+  _bindAssets() {
+    loadAllAssets();
+    if (assetsDone()) this._applyAssets();
+    else onAssetsReady(() => { if (!this._disposed) this._applyAssets(); });
+  }
+
+  _applyAssets() {
+    if (this._assetsApplied || !this.scene) return;
+    this._assetsApplied = true;
+    const conc = getTexSet('concrete'), brick = getTexSet('brick'), asphalt = getTexSet('asphalt');
+    const applyPBRSets = (pool, set, tones, nm) => {
+      if (!set) return;
+      pool.meshes.forEach((mesh, i) => {
+        const m = mesh.material;
+        m.map = set.color;
+        if (set.normal) { m.normalMap = set.normal; m.normalScale.set(nm, nm); }
+        if (set.rough) m.roughnessMap = set.rough;
+        m.roughness = 1.0; m.metalness = 0.03; m.envMapIntensity = 0.85;
+        m.color.setRGB(...(tones[i] || tones[0]));
+        m.needsUpdate = true;
+      });
+    };
+    applyPBRSets(this.pConcrete, conc, [[1, 1, 1], [0.84, 0.82, 0.80], [0.68, 0.65, 0.62]], 0.9);
+    applyPBRSets(this.pBrick, brick, [[1, 1, 1], [0.8, 0.76, 0.72], [0.6, 0.56, 0.52]], 0.9);
+    if (conc && this.roofMat) {
+      const rm = this.roofMat;
+      rm.map = conc.color; if (conc.normal) { rm.normalMap = conc.normal; rm.normalScale.set(0.9, 0.9); } if (conc.rough) rm.roughnessMap = conc.rough;
+      rm.roughness = 1.0; rm.color.setRGB(0.58, 0.59, 0.62); rm.needsUpdate = true;
+    }
+    if (asphalt && this.layout === 'city') {
+      const repT = (t, n) => { if (!t) return null; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(n, n); return t; };
+      const R = 260 / 3.1;
+      const gm = this.groundMat;
+      gm.map = repT(asphalt.color, R);
+      if (asphalt.normal) { gm.normalMap = repT(asphalt.normal, R); gm.normalScale.set(0.85, 0.85); }
+      if (asphalt.rough) gm.roughnessMap = repT(asphalt.rough, R);
+      gm.roughness = 1.0; gm.metalness = 0.02; gm.envMapIntensity = 0.35;
+      gm.color.setRGB(0.92, 0.93, 0.96);
+      gm.needsUpdate = true;
+      // 歩道を舗装テクスチャで描き直してオーバーレイを表示
+      const g2 = this.groundOverlayCanvas.getContext('2d');
+      g2.clearRect(0, 0, 2048, 2048);
+      drawGroundOverlay(g2, 2048, true);
+      this.overlayTex.needsUpdate = true;
+      this.groundOverlay.visible = true;
+    }
+    this._applyTrees();
+  }
+
+  // ---- 街路樹：ez-tree (MIT) から書き出した Oak Small の3段LODを InstancedMesh で並べる ----
+  _applyTrees() {
+    const ta = getTreeAsset(); const leafTex = getLeafTex();
+    if (!ta || !leafTex || !this.treeSpots || !this.treeSpots.length || this.treeItems) return;
+    const d = ta.data, s = this.scene;
+    // 手続きの仮ツリー（円柱＋二十面体）を外す
+    for (const sp of this.treeSpots) {
+      if (sp.trunk) this.pTrunk.remove(sp.trunk);
+      if (sp.leaves) for (const h of sp.leaves) this.pLeaf.remove(h);
+      sp.trunk = null; sp.leaves = null;
+    }
+    this.pTrunk.flush(); this.pLeaf.flush();
+    const buildGeo = (g) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(g.nor, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
+      geo.setIndex(g.idx); geo.computeBoundingSphere(); return geo;
+    };
+    const bark = getTexSet('bark');
+    const barkMat = new THREE.MeshStandardMaterial({ color: 0xa79a88, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.3 });
+    if (bark) {
+      barkMat.map = bark.color; barkMat.color.setRGB(1, 1, 1);
+      if (bark.normal) { barkMat.normalMap = bark.normal; barkMat.normalScale.set(0.9, 0.9); }
+      if (bark.rough) barkMat.roughnessMap = bark.rough; barkMat.roughness = 1.0;
+    }
+    const leafMat = new THREE.MeshStandardMaterial({ map: leafTex, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.85, metalness: 0.0, envMapIntensity: 0.3 });
+    const geoNB = buildGeo(d.near.branches), geoNL = buildGeo(d.near.leaves);
+    const geoMB = buildGeo(d.mid.branches), geoML = buildGeo(d.mid.leaves);
+    this.treePools = {
+      nearB: new InstPool(s, geoNB, [barkMat], [26]),
+      nearL: new InstPool(s, geoNL, [leafMat], [26]),
+      midB: new InstPool(s, geoMB, [barkMat], [70]),
+      midL: new InstPool(s, geoML, [leafMat], [70]),
+    };
+    // 遠景：2枚の直交ビルボード（4三角形）に、2方向の焼き込みスプライト（512×512 に2面）を貼る
+    const H = d.height, R = d.radius;
+    const hw = R * 1.02, fh = H * 1.34;
+    const fg = new THREE.BufferGeometry();
+    fg.setAttribute('position', new THREE.Float32BufferAttribute([
+      -hw, 0, 0, hw, 0, 0, hw, fh, 0, -hw, fh, 0,
+      0, 0, -hw, 0, 0, hw, 0, fh, hw, 0, fh, -hw], 3));
+    fg.setAttribute('uv', new THREE.Float32BufferAttribute([
+      0, 0, 0.5, 0, 0.5, 1, 0, 1,
+      0.5, 0, 1, 0, 1, 1, 0.5, 1], 2));
+    fg.setAttribute('normal', new THREE.Float32BufferAttribute([
+      0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
+      1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0], 3));
+    fg.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    fg.computeBoundingSphere();
+    const farMat = new THREE.MeshStandardMaterial({ map: ta.farTex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9, metalness: 0.0, envMapIntensity: 0.25 });
+    this.treeFarPool = new InstPool(s, fg, [farMat], [this.treeSpots.length + 4], { cast: false, receive: false });
+    this.treeItems = this.treeSpots.map((sp) => {
+      const k = sp.hgt / d.height;   // 目標の木の高さ(約6〜7m)に合わせてスケール
+      const mm = new THREE.Matrix4().makeRotationY(sp.rot);
+      mm.scale(_v.set(k, k, k)); mm.setPosition(sp.x, 0, sp.z);
+      return { sp, m: mm.clone(), stage: -1, hB: null, hL: null, hF: null };
+    });
+    this.treeLOD = { t: 0, cx: 1e9, cz: 1e9 };
+    for (const it of this.treeItems) this._setTreeStage(it, 2);
+  }
+
+  _setTreeStage(it, stage) {
+    if (it.stage === stage) return;
+    const P = this.treePools;
+    if (it.stage === 0) { P.nearB.remove(it.hB); P.nearL.remove(it.hL); it.hB = it.hL = null; }
+    else if (it.stage === 1) { P.midB.remove(it.hB); P.midL.remove(it.hL); it.hB = it.hL = null; }
+    else if (it.stage === 2) { this.treeFarPool.remove(it.hF); it.hF = null; }
+    const k = it.sp.tint || 1;
+    const col = _c.setRGB(k, k, k);
+    if (stage === 0) { it.hB = P.nearB.add(it.m, null, 0); it.hL = P.nearL.add(it.m, col, 0); }
+    else if (stage === 1) { it.hB = P.midB.add(it.m, null, 0); it.hL = P.midL.add(it.m, col, 0); }
+    else { it.hF = this.treeFarPool.add(it.m, col, 0); }
+    it.stage = stage;
+  }
+
+  _updateTrees(dt, camPos, q) {
+    if (!this.treeItems) return;
+    const L = this.treeLOD;
+    L.t -= dt;
+    if (camPos && L.t <= 0) {
+      const moved = Math.abs(camPos.x - L.cx) + Math.abs(camPos.z - L.cz);
+      const mid = (q && q.lodMid) || 20, far = (q && q.lodFar) || 55;
+      const forceFar = !!(q && q.treeFar);
+      const key = mid + '|' + far + '|' + (forceFar ? 1 : 0);
+      if (moved > 1.2 || L.key !== key) {
+        L.t = 0.18; L.cx = camPos.x; L.cz = camPos.z; L.key = key;
+        const m2 = mid * mid, f2 = far * far;
+        for (const it of this.treeItems) {
+          const dx = it.sp.x - L.cx, dz = it.sp.z - L.cz, d2 = dx * dx + dz * dz;
+          this._setTreeStage(it, forceFar ? 2 : d2 < m2 ? 0 : d2 < f2 ? 1 : 2);
+        }
+      }
+    }
   }
 
   // 市街地の街区（従来のレイアウト）
@@ -1047,10 +1249,26 @@ export class City {
     }
   }
 
+  // 環境（昼・夜・夕方・霧雪）ごとの素材の見え方
+  setEnvLook(env) {
+    this.envLook = env;
+    const night = env === 'night', dusk = env === 'dusk', fog = env === 'fog';
+    // オフィス窓：夜は室内灯が灯る、夕方・霧は少しだけ
+    const ei = night ? 0.9 : dusk ? 0.32 : fog ? 0.26 : 0.0;
+    if (this.pOffice) this.pOffice.meshes.forEach((mesh) => {
+      const m = mesh.material;
+      if (!m.emissiveMap) m.emissiveMap = m.map;
+      m.emissive.setRGB(1, 1, 1); m.emissiveIntensity = ei; m.needsUpdate = true;
+    });
+  }
+
   flush() {
     this.pConcrete.flush(); this.pOffice.flush(); this.pBrick.flush(); this.pGlass.flush(); this.pCar.flush(); this.pCarTop.flush(); this.pWheel.flush();
     this.pLight.flush(); this.pPole.flush(); this.pGlow.flush();
     this.pTrunk.flush(); this.pLeaf.flush(); this.pTank.flush(); this.pMetalCyl.flush();
+    if (this.treePools) {
+      this.treePools.nearB.flush(); this.treePools.nearL.flush(); this.treePools.midB.flush(); this.treePools.midL.flush(); this.treeFarPool.flush();
+    }
   }
 
   // ---- コライダー ----
@@ -1130,6 +1348,7 @@ export class City {
     }
     for (const d of this.doors) { d.open = 0; d.broken = false; d._init = false; }
     for (let i = 0; i < this.debris.length; i++) { this.debris[i].on = false; this.debrisMesh.setMatrixAt(i, ZERO_M); }
+    this.debrisMesh.count = 0;
     this.debrisMesh.instanceMatrix.needsUpdate = true;
     this.stats.broken = 0;
     this.flush();
@@ -1870,15 +2089,18 @@ export class City {
     const leafCols = [new THREE.Color(0.2, 0.36, 0.16), new THREE.Color(0.24, 0.42, 0.18), new THREE.Color(0.28, 0.46, 0.2), new THREE.Color(0.18, 0.32, 0.16), new THREE.Color(0.34, 0.44, 0.2)];
     const addTree = (x, z) => {
       const h = 2.3 + r() * 1.1;
-      this.pTrunk.add(gMat(0.13, h, 0.13, x, h / 2, z), null, 0);
+      const trunk = this.pTrunk.add(gMat(0.13, h, 0.13, x, h / 2, z), null, 0);
       // 根元の土（植樹枡）
       this.propBatch.boxC(x - 0.55, 0.005, z - 0.55, x + 0.55, 0.03, z + 0.55, new THREE.Color(0.22, 0.18, 0.14), 0.5);
       const n = 3 + (r() * 2 | 0);
+      const leaves = [];
       for (let k = 0; k < n; k++) {
         const sc = 0.9 + r() * 0.7;
         const ox = (r() - 0.5) * 1.1, oz = (r() - 0.5) * 1.1, oy = h + 0.45 + r() * 0.75;
-        this.pLeaf.add(gMat(sc, sc * 0.86, sc, x + ox, oy, z + oz, r() * 3), leafCols[(r() * leafCols.length) | 0], 0);
+        leaves.push(this.pLeaf.add(gMat(sc, sc * 0.86, sc, x + ox, oy, z + oz, r() * 3), leafCols[(r() * leafCols.length) | 0], 0));
       }
+      // 樹木LOD（ez-tree由来のリアルな樹）用の配置情報。素材が読めなければ上の手続きの木のまま
+      this.treeSpots.push({ x, z, h, trunk, leaves, hgt: 5.6 + r() * 1.6, rot: r() * Math.PI * 2, tint: 0.82 + r() * 0.3 });
     };
     const addRail = (ax, az, bx, bz) => {
       // 両端間に上段・下段レール＋支柱
@@ -2778,6 +3000,7 @@ export class City {
     this.debrisMesh = new THREE.InstancedMesh(this.boxGeo, mat, cap);
     this.debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < cap; i++) { this.debrisMesh.setMatrixAt(i, ZERO_M); this.debrisMesh.setColorAt(i, _c.set(1, 1, 1)); }
+    this.debrisMesh.count = 0;   // 破片が飛んでいる時だけ描画（普段は三角形0）
     this.debrisMesh.frustumCulled = false; this.debrisMesh.castShadow = true;
     this.scene.add(this.debrisMesh);
     this.debris = [];
@@ -2830,11 +3053,13 @@ export class City {
       this.debrisMesh.setMatrixAt(i, _m);
     }
     this.debrisActive = active;
+    this.debrisMesh.count = active > 0 ? this.debris.length : 0;
     if (any) this.debrisMesh.instanceMatrix.needsUpdate = true;
   }
 
   // ====== 毎フレーム ======
-  update(dt, actors) {
+  update(dt, actors, camPos, q) {
+    this._updateTrees(dt, camPos, q);
     // エスクードの寿命管理
     if (this.escudoPool) for (const t of this.escudoPool) if (t.alive) { t.life -= dt; if (t.life <= 0) this.breakTile(t, t.center); }
     for (const d of this.doors) {
