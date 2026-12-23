@@ -182,7 +182,23 @@ function officeTextures() {
       for (let i = 0; i < 3; i++) { gr.fillStyle = `rgba(0,${70 + rr() * 60 | 0},210,0.28)`; gr.fillRect(x0 + rr() * w, y0, 2 + rr() * 5, h); }
     }
     const rm = new THREE.CanvasTexture(rc); rm.colorSpace = THREE.NoColorSpace; rm.anisotropy = 4;
-    out.push({ map: t, rm });
+    // 夜に灯る窓（エミッシブ）マップ：一部の窓だけ暖色で光る
+    const ec = makeCanvas(256, 256), eg = ec.getContext('2d');
+    eg.fillStyle = '#000000'; eg.fillRect(0, 0, 256, 256);
+    const ernd = mulberry32(700 + stage * 13);
+    for (let py = 0; py < 6; py++) for (let px = 0; px < 6; px++) {
+      // パネルを 6×6 の小窓に分け、一部の部屋だけ灯りがついたように描く
+      const x0 = px * 42 + 7, y0 = py * 42 + 7, w = 28, h = 30;
+      if (ernd() < 0.2) {
+        const warm = ernd() < 0.82;
+        const cc = warm ? `rgba(${205 + ernd() * 36 | 0},${150 + ernd() * 30 | 0},${84 + ernd() * 36 | 0},` : `rgba(${140 + ernd() * 30 | 0},${172 + ernd() * 20 | 0},${205 + ernd() * 26 | 0},`;
+        const a = 0.4 + ernd() * 0.4;
+        eg.fillStyle = cc + a + ')'; eg.fillRect(x0, y0, w, h);
+        if (ernd() < 0.55) { eg.fillStyle = 'rgba(0,0,0,0.35)'; for (let ly = y0 + 4; ly < y0 + h * 0.5; ly += 4) eg.fillRect(x0, ly, w, 1.6); }
+      }
+    }
+    const em = new THREE.CanvasTexture(ec); em.colorSpace = THREE.SRGBColorSpace; em.anisotropy = 4;
+    out.push({ map: t, rm, em });
   }
   return out;
 }
@@ -706,6 +722,50 @@ function makeRailBeamGeo() {
   return geo;
 }
 
+// 水面の法線マップ（タイル可能な波の重ね合わせから生成）
+function waterNormalTexture() {
+  const S = 256;
+  const h = new Float32Array(S * S);
+  const waves = [[2, 1, 0.5, 0.3], [3, -2, 0.36, 1.1], [5, 3, 0.28, 2.4], [7, -5, 0.2, 0.7], [11, 6, 0.13, 1.6], [13, -8, 0.09, 0.2]];
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let v = 0;
+    for (const [fx, fy, amp, ph] of waves) v += Math.sin((x / S) * Math.PI * 2 * fx + (y / S) * Math.PI * 2 * fy + ph) * amp;
+    h[y * S + x] = v;
+  }
+  const c = makeCanvas(S, S), g = c.getContext('2d');
+  const img = g.createImageData(S, S); const d = img.data;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const hl = h[y * S + ((x - 1 + S) % S)], hr = h[y * S + ((x + 1) % S)];
+    const hu = h[((y - 1 + S) % S) * S + x], hd = h[((y + 1) % S) * S + x];
+    const sc = 2.2;
+    let nx = (hl - hr) * sc, ny = (hu - hd) * sc, nz = 1;
+    const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const k = (y * S + x) * 4;
+    d[k] = (nx * 0.5 + 0.5) * 255; d[k + 1] = (ny * 0.5 + 0.5) * 255; d[k + 2] = (nz * 0.5 + 0.5) * 255; d[k + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4;
+  return t;
+}
+
+// コンテナの波板鋼板テクスチャ（縦のコルゲート＋雨だれ。色はインスタンスカラーで乗算）
+function cargoTexture() {
+  const W = 256, H = 256, c = makeCanvas(W, H), g = c.getContext('2d');
+  g.fillStyle = '#d6d9db'; g.fillRect(0, 0, W, H);
+  const ribs = 14, rw = W / ribs;
+  for (let i = 0; i < ribs; i++) {
+    const x = i * rw;
+    const gr = g.createLinearGradient(x, 0, x + rw, 0);
+    gr.addColorStop(0, '#9a9d9f'); gr.addColorStop(0.25, '#f4f6f7'); gr.addColorStop(0.55, '#dde0e1'); gr.addColorStop(0.8, '#8c8f92'); gr.addColorStop(1, '#a7abad');
+    g.fillStyle = gr; g.fillRect(x, 0, rw, H);
+  }
+  g.fillStyle = '#7b7f82'; g.fillRect(0, 0, W, 9); g.fillRect(0, H - 9, W, 9);
+  const rnd = mulberry32(88);
+  for (let i = 0; i < 26; i++) { const x = rnd() * W, w = 2 + rnd() * 8, y0 = rnd() * H * 0.5; g.fillStyle = `rgba(70,48,32,${0.06 + rnd() * 0.12})`; g.fillRect(x, y0, w, H - y0); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+
 // ---------- インスタンスプール（段階テクスチャ切替用） ----------
 const ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0).setPosition(0, -999, 0);
 class InstPool {
@@ -922,7 +982,7 @@ export class City {
     // 壁面の細かい箱は影を落とさない（建物ごとの影プロキシ _buildShadowProxy に任せる＝シャドウパスの三角形を大幅削減）
     const mkPool = (mats, cap) => { const p = new InstPool(s, boxGeo, mats, cap, { cast: false, receive: true }); p.isFacade = true; return p; };
     this.pConcrete = mkPool(this.texConcrete.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.86, metalness: 0.04, envMapIntensity: 0.55 })), [5800, 1700, 1000]);
-    this.pOffice = mkPool(this.texOffice.map(t => new THREE.MeshStandardMaterial({ map: t.map, roughnessMap: t.rm, metalnessMap: t.rm, roughness: 1.0, metalness: 1.0, envMapIntensity: 1.6 })), [2400, 650, 450]);
+    this.pOffice = mkPool(this.texOffice.map(t => new THREE.MeshStandardMaterial({ map: t.map, roughnessMap: t.rm, metalnessMap: t.rm, emissiveMap: t.em, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0, roughness: 1.0, metalness: 1.0, envMapIntensity: 1.6 })), [2400, 650, 450]);
     this.pBrick = mkPool(this.texBrick.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, metalness: 0.04, envMapIntensity: 0.5 })), [1400, 420, 300]);
     const gMats = this.texGlass.map(t => new THREE.MeshStandardMaterial({ map: t, roughness: 0.06, metalness: 0.5, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.8 }));
     this.pGlass = new InstPool(s, boxGeo, gMats, [2600, 700], { cast: false, receive: false });
@@ -943,6 +1003,12 @@ export class City {
     this.pLampArm = new InstPool(s, makeLampArmGeo(), [new THREE.MeshStandardMaterial({ color: 0x8d959d, roughness: 0.42, metalness: 0.6, envMapIntensity: 0.9 })], [80], { cast: false, receive: true });
     this.pRailBeam = new InstPool(s, makeRailBeamGeo(), [new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.4, metalness: 0.55, envMapIntensity: 0.9 })], [120], { cast: false, receive: true });
     this.pRailPost = new InstPool(s, new THREE.CylinderGeometry(0.5, 0.5, 1, 6), [new THREE.MeshStandardMaterial({ color: 0xd6dae0, roughness: 0.45, metalness: 0.5, envMapIntensity: 0.8 })], [280], { cast: false, receive: true });
+    // 河川敷向け（段階4）：橋の舗装・コンテナの波板・砂袋
+    this.deckMat = new THREE.MeshStandardMaterial({ color: 0x4d5055, roughness: 0.86, metalness: 0.03, envMapIntensity: 0.3 });
+    this.pDeck = new InstPool(s, boxGeo, [this.deckMat], [48], { cast: false, receive: true });
+    this.cargoMat = new THREE.MeshStandardMaterial({ map: cargoTexture(), roughness: 0.52, metalness: 0.45, envMapIntensity: 0.9 });
+    this.pCargo = new InstPool(s, boxGeo, [this.cargoMat], [14], { cast: true, receive: true });
+    this.pSandbag = new InstPool(s, new THREE.CapsuleGeometry(1, 2, 4, 8).rotateZ(Math.PI / 2), [new THREE.MeshStandardMaterial({ color: 0xb7a67e, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.25 })], [60], { cast: false, receive: true });
     // 植栽の幹・葉、屋上の給水タンク、マンホール等の円柱プロップ
     this.pTrunk = new InstPool(s, new THREE.CylinderGeometry(1, 1.15, 1, 7), [new THREE.MeshStandardMaterial({ color: 0x5b4634, roughness: 0.94 })], [160]);
     this.pLeaf = new InstPool(s, new THREE.IcosahedronGeometry(1, 0), [new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.0, flatShading: true })], [420]);
@@ -1057,6 +1123,24 @@ export class City {
       const rm = this.roofMat;
       rm.map = conc.color; if (conc.normal) { rm.normalMap = conc.normal; rm.normalScale.set(0.9, 0.9); } if (conc.rough) rm.roughnessMap = conc.rough;
       rm.roughness = 1.0; rm.color.setRGB(0.58, 0.59, 0.62); rm.needsUpdate = true;
+    }
+    const grass = getTexSet('grass');
+    if (grass && this.grassMat) {
+      const rep = 260 / 6.5;
+      const setT = (t, rp) => { if (!t) return null; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rp, rp); return t; };
+      this.grassMat.map = setT(grass.color, rep);
+      if (grass.normal) { this.grassMat.normalMap = setT(grass.normal, rep); this.grassMat.normalScale.set(0.7, 0.7); }
+      if (grass.rough) this.grassMat.roughnessMap = setT(grass.rough, rep);
+      this.grassMat.roughness = 1.0; this.grassMat.color.setRGB(0.92, 0.95, 0.86); this.grassMat.needsUpdate = true;
+      if (this.grassSlopeMat) {
+        const g2 = grass.color.clone(); g2.wrapS = g2.wrapT = THREE.RepeatWrapping; g2.repeat.set(1, 1); g2.userData.shared = true; g2.needsUpdate = true;
+        this.grassSlopeMat.map = g2;
+        if (grass.normal) {
+          const n2 = grass.normal.clone(); n2.wrapS = n2.wrapT = THREE.RepeatWrapping; n2.repeat.set(1, 1); n2.userData.shared = true; n2.needsUpdate = true;
+          this.grassSlopeMat.normalMap = n2; this.grassSlopeMat.normalScale.set(1.0, 1.0);
+        }
+        this.grassSlopeMat.color.setRGB(0.92, 0.95, 0.86); this.grassSlopeMat.needsUpdate = true;
+      }
     }
     if (asphalt && this.layout === 'city') {
       const repT = (t, n) => { if (!t) return null; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(n, n); return t; };
@@ -1231,19 +1315,54 @@ export class City {
   // ---- 河川敷レイアウト（開けた視界＋橋・遮蔽物） ----
   _buildRiverLayout() {
     const r = this.rnd;
-    const grass = new THREE.Mesh(new THREE.PlaneGeometry(260, 260).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: grassTexture(), roughness: 0.96, metalness: 0.02 }));
+    // 草地（素材があれば PBR の芝生テクスチャに差し替え）
+    this.grassMat = new THREE.MeshStandardMaterial({ map: grassTexture(), roughness: 0.95, metalness: 0.02, envMapIntensity: 0.25 });
+    const grass = new THREE.Mesh(new THREE.PlaneGeometry(260, 260).rotateX(-Math.PI / 2), this.grassMat);
     grass.position.y = 0.02; grass.receiveShadow = true; this.scene.add(grass);
     const bed = new THREE.Mesh(new THREE.PlaneGeometry(244, 84).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0x141a1c, roughness: 1 }));
+      new THREE.MeshStandardMaterial({ color: 0x101618, roughness: 1 }));
     bed.position.set(0, 0.03, 0); this.scene.add(bed);
-    const water = new THREE.Mesh(new THREE.PlaneGeometry(244, 84).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: waterTexture(), color: 0x9fd8f2, transparent: true, opacity: 0.82, roughness: 0.12, metalness: 0.4 }));
+    // 水面：夕方の空を映す PBR の水＋波の法線アニメーション
+    this.waterNormal = waterNormalTexture(); this.waterNormal.repeat.set(26, 9);
+    this.waterTex = waterTexture();
+    this.waterMat = new THREE.MeshStandardMaterial({
+      map: this.waterTex, color: 0x6fa6bd, roughness: 0.06, metalness: 0.68, envMapIntensity: 1.85,
+      normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.4, 0.4), transparent: true, opacity: 0.94,
+    });
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(244, 84).rotateX(-Math.PI / 2), this.waterMat);
     water.position.set(0, 0.1, 0); this.scene.add(water);
     this.water = water;
+    // 土手の芝斜面（堤防から水際へすべり落ちる法面）
+    const slopeGeo = (() => {
+      const pos = [], uv = [], idx = [];
+      const xs = []; for (let x = -104; x <= 104; x += 4) xs.push(x);
+      for (const side of [-1, 1]) {
+        const base = pos.length / 3;
+        xs.forEach((x, i) => {
+          pos.push(x, 0.95, side * 42.9); uv.push(x / 3.2, 1.0);
+          pos.push(x, 0.06, side * 40.0); uv.push(x / 3.2, -0.15);
+          if (i < xs.length - 1) {
+            const k = base + i * 2;
+            if (side > 0) idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); else idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+          }
+        });
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere();
+      return g;
+    })();
+    this.grassSlopeMat = new THREE.MeshStandardMaterial({ map: grassTexture(), roughness: 0.95, metalness: 0.0, envMapIntensity: 0.25, side: THREE.DoubleSide });
+    this.grassSlopeMat.map.repeat.set(1, 1);
+    const slope = new THREE.Mesh(slopeGeo, this.grassSlopeMat);
+    slope.receiveShadow = true; this.scene.add(slope);
+    this.bankSlope = slope;
 
-    const solid = (x0, y0, z0, x1, y1, z1) => {
-      this.batch.box(x0, y0, z0, x1, y1, z1);
+    const slab = (pool, x0, y0, z0, x1, y1, z1, col) => {
+      const m = new THREE.Matrix4().makeScale(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0));
+      m.setPosition((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+      pool.add(m, col || null, 0);
       this._addCollider(x0, y0, z0, x1, y1, z1, null, 'static');
     };
     const bankTile = (x0, z0, x1, z1, h, col) => {
@@ -1264,17 +1383,16 @@ export class City {
       }
     }
 
-    // 橋（デッキ＋ランプ＋欄干）
+    // 橋（舗装デッキ＋ランプ＋欄干）
     for (const bx of bridges) {
-      // ランプ
       for (const side of [-1, 1]) {
         for (let i = 0; i < 5; i++) {
           const z0 = side * (51.5 - i * 0.9), z1 = side * (51.5 - (i + 1) * 0.9);
           const h = 0.13 * (i + 1);
-          solid(bx - 6, 0, Math.min(z0, z1), bx + 6, h, Math.max(z0, z1));
+          slab(this.pDeck, bx - 6, 0, Math.min(z0, z1), bx + 6, h, Math.max(z0, z1));
         }
       }
-      solid(bx - 6, 0, -47, bx + 6, 0.65, 47);
+      slab(this.pDeck, bx - 6, 0, -47, bx + 6, 0.65, 47);
       // 欄干（破壊可能）
       for (const sx of [-1, 1]) {
         for (let z = -46; z < 46; z += 7.6) {
@@ -1287,7 +1405,7 @@ export class City {
         for (const off of [-9.5, 9.5]) {
           const t = this._newTile('cover', null);
           const z0 = side * 52.5;
-          this._tilePart(t, this.pConcrete, bx + off - 2, 0, Math.min(z0, z0 + side * 3), bx + off + 2, 0.95, Math.max(z0, z0 + side * 3), new THREE.Color(0.74, 0.7, 0.5));
+          this._sandbagTile(t, bx + off - 2, Math.min(z0, z0 + side * 3), bx + off + 2, Math.max(z0, z0 + side * 3));
         }
       }
     }
@@ -1299,17 +1417,17 @@ export class City {
         if (r() < 0.25) continue;
         const t = this._newTile('cover', null);
         const zc = side * (48 + r() * 10);
-        this._tilePart(t, this.pConcrete, x - 2.2, 0, zc - 0.55, x + 2.2, 1.0, zc + 0.55, new THREE.Color(0.76, 0.71, 0.52));
+        this._sandbagTile(t, x - 2.2, zc - 0.55, x + 2.2, zc + 0.55);
       }
     }
-    // コンテナ（高さ〒2.6の高遮蔽）
+    // コンテナ（波板鋼板の質感）
     const containers = [
       [-42, -62], [-14, 66], [34, -70], [70, 62], [-78, 70], [18, 78], [-30, 56], [56, -58],
     ];
     for (const [x, z] of containers) {
       const t = this._newTile('cover', null);
-      const col = [0x8a5a3a, 0x3a6a8a, 0x7a7a4a, 0x6a3a4a][(r() * 4) | 0];
-      this._tilePart(t, this.pConcrete, x - 3, 0, z - 1.4, x + 3, 2.7, z + 1.4, new THREE.Color(col).multiplyScalar(1.25));
+      const col = [0x9a4a35, 0x2f5f8a, 0x6a7a3a, 0x6a3550][(r() * 4) | 0];
+      this._tilePart(t, this.pCargo, x - 3, 0, z - 1.4, x + 3, 2.7, z + 1.4, new THREE.Color(col).multiplyScalar(1.25));
     }
     // 見張り台（跳び乗れる高所）
     for (const [x, z] of [[-86, -78], [86, 78], [-52, 84], [52, -84]]) {
@@ -1344,6 +1462,29 @@ export class City {
       this._link(a, m); this._link(m, c);
       this.bridgeNodes.push({ a, c, bx });
     }
+  }
+
+  // 砂袋の遮蔽（2段重ねの土嚢）。見た目は丸みのある袋、当たり判定は従来と同じ箱
+  _sandbagTile(tile, x0, z0, x1, z1) {
+    const lx = Math.abs(x1 - x0), lz = Math.abs(z1 - z0);
+    const alongX = lx >= lz;
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const long = Math.max(lx, lz), short = Math.min(lx, lz);
+    const col = new THREE.Color(0.92, 0.88, 0.72);
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, alongX ? 0 : Math.PI / 2, 0));
+    const addBag = (y, h, sc, tint) => {
+      const m = new THREE.Matrix4().compose(
+        new THREE.Vector3(cx, y, cz), q,
+        new THREE.Vector3(long / 4 * sc, h / 2, short / 2 * sc),
+      );
+      this._pushPart(tile, this.pSandbag, this.pSandbag.add(m, tint, 0));
+    };
+    addBag(0.25, 0.52, 1.0, col);
+    addBag(0.68, 0.44, 0.9, col.clone().multiplyScalar(0.9));
+    this._addCollider(x0, 0, z0, x1, 1.0, z1, tile, 'tile');
+    tile.min.set(Math.min(x0, x1), 0, Math.min(z0, z1)); tile.max.set(Math.max(x0, x1), 1.0, Math.max(z0, z1));
+    tile.center.addVectors(tile.min, tile.max).multiplyScalar(0.5);
+    tile.color = col.clone();
   }
 
   _linkEscapeNodes() {
@@ -1381,13 +1522,25 @@ export class City {
   setEnvLook(env) {
     this.envLook = env;
     const night = env === 'night', dusk = env === 'dusk', fog = env === 'fog';
-    // オフィス窓：夜は室内灯が灯る、夕方・霧は少しだけ
-    const ei = night ? 0.9 : dusk ? 0.32 : fog ? 0.26 : 0.0;
-    if (this.pOffice) this.pOffice.meshes.forEach((mesh) => {
+    // オフィス窓：夜は室内灯（窓の一部）が暖色で灯る。夕方・霧はほんのり
+    const ei = night ? 0.7 : dusk ? 0.26 : fog ? 0.18 : 0.0;
+    if (this.pOffice) this.pOffice.meshes.forEach((mesh, i) => {
       const m = mesh.material;
-      if (!m.emissiveMap) m.emissiveMap = m.map;
-      m.emissive.setRGB(1, 1, 1); m.emissiveIntensity = ei; m.needsUpdate = true;
+      m.emissiveIntensity = ei * (i === 0 ? 1 : i === 1 ? 0.82 : 0.62);
+      m.needsUpdate = false;
     });
+    // 窓ガラス：夜は月明かりをうっすら、夕方は茜色の映り込みを強く
+    if (this.pGlass) this.pGlass.meshes.forEach((mesh) => {
+      const m = mesh.material;
+      // 窓ガラス自体は光らせない（灯りのついた窓は昼から暖色が強く、夜の月明かりでも浮かび上がる）
+      m.emissiveIntensity = 0.0;
+      m.envMapIntensity = night ? 1.0 : dusk ? 2.0 : fog ? 1.0 : 1.8;
+    });
+    // 街灯の足元の光だまり：夜に強く、昼は控えめ
+    if (this.pGlow) {
+      const k = night ? 1.7 : dusk ? 0.6 : fog ? 0.45 : 0.3;
+      this.pGlow.meshes.forEach((m) => { m.material.color.setScalar(k); });
+    }
   }
 
   flush() {
@@ -1396,6 +1549,7 @@ export class City {
     this.pTrunk.flush(); this.pLeaf.flush(); this.pTank.flush(); this.pMetalCyl.flush();
     this.pCarGlass.flush(); this.pSignalBody.flush(); this.pSignalPlate.flush(); this.pLampDisc.flush(); this.pVisor.flush();
     this.pLampArm.flush(); this.pRailBeam.flush(); this.pRailPost.flush();
+    this.pDeck.flush(); this.pCargo.flush(); this.pSandbag.flush();
     if (this.treePools) {
       this.treePools.nearB.flush(); this.treePools.nearL.flush(); this.treePools.midB.flush(); this.treePools.midL.flush(); this.treeFarPool.flush();
     }
@@ -3230,6 +3384,10 @@ export class City {
   // ====== 毎フレーム ======
   update(dt, actors, camPos, q) {
     this._updateTrees(dt, camPos, q);
+    if (this.waterNormal) {   // 水面の波をゆっくり流す
+      this.waterNormal.offset.x += dt * 0.014; this.waterNormal.offset.y += dt * 0.021;
+      if (this.waterTex) { this.waterTex.offset.x += dt * 0.004; }
+    }
     // エスクードの寿命管理
     if (this.escudoPool) for (const t of this.escudoPool) if (t.alive) { t.life -= dt; if (t.life <= 0) this.breakTile(t, t.center); }
     for (const d of this.doors) {

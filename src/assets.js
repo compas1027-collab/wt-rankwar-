@@ -60,7 +60,7 @@ export function setAssetsAnisotropy(n) {
 export function loadAllAssets() {
   if (state.began) return state.promise;
   state.began = true;
-  const sets = ['asphalt', 'concrete', 'brick', 'paving', 'bark'];
+  const sets = ['asphalt', 'concrete', 'brick', 'paving', 'bark', 'grass'];
   const texP = Promise.all(sets.map((n) => loadSet(n).then((s) => { state.tex[n] = s; }).catch(() => { state.tex[n] = null; })));
   const leafP = loadTex(`${BASE}tex/leaf.png`, true);
   const treeP = Promise.all([loadJSON(`${BASE}trees/tree_oak.json`), loadTex(`${BASE}trees/tree_far.png`, true)])

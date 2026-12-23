@@ -453,21 +453,24 @@ export class Game {
     };
     if (env === 'night') {
       sky.night.value = 1; sky.overcast.value = 0; sky.dusk.value = 0;
-      setLight(0x2c3b6c, 0x0a0c16, 0.30, 0x1a2140, 0.16, 0xa8bcff, 0.55, 0.32, 0x0a0f1e, 0.0048);
+      // 夜：青い月明かりと街の灯り。路面の質感がかろうじて見える程度に持ち上げる
+      setLight(0x33477e, 0x10131f, 0.46, 0x232b50, 0.24, 0xb6c8ff, 0.9, 0.36, 0x0e1526, 0.0044);
       this.sunDir.set(-0.35, 0.72, -0.4).normalize();
       this.roomLights.forEach(l => { l.color.set(0xffd9a8); l.distance = 26; });
-      this.envExposure = 1.18;
+      this.envExposure = 1.22;
     } else if (env === 'fog') {
       sky.night.value = 0; sky.overcast.value = 1; sky.dusk.value = 0;
-      setLight(0xc4cfe0, 0x5a5c64, 0.95, 0x7b8494, 0.42, 0xe6ecf5, 1.55, 0.55, 0xc2cbd6, 0.022);
+      // 霧雪：冷たい青灰色の曇天。白飛びしすぎないよう少し沈めた霧色
+      setLight(0xbcc8dc, 0x54585f, 0.9, 0x74808f, 0.4, 0xdfe7f2, 1.35, 0.5, 0xb9c4d4, 0.021);
       this.sunDir.set(-0.72, 0.5, -0.5).normalize();
       this.roomLights.forEach(l => l.color.set(0xffe8c0));
-      this.envExposure = 1.0;
+      this.envExposure = 0.98;
     } else if (env === 'dusk') {
-      sky.night.value = 0; sky.overcast.value = 0.18; sky.dusk.value = 1;
-      setLight(0x9aa6e8, 0x4a3a44, 0.66, 0x5a4a60, 0.28, 0xffa066, 2.95, 0.58, 0xc2927f, 0.0030);
-      this.sunDir.set(-0.72, 0.30, -0.5).normalize();
-      this.envExposure = 1.02;
+      sky.night.value = 0; sky.overcast.value = 0.16; sky.dusk.value = 1;
+      // 夕方：低い茜色の太陽と紫がかった空、長い影
+      setLight(0x97a4e6, 0x4a3a44, 0.78, 0x564860, 0.30, 0xff9d62, 3.4, 0.58, 0xbd8d7c, 0.0028);
+      this.sunDir.set(-0.72, 0.34, -0.5).normalize();
+      this.envExposure = 1.05;
     } else {
       // 昼：澄んだ青空と暖かい日差し、遠景が霞む空気遠近
       sky.night.value = 0; sky.overcast.value = 0.0; sky.dusk.value = 0;
