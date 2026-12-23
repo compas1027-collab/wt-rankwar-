@@ -354,3 +354,13 @@ body.touch #bView { display: none; }
 @media (max-width: 720px) and (orientation: landscape) {
   #status { left: 40%; width: 200px; }
 }
+
+@media (max-height: 460px) and (orientation: landscape) {
+  body.touch #stageTag { display: none; }
+  body.touch #topbar { left: calc(50% - 26px); }
+  body.touch #status { left: auto; right: calc(282px + var(--sr)); width: 210px; transform: none; }
+  body.touch #weaponInfo .wslot:not(.active) { display: none; }
+}
+@media (max-width: 720px) and (orientation: landscape) {
+  body.touch #bFull { display: none; }
+}
