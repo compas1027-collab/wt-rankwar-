@@ -192,7 +192,8 @@ export class WeaponSystem {
   tryAttack(a, force = false) {
     if (a.dead) return false;
     const w = a.weapon;
-    if (a.bagworm) { this.game.toggleBagworm(a, false); }
+    // バッグワームは狙撃銃なら着たまま撃てる。それ以外の武器の攻撃では解除する
+    if (a.bagworm && w.kind !== 'sniper') { this.game.toggleBagworm(a, false); }
     if (a.chameleon) { this.game.toggleChameleon(a, false); }
     if (w.kind !== 'melee' && a.reloadT > 0) return false;
     return w.kind === 'melee' ? this.melee(a, w, force) : this.shoot(a, w, force);

@@ -139,7 +139,7 @@ export const OPTIONS = {
   grasshopper: { key: 'grasshopper', name: 'グラスホッパー', short: 'GH', cost: 4, cooldown: 0.9, color: 0x5dff7a,
     desc: '緑の踏み台で大跳躍。2階・屋上へ一気に。' },
   bagworm: { key: 'bagworm', name: 'バッグワーム', short: 'BW', cost: 0, drain: 0.7, cooldown: 0.4, color: 0x222222,
-    desc: '黒いマント。敵レーダーから完全消失。' },
+    desc: '黒いマント。敵レーダーから完全消失。狙撃銃は着たまま撃てる（他の武器の攻撃・シールドで解除）。' },
   spider: { key: 'spider', name: 'スパイダー', short: 'SP', cost: 6, cooldown: 3.5, color: 0xeaf6ff,
     desc: 'ワイヤー網で敵を大幅減速。' },
   lead: { key: 'lead', name: '鉛弾', short: '鉛', cost: 8, cooldown: 3.2, color: 0x111111,
@@ -254,17 +254,17 @@ export const PRESETS = {
     key: 'ikoma', name: '生駒隊', primary: '#f5f3ea', secondary: '#e0642a', emblem: 'star',
     members: [
       { name: '生駒 達人', role: '攻撃手（旋空）', main: 'senku', sub: 'scorpion', opt: 'grasshopper', look: { skin: 0xd8a982, hair: 0x2a1f16, hairStyle: 1, height: 1.04, build: 1.05, gender: 'm' } },
-      { name: '隠岐 孝二', role: '射手', main: 'asteroid', sub: 'hound', opt: 'escudo', look: { skin: 0xe7c4a3, hair: 0x1b2320, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
-      { name: '水上 敏志', role: '狙撃手', main: 'eaglet', sub: 'lightning', opt: 'bagworm', look: { skin: 0xe9c6a9, hair: 0x3b342d, hairStyle: 2, height: 0.98, build: 0.94, gender: 'm' } },
+      { name: '隠岐 孝二', role: '狙撃手', main: 'eaglet', sub: 'lightning', opt: 'bagworm', look: { skin: 0xe7c4a3, hair: 0x1b2320, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
+      { name: '水上 敏志', role: '射手', main: 'asteroid', sub: 'hound', opt: 'escudo', look: { skin: 0xe9c6a9, hair: 0x3b342d, hairStyle: 2, height: 0.98, build: 0.94, gender: 'm' } },
     ],
   },
-  // 機動力・新トリガー軸。テレポーターとサラマンダーで翻弄する
+  // 機動力・新トリガー軸。テレポーターに加え、千佳のアイビスが遠距離から撃ち抜く
   tamakoma2: {
     key: 'tamakoma2', name: '玉狛第2', primary: '#f7f9ff', secondary: '#25c46a', emblem: 'hawk',
     members: [
       { name: '空閑 遊真', role: '攻撃手', main: 'kogetsu', sub: 'scorpion', opt: 'teleporter', look: { skin: 0xf3d7bb, hair: 0xe8eef5, hairStyle: 0, height: 0.96, build: 0.92, gender: 'm' } },
       { name: '三雲 修', role: '射手（戦術）', main: 'asteroid', sub: 'tomahawk', opt: 'spider', look: { skin: 0xe8c3a2, hair: 0x232a36, hairStyle: 1, height: 1.0, build: 0.98, gender: 'm' } },
-      { name: '雨取 千佳', role: '射手（重火力）', main: 'salamander', sub: 'meteora', opt: 'bagworm', look: { skin: 0xf6dcc4, hair: 0x5a3a2a, hairStyle: 2, height: 0.94, build: 0.9, gender: 'f' } },
+      { name: '雨取 千佳', role: '狙撃手', main: 'ibis', sub: 'meteora', opt: 'bagworm', look: { skin: 0xf6dcc4, hair: 0x5a3a2a, hairStyle: 2, height: 0.94, build: 0.9, gender: 'f' } },
     ],
   },
 };

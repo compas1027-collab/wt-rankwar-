@@ -170,7 +170,8 @@ export class AIController {
 
       if (engage) {
         this.mode = 'engage';
-        if (a.bagworm) g.toggleBagworm(a, false);
+        // バッグワームは狙撃銃なら着たまま撃てる（他の武器の攻撃・シールドでは解除）
+        if (a.bagworm && w.kind !== 'sniper') g.toggleBagworm(a, false);
         const react = (w.kind === 'sniper' ? 1.0 : 0.5) * P.reactMul;
         const fireOK = this.seenT > react / this.skill || (!this.targetVisible && canShootBlind);
         // シールド判断（難易度で使う頻度が変わる）
