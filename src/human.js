@@ -93,6 +93,9 @@ MAT.leather.userData.outline = 'cloth';
 MAT.skin.userData.outline = 'skin';
 MAT.hair.userData.outline = 'hair';
 
+// 影専用の簡易メッシュ用マテリアル（色も深さも書かない。影パスにだけ描かれる）
+const SHADOW_ONLY_MAT = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false });
+
 // 反転ハル輪郭線（キャラの色に合わせた濃色）
 const OUTLINE = {
   cloth: new THREE.MeshBasicMaterial({ color: 0x232733, side: THREE.BackSide }),
@@ -389,20 +392,82 @@ function faceGeo(look) {
   return gb;
 }
 
+// ---------- 髪の土台（インナーキャップ） ----------
+// 頭頂から前髪の生え際・耳の後ろ・うなじ（襟足）までを一枚で覆う下地。
+// 頭部（headGeo）と同じ変形を少し外側へ膨らませて作るので、後頭部や横・斜め後ろの
+// どこから見ても地肌が透けたり穴が空いたりしない。端の縁は頭皮側へ巻き込んで閉じる。
+const HAIR_SHELL_SEG = 20, HAIR_SHELL_RINGS = 8;
+function hairShellPoint(az, th, scale = 1) {
+  // 頭部と同じ歪み（headGeo 参照）を、少し大きいスケールで適用する
+  const kx = 0.97 * 1.055, ky = 1.16 * 1.05, kz = 1.02 * 1.06;
+  const st = Math.sin(th), ct = Math.cos(th);
+  let x = 0.1 * st * Math.sin(az), y = 0.1 * ct, z = 0.1 * st * Math.cos(az);
+  if (y < 0) {
+    const t = Math.min(1, -y / 0.1);
+    const narrow = 1 - 0.50 * Math.pow(t, 1.5);
+    x *= narrow;
+    z = z * (0.55 + 0.45 * narrow) + t * t * 0.020;
+    if (y < -0.084) y = -0.084 - (y + 0.084) * 0.55;
+  } else {
+    if (z < 0) z *= 1.07;
+    if (y > 0.055) x *= 1 - (y - 0.055) * 0.95;
+  }
+  return V3(x * kx * scale, 0.088 + y * ky * scale, z * kz * scale);
+}
+// 方位 az（0=正面, π=後ろ）ごとの、土台を下ろす角度。正面は眉の上の生え際、後ろは襟足まで
+function hairShellThetaMax(az) {
+  const TH_F = Math.PI * 0.33, TH_B = Math.PI * 0.80;
+  const backness = (1 - Math.cos(az)) * 0.5;
+  const s = backness * backness * (3 - 2 * backness);
+  return TH_F + (TH_B - TH_F) * s;
+}
+function hairShellGeo() {
+  const SEG = HAIR_SHELL_SEG, RINGS = HAIR_SHELL_RINGS;
+  const pos = [], idx = [];
+  for (let r = 0; r <= RINGS; r++) {
+    for (let a = 0; a < SEG; a++) {
+      const az = (a / SEG) * Math.PI * 2;
+      const th = (r / RINGS) * hairShellThetaMax(az);
+      const p = hairShellPoint(az, th, 1);
+      pos.push(p.x, p.y, p.z);
+    }
+  }
+  const rim = (RINGS + 1) * SEG;
+  for (let a = 0; a < SEG; a++) {
+    const az = (a / SEG) * Math.PI * 2;
+    const p = hairShellPoint(az, hairShellThetaMax(az), 0.995);
+    pos.push(p.x, p.y, p.z);
+  }
+  for (let r = 0; r < RINGS; r++) {
+    for (let a = 0; a < SEG; a++) {
+      const a2 = (a + 1) % SEG;
+      const i0 = r * SEG + a, i1 = r * SEG + a2, i2 = (r + 1) * SEG + a, i3 = (r + 1) * SEG + a2;
+      idx.push(i0, i2, i1, i1, i2, i3);
+    }
+  }
+  for (let a = 0; a < SEG; a++) {
+    const a2 = (a + 1) % SEG;
+    const i0 = RINGS * SEG + a, i1 = RINGS * SEG + a2, i2 = rim + a, i3 = rim + a2;
+    idx.push(i0, i2, i1, i1, i2, i3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
 // ---------- 髪（束・重なり・毛先。1枚のヘルメット状の形は使わない） ----------
 function hairGeo(look) {
   const gb = new GeoBuilder();
   const base = new THREE.Color().setHex(look.hair);
   const style = look.hairStyle | 0;
   const rnd = hairRng((look.hair | 0) * 7 + style * 131 + 17);
-  // 下地のキャップ（毛の色を暗めにした薄い地。地肌が見えすぎないためのみ）
+  // 下地のキャップ（毛の色を暗めにした地。頭頂〜襟足まで完全に覆う）
   const capC = base.clone().multiplyScalar(0.62);
-  const cap = new THREE.SphereGeometry(0.103, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.56);
-  gb.add(cap, M(0, 0.088, -0.002, 0.99, 1.15, 1.02), capC);
-  cap.dispose();
-  const backCap = new THREE.SphereGeometry(0.1025, 18, 10, Math.PI / 2 + 0.72, Math.PI * 2 - 1.44, 0.12, Math.PI * 0.6);
-  gb.add(backCap, M(0, 0.088, -0.002, 0.99, 1.16, 1.03), capC);
-  backCap.dispose();
+  const shell = hairShellGeo();
+  gb.add(shell, new THREE.Matrix4(), capC);
+  shell.dispose();
 
   // 頭皮上の根元位置（方向ベクトル→頭の楕円面上の点）
   const rootOn = (nx, ny, nz) => {
@@ -545,6 +610,7 @@ export class Human {
     this.outlines = [];
     this.outlineEnabled = Human.outlineDefault;
     this.lod = 0;
+    this.castMaxLod = 1;   // 影を落とす最大LOD（画質設定で上書き。mobile は 0）
     this._gait = Math.random() * 6.28;
     this.aimW = 0;
     this.crouchW = 0;
@@ -840,7 +906,9 @@ export class Human {
     gb.add(GEO.cyl, M(0, 0.94, 0, 0.17, 0.5, 0.13), prim);
     gb.add(GEO.sph, M(0, 1.19, 0, 0.19, 0.22, 0.14), prim);
     gb.add(GEO.sph, M(0, 1.66, 0, 0.1, 0.115, 0.105), skin);
-    gb.add(GEO.sph, M(0, 1.71, -0.01, 0.108, 0.1, 0.11), hairC);
+    // 遠景（LOD2）も頭頂〜後頭部の下（襟足）まで髪で覆う（後ろから地肌が見えないように）
+    gb.add(GEO.sph, M(0, 1.705, -0.006, 0.108, 0.108, 0.115), hairC);
+    gb.add(GEO.sphLo, M(0, 1.64, -0.036, 0.104, 0.098, 0.083), hairC);
     for (const s of [-1, 1]) {
       gb.add(GEO.cyl, M(s * 0.19, 1.3, 0, 0.05, 0.56, 0.045), prim);
       gb.add(GEO.cyl, M(s * 0.09, 0.48, 0, 0.07, 0.94, 0.07), pants);
@@ -850,6 +918,13 @@ export class Human {
     m.visible = false;
     this.root.add(m);
     this.farMesh = m;
+    // 影プロキシ：遠景モデルと同じ形の影専用メッシュ（mobile 等で詳細メッシュの影を落とさない代わりに使う）
+    const sp = new THREE.Mesh(m.geometry, SHADOW_ONLY_MAT);
+    sp.castShadow = false; sp.receiveShadow = false;
+    sp.renderOrder = -10;
+    sp.visible = false;
+    this.root.add(sp);
+    this.shadowProxy = sp;
   }
 
   _applyOutlineVis() {
@@ -866,8 +941,14 @@ export class Human {
     this._applyOutlineVis();
   }
 
+  // 影を落とすメッシュを現在のLODに応じて切り替える（遠いキャラの影は切って軽くする）
+  _applyCast() {
+    const on = this.lod <= this.castMaxLod;
+    for (const m of this.meshes) m.castShadow = on && !m.userData.noCast;
+  }
+
   setLOD(level) {
-    if (this.lod === level) return;
+    if (this.lod === level) { this._applyCast(); return; }
     this.lod = level;
     const far = level >= 2;
     if (this.farMesh) this.farMesh.visible = far;
@@ -875,8 +956,8 @@ export class Human {
       if (far) { m.visible = false; continue; }
       const l0 = this.lod0.includes(m), l1 = this.lod1.includes(m);
       m.visible = l0 ? level === 0 : l1 ? level <= 1 : true;
-      m.castShadow = level <= 1 && !m.userData.noCast;
     }
+    this._applyCast();
     this._applyOutlineVis();
     // 遠距離は本体を隠す（武器も）
     this.J.weapon.visible = !far;

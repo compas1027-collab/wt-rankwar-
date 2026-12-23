@@ -424,6 +424,14 @@ export class Actor {
   // LOD（距離でディテールを落とす）
   setLOD(level) { this.human.setLOD(level); }
 
+  // 影の落とし方を画質に合わせる（mobile は詳細メッシュをやめ、簡易プロキシに影を落とさせる）
+  applyShadowMode(Q) {
+    const useProxy = !!(Q && Q.actorShadowProxy);
+    if (this.human.shadowProxy) { this.human.shadowProxy.visible = useProxy; this.human.shadowProxy.castShadow = useProxy; }
+    this.human.castMaxLod = useProxy ? -1 : (this.isPlayer ? (Q && Q.playerShadowLod !== undefined ? Q.playerShadowLod : 1) : (Q && Q.actorShadowLod !== undefined ? Q.actorShadowLod : 1));
+    this.human._applyCast();
+  }
+
   // カメレオン：モデル全体（体・服・武器）を半透明のゴーストマテリアルへ
   setChameleonVisual(on) {
     const skip = new Set([this.shieldMesh, this.marker]);

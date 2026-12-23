@@ -722,27 +722,61 @@ function makeRailBeamGeo() {
   return geo;
 }
 
-// 水面の法線マップ（タイル可能な波の重ね合わせから生成）
+// 水面の法線マップ（タイル可能な有機的なうねり。格子状の波を重ねる方式は使わない）
+// 向き・大きさの違う値を周期的バリューノイズのfbmで重ね（領域ワープで流れをばらけさせ）、
+// シェーダー側で3層に回転・拡大縮小して重ねることでタイルの繰り返しを目立たなくする。
 function waterNormalTexture() {
   const S = 256;
+  const hash2 = (ix, iy, seed) => {
+    let h = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1274126177);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+  };
+  // 周期 n のバリューノイズ（格子座標を n で折り返すのでタイル可能）
+  const vn = (x, y, n, seed) => {
+    const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const wrap = (a, m) => ((a % m) + m) % m;
+    const x0 = wrap(xi, n), x1 = wrap(xi + 1, n), y0 = wrap(yi, n), y1 = wrap(yi + 1, n);
+    const a = hash2(x0, y0, seed), b = hash2(x1, y0, seed), c = hash2(x0, y1, seed), d = hash2(x1, y1, seed);
+    return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
+  };
+  const fbm = (u, v, n, oct, seed) => {
+    let s = 0, amp = 0.5, tot = 0, f = 1;
+    for (let o = 0; o < oct; o++) { s += vn(u * n * f, v * n * f, n * f, seed + o * 17) * amp; tot += amp; f *= 2; amp *= 0.55; }
+    return s / tot;
+  };
   const h = new Float32Array(S * S);
-  // 方向の偏りで縞に見えないよう、反対向きの波も混ぜる
-  const waves = [[2, 1, 0.42, 0.3], [1, -2, 0.36, 1.1], [3, -2, 0.30, 2.4], [2, 3, 0.28, 0.9], [5, 3, 0.22, 2.0], [-3, 5, 0.20, 0.4], [7, -5, 0.16, 0.7], [5, 7, 0.14, 1.9], [11, 6, 0.11, 1.6], [-6, 11, 0.10, 0.8], [13, -8, 0.08, 0.2], [9, 12, 0.07, 2.7]];
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    let v = 0;
-    for (const [fx, fy, amp, ph] of waves) v += Math.sin((x / S) * Math.PI * 2 * fx + (y / S) * Math.PI * 2 * fy + ph) * amp;
-    h[y * S + x] = v;
+    const u = x / S, v = y / S;
+    // 領域ワープで波の向き・間隔をばらけさせる
+    const wx = u + (fbm(u, v, 3, 2, 11) - 0.5) * 0.22;
+    const wy = v + (fbm(u, v, 3, 2, 29) - 0.5) * 0.22;
+    const big = fbm(wx, wy, 3, 4, 3);
+    const mid = fbm(wx + 0.37, wy + 0.61, 7, 3, 47);
+    const fine = fbm(wx + 0.13, wy + 0.29, 17, 2, 83);
+    h[y * S + x] = big * 0.56 + mid * 0.30 + fine * 0.14;
   }
-  const c = makeCanvas(S, S), g = c.getContext('2d');
-  const img = g.createImageData(S, S); const d = img.data;
+  // 勾配（中心差分）。傾きのRMSが目標値になるようスケールを決める
+  const grad = new Float32Array(S * S * 2);
+  let sq = 0;
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const hl = h[y * S + ((x - 1 + S) % S)], hr = h[y * S + ((x + 1) % S)];
     const hu = h[((y - 1 + S) % S) * S + x], hd = h[((y + 1) % S) * S + x];
-    const sc = 2.2;
-    let nx = (hl - hr) * sc, ny = (hu - hd) * sc, nz = 1;
-    const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const gx = (hl - hr), gy = (hu - hd);
+    grad[(y * S + x) * 2] = gx; grad[(y * S + x) * 2 + 1] = gy;
+    sq += gx * gx + gy * gy;
+  }
+  const rms = Math.sqrt(sq / (S * S)) || 1e-6;
+  const sc = 0.16 / rms;
+  const c = makeCanvas(S, S), g = c.getContext('2d');
+  const img = g.createImageData(S, S); const d = img.data;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const gx = grad[(y * S + x) * 2] * sc, gy = grad[(y * S + x) * 2 + 1] * sc;
+    const nx = gx, ny = gy, nz = 1;
+    const l = Math.hypot(nx, ny, nz);
     const k = (y * S + x) * 4;
-    d[k] = (nx * 0.5 + 0.5) * 255; d[k + 1] = (ny * 0.5 + 0.5) * 255; d[k + 2] = (nz * 0.5 + 0.5) * 255; d[k + 3] = 255;
+    d[k] = (nx / l * 0.5 + 0.5) * 255; d[k + 1] = (ny / l * 0.5 + 0.5) * 255; d[k + 2] = (nz / l * 0.5 + 0.5) * 255; d[k + 3] = 255;
   }
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4;
@@ -1220,10 +1254,10 @@ export class City {
     const geoNB = buildGeo(d.near.branches), geoNL = buildGeo(d.near.leaves);
     const geoMB = buildGeo(d.mid.branches), geoML = buildGeo(d.mid.leaves);
     this.treePools = {
-      nearB: new InstPool(s, geoNB, [barkMat], [26]),
-      nearL: new InstPool(s, geoNL, [leafMat], [26]),
-      midB: new InstPool(s, geoMB, [barkMat], [70]),
-      midL: new InstPool(s, geoML, [leafMat], [70]),
+      nearB: new InstPool(s, geoNB, [barkMat], [26], { cast: true }),
+      nearL: new InstPool(s, geoNL, [leafMat], [26], { cast: true }),
+      midB: new InstPool(s, geoMB, [barkMat], [70], { cast: true }),
+      midL: new InstPool(s, geoML, [leafMat], [70], { cast: true }),
     };
     // 遠景：2枚の直交ビルボード（4三角形）に、2方向の焼き込みスプライト（512×512 に2面）を貼る
     const H = d.height, R = d.radius;
@@ -1252,6 +1286,17 @@ export class City {
     });
     this.treeLOD = { t: 0, cx: 1e9, cz: 1e9 };
     for (const it of this.treeItems) this._setTreeStage(it, 2);
+    if (this.qLook) this._applyTreeShadow(this.qLook);
+  }
+
+  // 木の影を落とす範囲を画質に合わせる（mobile: 近景のみ、off: なし）
+  _applyTreeShadow(Q) {
+    if (!this.treePools) return;
+    const mode = (Q && Q.treeShadow) || 'all';
+    const near = mode !== 'none';
+    const mid = mode === 'all';
+    for (const k of ['nearB', 'nearL']) for (const m of this.treePools[k].meshes) m.castShadow = near;
+    for (const k of ['midB', 'midL']) for (const m of this.treePools[k].meshes) m.castShadow = mid;
   }
 
   _setTreeStage(it, stage) {
@@ -1283,7 +1328,7 @@ export class City {
     L.t -= dt;
     if (camPos && L.t <= 0) {
       const moved = Math.abs(camPos.x - L.cx) + Math.abs(camPos.z - L.cz);
-      const mid = (q && q.lodMid) || 20, far = (q && q.lodFar) || 55;
+      const mid = (q && q.treeMidDist) || (q && q.lodMid) || 20, far = (q && q.treeFarDist) || (q && q.lodFar) || 55;
       const forceFar = !!(q && q.treeFar);
       const key = mid + '|' + far + '|' + (forceFar ? 1 : 0);
       if (moved > 1.2 || L.key !== key) {
@@ -1362,12 +1407,41 @@ export class City {
       new THREE.MeshStandardMaterial({ color: 0x101618, roughness: 1 }));
     bed.position.set(0, 0.03, 0); this.scene.add(bed);
     // 水面：夕方の空を映す PBR の水＋波の法線アニメーション
+    // 法線は向き・大きさ・流れの速さの違う3層をシェーダーで重ねる（タイルの繰り返し・格子模様を消す）
     this.waterNormal = waterNormalTexture(); this.waterNormal.repeat.set(26, 9);
     this.waterTex = waterTexture();
     this.waterMat = new THREE.MeshStandardMaterial({
       map: this.waterTex, color: 0x6ab4d4, roughness: 0.5, metalness: 0.04, envMapIntensity: 0.45,
-      normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.45, 0.45),
+      normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.55, 0.55),
     });
+    {
+      const waterU = { uWaterTime: { value: 0 } };
+      this.waterMat.userData.u = waterU;
+      this.waterMat.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, waterU);
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec2 vWaterUv;')
+          .replace('#include <uv_vertex>', '#include <uv_vertex>\n\tvWaterUv = uv;');
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying vec2 vWaterUv;\nuniform float uWaterTime;')
+          .replace('#include <normal_fragment_maps>', `
+            {
+              // 向き・大きさ・流れの速さが違う3層の波を重ねる
+              vec2 wpos = vec2((vWaterUv.x - 0.5) * 244.0, (vWaterUv.y - 0.5) * 84.0);
+              vec2 wA = mat2(0.90, -0.43, 0.43, 0.90) * wpos / 16.0 + vec2(0.30, 0.70) * uWaterTime + vec2(0.13, 0.47);
+              vec2 wB = mat2(0.55, 0.83, -0.83, 0.55) * wpos / 5.6 + vec2(-0.62, 0.41) * uWaterTime + vec2(0.57, 0.21);
+              vec2 wC = mat2(0.98, 0.20, -0.20, 0.98) * wpos / 39.0 + vec2(0.11, -0.16) * uWaterTime + vec2(0.73, 0.37);
+              vec3 nA = texture2D(normalMap, wA).xyz * 2.0 - 1.0;
+              vec3 nB = texture2D(normalMap, wB).xyz * 2.0 - 1.0;
+              vec3 nC = texture2D(normalMap, wC).xyz * 2.0 - 1.0;
+              vec3 mapN = normalize(vec3(nA.xy * 0.80 + nB.xy * 0.85 + nC.xy * 0.70, 1.0));
+              mapN.xy *= normalScale;
+              normal = normalize( tbn * mapN );
+            }
+          `);
+      };
+      this.waterMat.customProgramCacheKey = () => 'river-water-3layer';
+    }
     const water = new THREE.Mesh(new THREE.PlaneGeometry(244, 84).rotateX(-Math.PI / 2), this.waterMat);
     water.position.set(0, 0.1, 0); this.scene.add(water);
     this.water = water;
@@ -1551,10 +1625,16 @@ export class City {
 
   // 最低画質(off)では細かい装飾を省いて三角形数を抑える
   setQualityLook(Q) {
+    this.qLook = Q;
     const off = !!(Q && Q.treeFar);
     const show = !off;
     const setVis = (pool, v) => { if (pool && pool.meshes) pool.meshes.forEach(m => { m.visible = v; }); };
     setVis(this.pVisor, show); setVis(this.pLampArm, show); setVis(this.pSignalPlate, show); setVis(this.pCarGlass, show);
+    this._applyTreeShadow(Q);
+    // mobile 等では細いポールや車の影を落とさない（影パスの負荷を抑える）
+    const propCast = !(Q && Q.propShadow === false);
+    if (this.pPole) for (const m of this.pPole.meshes) m.castShadow = propCast;
+    if (this.pCar) for (const m of this.pCar.meshes) m.castShadow = propCast;
   }
 
   // 環境（昼・夜・夕方・霧雪）ごとの素材の見え方
@@ -3437,6 +3517,7 @@ export class City {
     if (this.waterNormal) {   // 水面の波をゆっくり流す
       this.waterNormal.offset.x += dt * 0.014; this.waterNormal.offset.y += dt * 0.021;
       if (this.waterTex) { this.waterTex.offset.x += dt * 0.004; }
+      if (this.waterMat && this.waterMat.userData.u) this.waterMat.userData.u.uWaterTime.value += dt;
     }
     // エスクードの寿命管理
     if (this.escudoPool) for (const t of this.escudoPool) if (t.alive) { t.life -= dt; if (t.life <= 0) this.breakTile(t, t.center); }
