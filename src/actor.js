@@ -393,7 +393,7 @@ export class Actor {
         reloadK: this.reloadDur > 0 ? 1 : 0,
         slashT: A.slashT, slashDur: A.slashDur, slashStep: A.slashStep,
         dashT: this.dashT, landK: A.landK, melee: w.kind === 'melee',
-        guard: this.shieldOn, time,
+        guard: this.shieldOn, time, weaponKey: this.weaponKey,
       });
     }
 

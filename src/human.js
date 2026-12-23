@@ -179,6 +179,8 @@ const _hmB = new THREE.Matrix4(), _hmC = new THREE.Matrix4();
 const _he1 = new THREE.Euler();
 const DOWN_AXIS = new THREE.Vector3(0, -1, 0);
 const POLE_R = new THREE.Vector3(-0.45, -1, -0.18).normalize();
+const POLE_R_IDLE = new THREE.Vector3(-0.55, -1, 0.14).normalize();   // 近接待機：前腕をほぼ垂直に下ろす
+const _hvPole = new THREE.Vector3();
 const POLE_L = new THREE.Vector3(0.45, -1, -0.15).normalize();
 const POLE_L_GUARD = new THREE.Vector3(0.4, -1, -0.2).normalize();
 const HAND_BASIS_M = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, -1, 0));
@@ -186,6 +188,15 @@ const HAND_BASIS = new THREE.Quaternion().setFromRotationMatrix(HAND_BASIS_M);
 // 武器の持ち位置（エイム無し＝腰だめ／エイム＝頬付け）
 const CARRY = { x: -0.115, y: 1.02, z: 0.20, pitch: -0.62, yaw: 0.34, roll: 0.1 };
 const AIM_P = { x: -0.035, y: 1.30, z: 0.30, pitch: 0, yaw: 0.0, roll: 0.0 };
+// 近接武器の待機姿勢：両腕を自然に下ろし、刀を右下に下げる（切先が地面・脚に触れない角度）。
+// x,y,z は武器の位置、pitch/yaw/roll は向き（rx=-0.74 で下向き約42°、yaw で右外側へ）。
+const MELEE_IDLE = {
+  kogetsu:  { x: -0.300, y: 0.955, z: 0.100, pitch: -0.740, yaw: -0.450, roll: -1.250 },
+  senku:    { x: -0.305, y: 0.975, z: 0.080, pitch: -0.500, yaw: -1.100, roll: -1.250 },
+  scorpion: { x: -0.290, y: 0.930, z: 0.080, pitch: -0.950, yaw: -0.400, roll: -1.200 },
+  raygust:  { x: -0.300, y: 0.955, z: 0.100, pitch: -0.760, yaw: -0.480, roll: -1.250 },
+};
+const RELAX_WRIST_L = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.12, -0.10, 0.10));
 // ベイルアウト時の腕の投げ出し
 _hqBailL.setFromEuler(new THREE.Euler(0.15, 0.0, 2.05));
 _hqBailR.setFromEuler(new THREE.Euler(0.15, 0.0, -2.05));
@@ -562,8 +573,8 @@ function hairGeo(look) {
 function handGeo(col, gloveCol, grip = true, accent = null) {
   const gb = new GeoBuilder();
   // 手のひら（薄い楕円体）と手首
-  gb.add(GEO.sphMid, M(0, -0.047, 0.000, 0.037, 0.050, 0.019), gloveCol);
-  gb.add(GEO.sphLo, M(0, -0.006, 0.000, 0.031, 0.032, 0.021), gloveCol);
+  gb.add(GEO.sphMid, M(0, -0.047, 0.000, 0.034, 0.046, 0.018), gloveCol);
+  gb.add(GEO.sphLo, M(0, -0.006, 0.000, 0.028, 0.029, 0.019), gloveCol);
   // 甲のガード
   if (accent) gb.add(GEO.box, M(0, -0.034, 0.0165, 0.056, 0.038, 0.009), accent);
   // 指4本：2関節のカプセル
@@ -614,6 +625,8 @@ export class Human {
     this._gait = Math.random() * 6.28;
     this.aimW = 0;
     this.crouchW = 0;
+    this.combatW = 0;      // 近接の構え（斬撃・ガード・斬撃後約1.5秒）への重み
+    this.meleeHoldT = 0;   // 斬撃後に構えを保つ残り時間
     this._wpos = V3(0, 1.1, 0.2);
     this._wrot = new THREE.Euler(-0.5, 0, 0, 'YXZ');
     this._tmp = new THREE.Vector3();
@@ -674,6 +687,7 @@ export class Human {
     const skin = new THREE.Color().setHex(L.skin);
     const build = L.build || 1;
     const scl = L.height || 1;
+    const tw = build * 0.87;   // 胴・肩まわりを1〜2割細く（腕も合わせて細くする）
 
     const root = this.root;
     root.scale.setScalar(scl);  // 身長差はルートの等倍スケールで（足元基準）
@@ -684,37 +698,37 @@ export class Human {
     const gbHip = new GeoBuilder();
     {
       const prof = [[0.118, 0.115], [0.140, 0.085], [0.148, 0.03], [0.146, -0.02], [0.138, -0.065], [0.115, -0.095]];
-      const hipG = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r * build, y)), 18);
+      const hipG = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r * tw, y)), 18);
       hipG.scale(1, 1, 0.74); hipG.computeVertexNormals();
       gbHip.add(hipG, M(0, 0.015, 0), pants); hipG.dispose();
     }
     // ベルト（厚みのある帯）とバックル
-    gbHip.add(GEO.cyl, M(0, -0.028, 0, 0.148 * build, 0.040, 0.112 * build), dark);
-    gbHip.add(GEO.box, M(0, -0.028, 0.108 * build, 0.050, 0.038, 0.020), accent);
-    gbHip.add(GEO.box, M(0, -0.028, 0.119 * build, 0.024, 0.018, 0.010), glow);
+    gbHip.add(GEO.cyl, M(0, -0.028, 0, 0.148 * tw, 0.040, 0.112 * tw), dark);
+    gbHip.add(GEO.box, M(0, -0.028, 0.108 * tw, 0.050, 0.038, 0.020), accent);
+    gbHip.add(GEO.box, M(0, -0.028, 0.119 * tw, 0.024, 0.018, 0.010), glow);
     // 腰ポーチ
     for (const s of [-1, 1]) {
-      gbHip.add(GEO.box, M(s * 0.152 * build, -0.02, 0.012, 0.038, 0.080, 0.072, 0, 0, s * 0.12), dark);
-      gbHip.add(GEO.box, M(s * 0.171 * build, -0.02, 0.012, 0.010, 0.052, 0.046, 0, 0, s * 0.12), accent);
+      gbHip.add(GEO.box, M(s * 0.152 * tw, -0.02, 0.012, 0.038, 0.080, 0.072, 0, 0, s * 0.12), dark);
+      gbHip.add(GEO.box, M(s * 0.171 * tw, -0.02, 0.012, 0.010, 0.052, 0.046, 0, 0, s * 0.12), accent);
     }
     // 腰の装甲（薄く丸みのあるパネル。服になじませる）
-    for (const s of [-1, 1]) gbHip.add(GEO.sphLo, M(s * 0.130 * build, 0.006, 0.010, 0.040, 0.085, 0.095, 0, 0, s * 0.20), suitShade);
+    for (const s of [-1, 1]) gbHip.add(GEO.sphLo, M(s * 0.130 * tw, 0.006, 0.010, 0.036, 0.082, 0.090, 0, 0, s * 0.20), suitShade);
     // 後ろの短いコートテール（厚み付け）
-    gbHip.add(GEO.box, M(0, -0.060, -0.098 * build, 0.205 * build, 0.145, 0.030, 0.16, 0, 0), suitDark);
-    gbHip.add(GEO.box, M(0, -0.131, -0.114 * build, 0.176 * build, 0.012, 0.034, 0.16, 0, 0), accent);
+    gbHip.add(GEO.box, M(0, -0.060, -0.098 * tw, 0.205 * tw, 0.145, 0.030, 0.16, 0, 0), suitDark);
+    gbHip.add(GEO.box, M(0, -0.131, -0.114 * tw, 0.176 * tw, 0.012, 0.034, 0.16, 0, 0), accent);
     this._mesh(gbHip, MAT.cloth, J.hips, -1, false, 0.012);
 
     // ---- 脊椎（インナー） ----
     J.spine = this._joint(J.hips, 0, 0.085, 0);
     const gbSpine = new GeoBuilder();
-    gbSpine.add(GEO.cyl, M(0, 0.075, 0, 0.126 * build, 0.15, 0.094 * build), suitDark);
-    gbSpine.add(GEO.box, M(0, 0.08, 0.084 * build, 0.014, 0.1, 0.008), suit);
+    gbSpine.add(GEO.cyl, M(0, 0.075, 0, 0.126 * tw, 0.15, 0.094 * tw), suitDark);
+    gbSpine.add(GEO.box, M(0, 0.08, 0.084 * tw, 0.014, 0.1, 0.008), suit);
     this._mesh(gbSpine, MAT.cloth, J.spine, -1, false, 0.011);
 
     // ---- 胸（ラテで作った立体的な胴。シワ・厚み・なじむ胸パネル） ----
     J.chest = this._joint(J.spine, 0, 0.14, 0);
     const gbChest = new GeoBuilder();
-    const chestR = 0.148 * build;
+    const chestR = 0.148 * tw;
     {
       const prof = [
         [chestR * 0.80, 0.00], [chestR * 0.86, 0.04], [chestR * 0.95, 0.10],
@@ -749,36 +763,36 @@ export class Human {
       gbChest.add(GEO.box, M(0, 0.102, chestR * 0.70 + 0.006, 0.165, 0.008, 0.012), accent);
     }
     // 襟のVライン
-    for (const s of [-1, 1]) gbChest.add(GEO.box, M(s * 0.045, 0.292, 0.086, 0.012, 0.11, 0.012, 0, 0, s * 0.42), accent);
+    for (const s of [-1, 1]) gbChest.add(GEO.box, M(s * 0.045, 0.292, 0.078, 0.012, 0.11, 0.012, 0, 0, s * 0.42), accent);
     // 肩まわりの三角筋（suit色で腕の肩と滑らかにつながる）
-    for (const s of [-1, 1]) gbChest.add(GEO.sph, M(s * 0.145 * build, 0.270, 0, 0.066, 0.062, 0.062), suit);
+    for (const s of [-1, 1]) gbChest.add(GEO.sph, M(s * 0.126 * tw, 0.270, 0, 0.054, 0.052, 0.052), suit);
     // 肩章（薄く小さめに）
     for (const s of [-1, 1]) {
-      gbChest.add(GEO.box, M(s * 0.150 * build, 0.325, 0, 0.094, 0.020, 0.086, 0, 0, s * -0.18), accent);
-      gbChest.add(GEO.box, M(s * 0.150 * build, 0.338, 0.012, 0.050, 0.007, 0.030), glow);
+      gbChest.add(GEO.box, M(s * 0.130 * tw, 0.325, 0, 0.082, 0.018, 0.076, 0, 0, s * -0.18), accent);
+      gbChest.add(GEO.box, M(s * 0.130 * tw, 0.337, 0.011, 0.044, 0.007, 0.028), glow);
     }
     // 首もと（インナー）と立ち襟（厚み付け）
-    gbChest.add(GEO.cyl, M(0, 0.305, 0, 0.062 * build, 0.05, 0.056 * build), suitDark);
+    gbChest.add(GEO.cyl, M(0, 0.305, 0, 0.060 * build, 0.05, 0.054 * build), suitDark);
     {
-      const collar = new THREE.CylinderGeometry(0.080 * build, 0.072 * build, 0.062, 18, 1, true);
+      const collar = new THREE.CylinderGeometry(0.076 * tw, 0.070 * tw, 0.062, 18, 1, true);
       gbChest.add(collar, M(0, 0.326, 0, 1, 1, 0.86), suit);
-      const collarIn = new THREE.CylinderGeometry(0.072 * build, 0.066 * build, 0.062, 18, 1, true);
+      const collarIn = new THREE.CylinderGeometry(0.069 * tw, 0.064 * tw, 0.062, 18, 1, true);
       gbChest.add(collarIn, M(0, 0.326, 0, 1, 1, 0.86), suitDark);
       collar.dispose(); collarIn.dispose();
-      gbChest.add(GEO.cyl, M(0, 0.354, 0, 0.083 * build, 0.012, 0.072 * build), accent);
+      gbChest.add(GEO.cyl, M(0, 0.354, 0, 0.079 * tw, 0.012, 0.069 * tw), accent);
     }
     // 胸のトリオン発光ライン
-    gbChest.add(GEO.box, M(0, 0.19, 0.113 * build, 0.010, 0.13, 0.006), glow);
+    gbChest.add(GEO.box, M(0, 0.19, 0.113 * tw, 0.010, 0.13, 0.006), glow);
     for (const s of [-1, 1]) {
-      gbChest.add(GEO.box, M(s * 0.056, 0.235, 0.108 * build, 0.005, 0.09, 0.006, 0, 0, s * 0.24), glow);
-      gbChest.add(GEO.box, M(s * 0.062, 0.14, 0.099 * build, 0.026, 0.085, 0.008, 0, 0, s * 0.46), suitShade);
+      gbChest.add(GEO.box, M(s * 0.056, 0.235, 0.108 * tw, 0.005, 0.09, 0.006, 0, 0, s * 0.24), glow);
+      gbChest.add(GEO.box, M(s * 0.062, 0.14, 0.099 * tw, 0.026, 0.085, 0.008, 0, 0, s * 0.46), suitShade);
     }
     // 胸バッジ
-    gbChest.add(GEO.box, M(0.062 * build, 0.262, 0.107 * build, 0.048, 0.028, 0.007), accent);
-    gbChest.add(GEO.box, M(0.062 * build, 0.262, 0.112 * build, 0.027, 0.011, 0.005), glow);
+    gbChest.add(GEO.box, M(0.062 * tw, 0.262, 0.107 * tw, 0.048, 0.028, 0.007), accent);
+    gbChest.add(GEO.box, M(0.062 * tw, 0.262, 0.112 * tw, 0.027, 0.011, 0.005), glow);
     // 背中の発光ライン
-    gbChest.add(GEO.box, M(0, 0.125, -0.112 * build, 0.12, 0.007, 0.006), glow);
-    gbChest.add(GEO.box, M(0, 0.095, -0.110 * build, 0.007, 0.06, 0.006), glow);
+    gbChest.add(GEO.box, M(0, 0.125, -0.112 * tw, 0.12, 0.007, 0.006), glow);
+    gbChest.add(GEO.box, M(0, 0.095, -0.110 * tw, 0.007, 0.06, 0.006), glow);
     this._mesh(gbChest, MAT.cloth, J.chest, -1, false, 0.012);
 
     // ---- 首 ----
@@ -794,36 +808,36 @@ export class Human {
     this._mesh(faceGeo(L), MAT.eye, J.head, 1);
     this._mesh(hairGeo(L), MAT.hair, J.head, -1, false, 0.0085);
 
-    // ---- 腕（肩・肘を滑らかにつなぐ） ----
+    // ---- 腕（肩・肘を滑らかにつなぐ。1〜2割細く、関節の段差とひじ当ての膨らみをなくす） ----
     const armLen = 0.285, foreLen = 0.26;
     for (const side of ['L', 'R']) {
       const s = side === 'L' ? 1 : -1;
-      J['clav' + side] = this._joint(J.chest, s * 0.10 * build, 0.255, 0);
-      J['arm' + side] = this._joint(J['clav' + side], s * 0.085 * build, 0, 0);
+      J['clav' + side] = this._joint(J.chest, s * 0.088 * tw, 0.255, 0);
+      J['arm' + side] = this._joint(J['clav' + side], s * 0.075 * tw, 0, 0);
       const gbA = new GeoBuilder();
-      // 肩の関節（suit色で三角筋とつながる丸み）
-      gbA.add(GEO.sph, M(0, 0.006, 0, 0.062, 0.060, 0.060), suit);
-      addLimb(gbA, suit, armLen, 0.055 * build, 0.043 * build, 0.95, 0.045);
+      // 肩の関節（suit色で三角筋とつながる丸み。上腕と段差が出ない大きさ）
+      gbA.add(GEO.sph, M(0, 0.006, 0, 0.047, 0.047, 0.047), suit);
+      addLimb(gbA, suit, armLen, 0.046 * build, 0.036 * build, 0.95, 0.04);
       // 上腕のバンド・発光ライン
-      gbA.add(GEO.box, M(s * 0.052 * build, -0.115, 0.0, 0.007, 0.08, 0.019), glow);
-      gbA.add(GEO.cyl, M(0, -0.145, 0, 0.050 * build, 0.026, 0.048 * build), accent);
-      gbA.add(GEO.cyl, M(0, -0.170, 0, 0.048 * build, 0.020, 0.046 * build), suitShade);
+      gbA.add(GEO.box, M(s * 0.044 * build, -0.115, 0.0, 0.007, 0.08, 0.017), glow);
+      gbA.add(GEO.cyl, M(0, -0.145, 0, 0.042 * build, 0.026, 0.040 * build), accent);
+      gbA.add(GEO.cyl, M(0, -0.170, 0, 0.040 * build, 0.020, 0.038 * build), suitShade);
       // 袖のたるみ（小さなシワ）
-      gbA.add(GEO.sphLo, M(0, -0.235, 0.030, 0.030, 0.020, 0.016), suitShade);
+      gbA.add(GEO.sphLo, M(0, -0.235, 0.026, 0.025, 0.018, 0.014), suitShade);
       this._mesh(gbA, MAT.cloth, J['arm' + side], -1, false, 0.011);
 
       J['elbow' + side] = this._joint(J['arm' + side], 0, -armLen, 0);
       const gbE = new GeoBuilder();
-      // 肘の関節（suit色。上腕・前腕の間を丸く埋める）
-      gbE.add(GEO.sphMid, M(0, 0.002, 0, 0.045, 0.047, 0.045), suit);
-      addLimb(gbE, suit, foreLen, 0.043 * build, 0.033 * build, 0.95, 0.045);
-      // 肘パッド（小さめ・suitShadeで服になじませる）
-      gbE.add(GEO.sphLo, M(0, 0.004, -0.030, 0.036, 0.040, 0.026), suitShade);
-      gbE.add(GEO.box, M(0, 0.006, 0.046, 0.020, 0.007, 0.008), glow);
+      // 肘の関節（上腕・前腕の間を丸く埋める。段差なし）
+      gbE.add(GEO.sphMid, M(0, 0.002, 0, 0.0365, 0.038, 0.0365), suit);
+      addLimb(gbE, suit, foreLen, 0.036 * build, 0.028 * build, 0.95, 0.04);
+      // 肘パッド（小さめ・控えめなふくらみ）
+      gbE.add(GEO.sphLo, M(0, 0.004, -0.024, 0.025, 0.030, 0.014), suitShade);
+      gbE.add(GEO.box, M(0, 0.006, 0.038, 0.018, 0.007, 0.008), glow);
       // 前腕：トリガー発光ブレスレットと袖口
-      gbE.add(GEO.cyl, M(0, -foreLen + 0.088, 0, 0.0385 * build, 0.022, 0.0385 * build), dark);
-      gbE.add(GEO.cyl, M(0, -foreLen + 0.080, 0, 0.040 * build, 0.008, 0.040 * build), glow);
-      gbE.add(GEO.cyl, M(0, -foreLen + 0.030, 0, 0.0355 * build, 0.070, 0.0355 * build), glove);
+      gbE.add(GEO.cyl, M(0, -foreLen + 0.088, 0, 0.0325 * build, 0.022, 0.0325 * build), dark);
+      gbE.add(GEO.cyl, M(0, -foreLen + 0.080, 0, 0.0335 * build, 0.006, 0.0335 * build), glow);
+      gbE.add(GEO.cyl, M(0, -foreLen + 0.030, 0, 0.0305 * build, 0.070, 0.0305 * build), glove);
       this._mesh(gbE, MAT.cloth, J['elbow' + side], -1, false, 0.01);
 
       J['wrist' + side] = this._joint(J['elbow' + side], 0, -foreLen, 0);
@@ -988,6 +1002,18 @@ export class Human {
     this.crouchW += (cr - this.crouchW) * (1 - Math.exp(-dt * 10));
     const cw = this.crouchW;
     const aim = this.aimW;
+    // 近接武器の構え：斬撃・ガード中は速やかに構えへ移り、斬撃後は約1.5秒そのまま保つ。
+    // それ以外は両腕を自然に下ろした待機（走りは腕を振る）。銃は従来どおり。
+    if (st.melee) {
+      if (st.slashT > 0) this.meleeHoldT = 1.5;
+      else this.meleeHoldT = Math.max(0, this.meleeHoldT - dt);
+      const wantCombat = (st.slashT > 0 || st.guard || this.meleeHoldT > 0) ? 1 : 0;
+      const ck = 1 - Math.exp(-dt * (wantCombat > this.combatW ? 22 : 9));
+      this.combatW += (wantCombat - this.combatW) * ck;
+    } else {
+      this.meleeHoldT = 0;
+      this.combatW += (0 - this.combatW) * (1 - Math.exp(-dt * 16));
+    }
     const dashK = st.dashT > 0 ? clamp(st.dashT / 0.2, 0, 1) : 0;
     const k = 1 - Math.exp(-dt * (st.slashT > 0 ? 26 : 16));
     const idle = 1 - moveK;
@@ -1108,7 +1134,7 @@ export class Human {
     const sway = Math.sin(this._gait) * 0.009 * moveK * (1 - aim);
     let px, py, pz, pitch, yaw, roll;
     if (melee) {
-      // 刀：右手の延長。斬撃中は振り抜く
+      // 刀：右手の延長。斬撃中は振り抜く（＝構えの姿勢。combatW=1 で従来どおり）
       const sw = st.slashT > 0 ? 1 - st.slashT / Math.max(0.001, st.slashDur) : 0;
       const e = sw < 0.5 ? 2 * sw * sw : 1 - ((-2 * sw + 2) ** 2) / 2;
       let sy = 0.75, sp2 = -0.25, sr = 0.5;
@@ -1117,8 +1143,29 @@ export class Human {
         else if (st.slashStep === 1) { sy = -1.1 + 2.3 * e; sp2 = -0.46 + 0.28 * e; sr = -0.55 + 1.35 * e; }
         else { sy = 0.12; sp2 = -1.45 + 1.95 * e; sr = 0.18; }
       } else if (st.guard) { sy = 0.2; sp2 = -0.1; sr = 0.15; }
-      px = -0.215 + sway * 0.4; py = 0.99 + bob * 0.7; pz = 0.215;
-      pitch = sp2 + (st.pitch || 0) * 0.4; yaw = sy; roll = sr;
+      const cpx = -0.215 + sway * 0.4, cpy = 0.99 + bob * 0.7, cpz = 0.215;
+      const cpitch = sp2 + (st.pitch || 0) * 0.4;
+      // 待機：両腕を下ろし、刀を右下に下げる（走りでは歩幅に合わせて腕を振る）
+      const ID = MELEE_IDLE[st.weaponKey] || MELEE_IDLE.kogetsu;
+      const runK2 = clamp((st.speed || 0) / 5.5, 0, 1);
+      const swing = Math.sin(this._gait) * 0.075 * runK2;
+      const ix = ID.x + sway * 0.5;
+      const iy = ID.y + bob * 0.7 + Math.abs(swing) * 0.10;
+      const iz = ID.z + swing;
+      const ipitch = ID.pitch - Math.abs(swing) * 0.55 + (st.pitch || 0) * 0.12;
+      const iyaw = ID.yaw - swing * 0.6;
+      // 右手首が無理なく握れるよう、握りのロールを前腕の向きに合わせる
+      //（+X(roll) = A cos r + B sin r が肩→手の方向に最も近くなる r を選ぶ）
+      const bd = this.look.build || 1;
+      const gx0 = ix - 0.08 * Math.cos(ipitch) * Math.sin(iyaw), gy0 = iy + 0.08 * Math.sin(ipitch), gz0 = iz - 0.08 * Math.cos(ipitch) * Math.cos(iyaw);
+      let fx = gx0 + 0.162 * bd * 0.87, fy = gy0 - 1.42, fz = gz0;
+      const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+      const Ax = -Math.cos(iyaw), Az = Math.sin(iyaw);
+      const Bx = -Math.sin(ipitch) * Math.sin(iyaw), By = Math.cos(ipitch), Bz = -Math.sin(ipitch) * Math.cos(iyaw);
+      const iroll = Math.atan2(fx * Bx + fy * By + fz * Bz, fx * Ax + fz * Az);
+      const w = this.combatW;
+      px = lerp(ix, cpx, w); py = lerp(iy, cpy, w); pz = lerp(iz, cpz, w);
+      pitch = lerp(ipitch, cpitch, w); yaw = lerp(iyaw, sy, w); roll = lerp(iroll, sr, w);
     } else {
       px = lerp(CARRY.x, AIM_P.x, aim) + sway * 0.5;
       py = lerp(CARRY.y, AIM_P.y, aim) - cw * 0.06 + bob * (0.8 - aim * 0.5);
@@ -1127,7 +1174,7 @@ export class Human {
       yaw = lerp(CARRY.yaw, 0, aim);
       roll = lerp(CARRY.roll, 0, aim) + (st.reloadT > 0 ? Math.sin(st.reloadT * 9) * 0.12 * (st.reloadK || 0) : 0) + sway * 0.6;
     }
-    const kk = 1 - Math.exp(-dt * (aim > 0.5 ? 18 : 12));
+    const kk = 1 - Math.exp(-dt * (melee ? 20 : (aim > 0.5 ? 18 : 12)));
     this._wpos.x += (px - this._wpos.x) * kk;
     this._wpos.y += (py - this._wpos.y) * kk;
     this._wpos.z += (pz - this._wpos.z) * kk;
@@ -1187,13 +1234,26 @@ export class Human {
     const wq = J.weapon.getWorldQuaternion(_hqW);
     const handQ = _hqHand.copy(wq).multiply(HAND_BASIS);
     const melee = !!st.melee;
+    const cw = melee ? this.combatW : 1;
     // 右：銃把／柄（ワールド→clavローカル）
     const gR = J.weapon.localToWorld(melee ? _hvG.set(0, -0.01, 0.08) : _hvG.set(0, -0.058, 0.085));
     gR.applyMatrix4(_hmB.copy(J.clavR.matrixWorld).invert());
-    this._ik('R', gR, POLE_R, dt, 1);
-    // 左：フォアグリップ（刀は左手を添えない）
+    if (melee && cw < 0.999) {
+      _hvPole.copy(POLE_R).multiplyScalar(cw).addScaledVector(POLE_R_IDLE, 1 - cw);
+      this._ik('R', gR, _hvPole, dt, 1);
+    } else {
+      this._ik('R', gR, POLE_R, dt, 1);
+    }
+    // 左：フォアグリップ（刀は構えの時だけ添え、待機・走りでは脱力して体の脇に下ろす）
     if (melee) {
-      this._ik('L', _hvG2.set(0.06, -0.33, 0.13), POLE_L_GUARD, dt, 1);
+      const tw = (this.look.build || 1) * 0.87;
+      const ix = 0.075 * tw + 0.05, iy = -0.515, iz = 0.035;
+      _hvG2.set(
+        lerp(ix, 0.06, cw),
+        lerp(iy, -0.33, cw),
+        lerp(iz, 0.13, cw),
+      );
+      this._ik('L', _hvG2, cw > 0.5 ? POLE_L_GUARD : POLE_L, dt, 1);
     } else {
       // 常にフォアグリップを握る（両手保持）
       const gL = J.weapon.localToWorld(_hvG.set(0.035, -0.075, -0.235));
@@ -1211,6 +1271,7 @@ export class Human {
     _hq2.copy(_hq1).multiply(J.armL.quaternion);
     _hq3.setFromEuler(_he1.set(J.elbowL.rotation.x, 0, 0));
     _hq4.copy(_hq2).multiply(_hq3).invert().multiply(handQ);
+    if (melee && cw < 0.999) _hq4.slerp(RELAX_WRIST_L, 1 - cw);   // 左手は武器の向きに合わせず脱力
     J.wristL.quaternion.slerp(_hq4, sk);
     void aim;
   }
