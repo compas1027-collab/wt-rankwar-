@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset, STAGES, STAGE_ORDER, COMMANDS, COMMAND_ORDER, LOADOUT_PRESETS, DIFFICULTY, DIFFICULTY_ORDER } from './config.js';
 import { audio } from './audio.js';
-import { WORLD_HALF, FLOOR_H } from './city.js';
+import { WORLD_HALF, FLOOR_H, ROADS, MIDS } from './city.js';
 import { Commentary } from './commentary.js';
 
 const $ = (id) => document.getElementById(id);
@@ -987,15 +987,27 @@ export class UI {
 
   // ---------- ミニマップ ----------
   _buildMinimapBase() {
-    const S = 1024, city = this.game.city, W = 260;
+    const S = 1024, city = this.game.city;
+    const WH = city.worldHalf || WORLD_HALF;
+    const W = WH === WORLD_HALF ? 260 : WH * 2 + 8; // 市街地は 296m+余白、河川敷は従来の260m幅
+    this.mmHalf = W / 2;
     const c = document.createElement('canvas'); c.width = c.height = S;
     const g = c.getContext('2d');
     const P = (v) => (v + W / 2) / W * S;
     g.fillStyle = '#10141c'; g.fillRect(0, 0, S, S);
     g.fillStyle = '#1e2532';
-    for (const cx of [-80, -40, 0, 40, 80]) for (const cz of [-80, -40, 0, 40, 80]) g.fillRect(P(cx - 15), P(cz - 15), 30 / W * S, 30 / W * S);
+    const midsList = city.layout === 'river' ? [-80, -40, 0, 40, 80] : MIDS;
+    for (const cx of midsList) for (const cz of midsList) g.fillRect(P(cx - 15), P(cz - 15), 30 / W * S, 30 / W * S);
+    // 外周区画の用途を色分け（公園=緑、立体駐車場=青灰、学校=黄土、住宅地=茶、路地=紫）
+    if (city.zones && city.zones.length) {
+      const zc = { park: 'rgba(64,128,72,0.55)', parking: 'rgba(84,104,130,0.55)', school: 'rgba(168,142,84,0.5)', residential: 'rgba(132,102,78,0.45)', alley: 'rgba(112,84,132,0.45)' };
+      for (const z of city.zones) {
+        g.fillStyle = zc[z.type] || 'rgba(80,90,110,0.4)';
+        g.fillRect(P(z.cx - 15), P(z.cz - 15), 30 / W * S, 30 / W * S);
+      }
+    }
     g.strokeStyle = '#3b4658'; g.lineWidth = 2;
-    g.strokeRect(P(-WORLD_HALF), P(-WORLD_HALF), WORLD_HALF * 2 / W * S, WORLD_HALF * 2 / W * S);
+    g.strokeRect(P(-WH), P(-WH), WH * 2 / W * S, WH * 2 / W * S);
     for (const b of city.buildings) {
       g.fillStyle = '#3a4456'; g.fillRect(P(b.x0), P(b.z0), b.w / W * S, b.d / W * S);
       g.fillStyle = '#4b5870'; g.fillRect(P(b.x0) + 3, P(b.z0) + 3, b.w / W * S - 6, b.d / W * S - 6);
@@ -1027,7 +1039,8 @@ export class UI {
     ctx.translate(W / 2, H / 2);
     ctx.rotate(game.camYaw);
     ctx.scale(k / this.mmScale, k / this.mmScale);
-    ctx.translate(-(p.pos.x + 130) * this.mmScale, -(p.pos.z + 130) * this.mmScale);
+    const mh = this.mmHalf != null ? this.mmHalf : 130;
+    ctx.translate(-(p.pos.x + mh) * this.mmScale, -(p.pos.z + mh) * this.mmScale);
     ctx.drawImage(this.mmBase, 0, 0);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const cy = Math.cos(game.camYaw), sy = Math.sin(game.camYaw);
@@ -1040,14 +1053,16 @@ export class UI {
       ctx.closePath(); ctx.stroke();
     }
     const u = W / 150;
-    // レーダー捕捉範囲
-    const radar = game.radarRange || 70;
-    ctx.save();
-    ctx.strokeStyle = 'rgba(120,200,255,0.28)'; ctx.lineWidth = 1.2;
-    ctx.setLineDash([4, 5]);
-    ctx.beginPath(); ctx.arc(W / 2, H / 2, radar * k, 0, 7); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.restore();
+    // レーダー捕捉範囲（残り90秒からは広域化：effectiveRadarRange）
+    const radar = game.effectiveRadarRange ? game.effectiveRadarRange() : (game.radarRange || 70);
+    if (radar * k < W / 2 - 2) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(120,200,255,0.28)'; ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 5]);
+      ctx.beginPath(); ctx.arc(W / 2, H / 2, radar * k, 0, 7); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
     ctx.fillStyle = 'rgba(120,200,255,0.18)';
     ctx.beginPath(); ctx.moveTo(W / 2, H / 2); ctx.arc(W / 2, H / 2, 40 * u, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55); ctx.closePath(); ctx.fill();
     // 味方を先に把握できるよう、敵→味方の順に描く（味方が埋もれない）

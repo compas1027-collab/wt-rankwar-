@@ -68,15 +68,15 @@ function cloudTexture() {
 // 画質プリセット（操作感を落とさない範囲で見た目を落とす）
 // outline: キャラのアニメ輪郭線（モバイル・最低画質では省略して軽量化）
 export const QUALITY = {
-  high: { prCap: 2.0, renderScale: 1.0, shadow: 2048, shadowFov: 46, samples: 2, post: true, bloom: 0.78, bloomThreshold: 0.66, bloomKnee: 0.28, sat: 1.12, contrast: 1.06, vignette: 0.42, grain: 0.010, shadowEvery: 1, lodFar: 60, lodMid: 22, pLight: 6, outline: true, ao: 0.85 },
-  mid: { prCap: 1.5, renderScale: 0.9, shadow: 1024, shadowFov: 42, samples: 2, post: true, bloom: 0.62, bloomThreshold: 0.67, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.4, grain: 0.008, shadowEvery: 2, lodFar: 52, lodMid: 18, pLight: 3, outline: true, ao: 0.72 },
-  low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.3, bloomThreshold: 0.68, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.34, grain: 0.0, shadowEvery: 3, lodFar: 38, lodMid: 13, pLight: 0, outline: false, ao: 0 },
+  high: { prCap: 2.0, renderScale: 1.0, shadow: 2048, shadowFov: 46, samples: 2, post: true, bloom: 0.78, bloomThreshold: 0.66, bloomKnee: 0.28, sat: 1.12, contrast: 1.06, vignette: 0.42, grain: 0.010, shadowEvery: 1, lodFar: 60, lodMid: 22, pLight: 6, outline: true, ao: 0.85, sectorNear: 110, sectorFar: 140 },
+  mid: { prCap: 1.5, renderScale: 0.9, shadow: 1024, shadowFov: 42, samples: 2, post: true, bloom: 0.62, bloomThreshold: 0.67, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.4, grain: 0.008, shadowEvery: 2, lodFar: 52, lodMid: 18, pLight: 3, outline: true, ao: 0.72, sectorNear: 95, sectorFar: 120 },
+  low: { prCap: 1.0, renderScale: 0.75, shadow: 512, shadowFov: 38, samples: 0, post: true, bloom: 0.3, bloomThreshold: 0.68, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.34, grain: 0.0, shadowEvery: 3, lodFar: 38, lodMid: 13, pLight: 0, outline: false, ao: 0, sectorNear: 85, sectorFar: 105 },
   // スマホ向け：影を落とし、解像度を下げても操作感は維持（トゥーンはそのまま・輪郭線は省略）
   // renderScale は 1.0 基準（0.7 は粗く見えるため 2026-12 に 1.0 へ変更）
   // treeMidDist/treeFarDist: 木のLOD切替距離（省略時は lodMid/lodFar）。mobile は40万三角形以下に抑えるため近めに切り替える
   // actorShadowLod: 影を落とす最大LOD（0=近距離LOD0のみ、省略時は1）。treeShadow: 'all' | 'near' | 'none'（省略時 all）
-  mobile: { prCap: 2.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 2, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 34, lodMid: 8, pLight: 0, outline: false, ao: 0, actorFarDist: 14, actorShadowProxy: true, treeMidDist: 6, treeFarDist: 26, treeShadow: 'near', propShadow: false },
-  off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, bloomThreshold: 0.7, bloomKnee: 0.3, sat: 1.08, contrast: 1.04, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 0, pLight: 0, outline: false, ao: 0, treeFar: true },
+  mobile: { prCap: 2.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 2, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 34, lodMid: 8, pLight: 0, outline: false, ao: 0, actorFarDist: 14, actorShadowProxy: true, treeMidDist: 5, treeFarDist: 22, treeShadow: 'near', propShadow: false, sectorNear: 72, sectorFar: 88 },
+  off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, bloomThreshold: 0.7, bloomKnee: 0.3, sat: 1.08, contrast: 1.04, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 0, pLight: 0, outline: false, ao: 0, treeFar: true, sectorNear: 60, sectorFar: 75 },
 };
 export const QUALITY_ORDER = ['high', 'mid', 'low', 'mobile', 'off'];
 // モバイルの実効 pixelRatio 上限：fps が 45 を下回る状態が続くと 2 → 1.5 → 1.25 へ自動で下げる（一時的なスパイクでは下げない）
@@ -84,6 +84,9 @@ export const MOBILE_PR_STEPS = [2.0, 1.5, 1.25];
 
 // レーダー（ミニマップ）の捕捉範囲
 export const RADAR_RANGE = 70;
+// 残り90秒からはバッグワーム中でない敵をレーダーに広く映す（ほぼマップ全体を覆う）
+export const RADAR_END_TIME = 90;
+export const RADAR_RANGE_END = 450;
 
 // ===== 開始位置の組（点対称：チーム1はチーム0の座標を符号反転した位置） =====
 // anchor はチーム0の先頭の位置、yaw はチーム0の向き（チーム1は yaw+π）。
@@ -133,11 +136,13 @@ export function getSpawnSets(layout) {
 // ===== 1人ずつランダムな開始位置（city.nodes から候補を作る） =====
 // 候補：市街地＝道路（street / plaza）・室内の各階（center / window）・屋上（roof / roofEdge）。
 // 階段・ドア・外階段は使わない。河川敷＝両岸の陸地（bank）。
-// 条件：6人は別々／敵とは70m以上かつ開始時に視線が通らない／味方同士は45〜130m／
+// 条件：6人は別々／一番近い敵とは70〜130m（全ペア70m以上）かつ開始時に視線が通らない／味方同士は45〜130m／
 // 1チームにつき室内か屋上から始まるのは1〜2人／狙撃手は屋上か上の階を優先／
 // 両チームの室内人数と敵までの平均距離の差を小さくする。
 export const SPAWN_RULES = {
-  enemyMinDist: 70, allyMinDist: 45, allyMaxDist: 130,
+  // 開始位置：一番近い敵とは 70〜130m（平均接敵40秒超なら上限を縮めて再調整）。
+  // fix/spawn-distance の origin/main 投入値（enemyMinDist70, allyMinDist45, allyMaxDist130, respawnEnemyMinDist60, respawnPrevMinDist30）と整合
+  enemyMinDist: 70, enemyMaxDist: 130, allyMinDist: 45, allyMaxDist: 130,
   elevatedMin: 1, elevatedMax: 2, balanceMaxDiff: 0.15,
   respawnEnemyMinDist: 60, respawnPrevMinDist: 30, invulnTime: 2.0,
 };
@@ -196,6 +201,8 @@ export class Game {
     this.phase = 'menu';
     this.allyCommand = null; this.commandTime = 0;
     this.radarRange = RADAR_RANGE;
+    this.radarRangeEnd = RADAR_RANGE_END;
+    this.radarEndTime = RADAR_END_TIME;
     this.time = 0; this.matchTime = RULES.matchTime; this.matchDuration = RULES.matchTime;
     this._matchStartTime = 0; this._transferDoneTime = -99;
     this.score = [0, 0];
@@ -646,7 +653,7 @@ export class Game {
       else if (n.b && SPAWN_CAT.roof.includes(n.kind)) cat = 'roof';
       if (!cat) continue;
       const x = n.x, y = n.y, z = n.z;
-      if (Math.abs(x) > WORLD_HALF - 1.5 || Math.abs(z) > WORLD_HALF - 1.5) continue;
+      if (Math.abs(x) > city.worldHalf - 1.5 || Math.abs(z) > city.worldHalf - 1.5) continue;
       if (!freeAt(x, y, z)) continue;
       list.push({
         id: n.id, x, y, z, cat,
@@ -761,16 +768,27 @@ export class Game {
     for (let attempt = 0; attempt < 800; attempt++) {
       const t0 = this._pickCityTeam(road, elev, k, s0);
       if (!t0) continue;
-      // 敵チームは全員が70m以上・視線なしの候補だけから選ぶ
-      const foeOK = (c) => t0.every(f => _spDXZ(c, f) >= R.enemyMinDist && _spD3(c, f) >= R.enemyMinDist && this._spawnNoSight(c, f));
-      const road1 = road.filter(foeOK), elev1 = elev.filter(foeOK);
+      // 先に距離だけで絞り、重い視線判定は選んだ3人ぶん（9組）だけ行う（全候補を調べると開始時に数秒固まる）
+      const farOK = (c) => {
+        let m = 1e9;
+        for (const f of t0) { if (_spDXZ(c, f) < R.enemyMinDist) return false; m = Math.min(m, _spD3(c, f)); }
+        return m >= R.enemyMinDist && m <= R.enemyMaxDist;
+      };
+      const road1 = road.filter(farOK), elev1 = elev.filter(farOK);
       if (road1.length < 3 - k || elev1.length < k) continue;
-      const t1 = this._pickCityTeam(road1, elev1, k, s1);
+      let t1 = null, n0 = 0, n1 = 0, avg = 0, diff = 0;
+      for (let q = 0; q < 10 && !t1; q++) {
+        const c1 = this._pickCityTeam(road1, elev1, k, s1);
+        if (!c1) break;
+        // 自軍側から見ても、一番近い敵は130m以内
+        if (!t0.every(a => c1.some(b => _spD3(a, b) <= R.enemyMaxDist))) continue;
+        n0 = this._spawnNearAvg(t0, c1); n1 = this._spawnNearAvg(c1, t0);
+        avg = (n0 + n1) / 2; diff = Math.abs(n0 - n1) / Math.max(1, avg);
+        if (diff > R.balanceMaxDiff) continue;
+        if (!t0.every(a => c1.every(b => this._spawnNoSight(a, b)))) continue;
+        t1 = c1;
+      }
       if (!t1) continue;
-      const n0 = this._spawnNearAvg(t0, t1), n1 = this._spawnNearAvg(t1, t0);
-      const avg = (n0 + n1) / 2;
-      const diff = Math.abs(n0 - n1) / Math.max(1, avg);
-      if (diff > R.balanceMaxDiff) continue;
       const m0 = t0.map((c, i) => this._spawnMember(c, 0, i));
       const m1 = t1.map((c, i) => this._spawnMember(c, 1, i));
       return { k, attempts: attempt + 1, flow: 'city', members: m0.concat(m1), nearAvg: [+n0.toFixed(1), +n1.toFixed(1)], nearDiff: +diff.toFixed(3) };
@@ -1208,17 +1226,24 @@ export class Game {
     return key;
   }
 
+  // 残り90秒（RADAR_END_TIME）からは捕捉範囲を広げる（バッグワーム中は従来どおり映らない）
+  effectiveRadarRange() {
+    if (this.phase === 'playing' && this.matchTime <= this.radarEndTime) return this.radarRangeEnd;
+    return this.radarRange;
+  }
+
   // レーダー（ミニマップ）の捕捉情報
   radarContacts() {
     const p = this.player;
     if (!p) return [];
     const out = [];
     const eye = p.eye(new THREE.Vector3());
+    const range = this.effectiveRadarRange();
     for (const a of this.actors) {
       if (a.dead) continue;
       const enemy = a.team !== p.team;
       const dist = Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z);
-      const onRadar = !enemy || (!a.bagworm && dist <= this.radarRange);
+      const onRadar = !enemy || (!a.bagworm && dist <= range);
       const spottedForUI = enemy && onRadar ? this.city.lineOfSight(eye, a.center(new THREE.Vector3())) : true;
       // 相手チームのレーダーに映るか（バッグワーム中は消える）
       let nearestFoe = Infinity;
@@ -1227,7 +1252,7 @@ export class Game {
         nearestFoe = Math.min(nearestFoe, Math.hypot(a.pos.x - f.pos.x, a.pos.z - f.pos.z));
       }
       out.push({ actor: a, enemy, dist, onRadar, spotted: spottedForUI, bagworm: !!a.bagworm,
-        enemyRadar: !a.bagworm && nearestFoe <= this.radarRange, nearestFoe: +nearestFoe.toFixed(1) });
+        enemyRadar: !a.bagworm && nearestFoe <= range, nearestFoe: +nearestFoe.toFixed(1) });
     }
     return out;
   }

@@ -217,7 +217,7 @@ export const COMMAND_ORDER = ['gather', 'attack', 'cover'];
 export const STAGES = {
   city_day: {
     key: 'city_day', name: '市街地（昼）', layout: 'city', env: 'day', short: '市街地・昼',
-    desc: '28棟の市街地。1F屋内侵入・屋上狙撃・壁破壊。',
+    desc: '7×7区画の広い市街地（ビル街＋公園・立体駐車場・学校・住宅地・路地）。1F屋内侵入・屋上狙撃・壁破壊。',
   },
   city_night: {
     key: 'city_night', name: '市街地（夜・ライトアップ）', layout: 'city', env: 'night', short: '市街地・夜',
