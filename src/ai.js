@@ -10,10 +10,10 @@ export class AIController {
     // prof: 難易度プロファイル（旧呼び出しの数値 skill も受け付ける）
     this.setProfile(typeof prof === 'number' ? { ...DIFFICULTY.normal, skill: prof } : (prof || DIFFICULTY.normal));
     this.path = []; this.pi = 0; this.repathT = 0;
-    this.target = null; this.targetVisible = false; this.lastKnown = new THREE.Vector3();
+    this.target = null; this.targetVisible = false; this.lastKnown = new THREE.Vector3(); this.lastKnownT = 0; this.searchGoal = null;
     this.thinkT = Math.random() * 0.3 * this.prof.thinkMul;
     this.strafe = Math.random() < 0.5 ? 1 : -1; this.strafeT = 0;
-    this.seenT = 0; this.shieldT = 0; this.shieldRestT = 0; this.optT = 2 + Math.random() * 3; this.adsT = 0;
+    this.seenT = 0; this.shieldT = 0; this.shieldRestT = 0; this.optT = 2 + Math.random() * 3; this.adsT = 0; this.adsCoolT = 0; this._huntT = 0; this._huntDest = null;
     this.stuckT = 0; this.lastPos = new THREE.Vector3(); this.checkT = 0;
     this.goal = null; this.mode = 'roam';
     this.perch = null; this.perchT = 0;
@@ -46,7 +46,7 @@ export class AIController {
     return best;
   }
 
-  reset() { this.path = []; this.pi = 0; this.target = null; this.seenT = 0; this.perch = null; this.mode = 'roam'; this.shieldT = 0; this.shieldRestT = 0; this.adsT = 0; }
+  reset() { this.path = []; this.pi = 0; this.target = null; this.seenT = 0; this.perch = null; this.mode = 'roam'; this.shieldT = 0; this.shieldRestT = 0; this.adsT = 0; this.adsCoolT = 0; this._huntT = 0; this._huntDest = null; this.searchGoal = null; this.lastKnownT = 0; }
 
   enemies() { return this.game.actors.filter(e => !e.dead && e.team !== this.a.team); }
 
@@ -67,7 +67,8 @@ export class AIController {
       const visRange = stealth ? 26 : (cham ? (10 + 3 * Math.min(1, coord)) : 120);
       let vis = false;
       if (d < visRange) vis = city.lineOfSight(eye, c) || city.lineOfSight(eye, e.eye(_v2));
-      const radar = !stealth && d <= (this.game.radarRange || 70);
+      const rr = this.game.effectiveRadarRange ? this.game.effectiveRadarRange() : (this.game.radarRange || 70);
+      const radar = !stealth && d <= rr;
       if (!vis && !radar) continue;
       let score = d - (vis ? 45 : 0) + (e === this.target ? -8 : 0) + (e.hp / BODY.hp) * 8;
       // 連携：味方が狙っている相手を優先（集中砲火）
@@ -94,7 +95,7 @@ export class AIController {
     }
     if (best !== this.target) this.seenT = 0;
     this.target = best; this.targetVisible = bestVis;
-    if (best && !best.bagworm) this.lastKnown.copy(best.pos);
+    if (best && !best.bagworm) { this.lastKnown.copy(best.pos); this.lastKnownT = this.game.time; }
   }
 
   chooseSlot(dist) {
@@ -192,10 +193,12 @@ export class AIController {
         inp.shield = this.shieldT > 0;
         // 照準（ADS）：難易度が高いほど、中距離以上で構えて弾のばらつきを抑える
         const adsChance = P.adsMul || 0;
+        // ADSで構えて足を止めるのは短時間に制限し、その後は必ず動く（長時間停止＝30秒以上を防ぐ）
         if (this.adsT > 0) { this.adsT -= dt; a.ads = true; }
         else {
           a.ads = false;
-          if (adsChance > 0 && this.targetVisible && w.kind !== 'melee' && w.kind !== 'sniper' && dist > 10 && Math.random() < dt * 2 * adsChance) { this.adsT = 0.8 + Math.random() * 1.2; a.ads = true; }
+          if (this.adsCoolT > 0) this.adsCoolT -= dt;
+          else if (adsChance > 0 && this.targetVisible && w.kind !== 'melee' && w.kind !== 'sniper' && dist > 10 && Math.random() < dt * 2 * adsChance) { this.adsT = 0.5 + Math.random() * 0.7; this.adsCoolT = 1.4; a.ads = true; }
         }
         if (a.shieldOn) a.ads = false;
         if (fireOK && !inp.shield) {
@@ -227,9 +230,9 @@ export class AIController {
             if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2.5) {
               const k = dist > 7 ? 1 : dist < 4 ? -0.6 : 0;
               mx = to.x * k + side.x * 0.6; mz = to.z * k + side.z * 0.6;
-            } else moveTo = t.pos;
+            } else moveTo = this.targetVisible ? t.pos : this._navTarget(t.pos);
           } else if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2) { mx = to.x * 1 + side.x * 0.25; mz = to.z + side.z * 0.25; }
-          else moveTo = t.pos;
+          else moveTo = this.targetVisible ? t.pos : this._navTarget(t.pos);
           // 近接の接近：間合いの外でもダッシュで一気に詰める（トリオンは撃つ分を残す）
           if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2.5 && dist > w.range * 0.8 && dist < 20 && a.dashCd <= 0 && a.trion > 10 && Math.random() < dt * 2.4) inp.dash = true;
         } else if (w.kind === 'sniper') {
@@ -241,7 +244,7 @@ export class AIController {
           mx = to.x * k + side.x; mz = to.z * k + side.z;
           // 照準（ADS）中は足を止めて撃つ（移動によるばらつき×1.7を消す）。難易度が高いほど頻繁に構える
           if (a.ads && this.targetVisible) { mx = 0; mz = 0; }
-          if (!this.targetVisible) moveTo = t.pos;
+          if (!this.targetVisible) moveTo = this._navTarget(t.pos);
         }
         // 回避ダッシュ（撃たれた直後や交戦中に横っ飛び。弾を撃つトリオンを残して、余裕がある時だけ）
         const dashReserve = Math.max(12, (a.weapon.cost || 0) * 2.5);
@@ -274,11 +277,40 @@ export class AIController {
         } else {
           this.mode = 'hunt';
           a.ads = false; this.adsT = 0;
-          moveTo = this.lastKnown;
-          // 狙撃手は高所を確保
+          // 敵を見失ったら「最後に見た場所」へ。着いた／見失い続けている時はその周辺を探し直す（非狙撃手は立ち止まらない）
+          const lk = this.lastKnown || a.pos;
+          this._huntT -= dt;
+          const farLk = Math.hypot(a.pos.x - lk.x, a.pos.z - lk.z) > 5;
+          const dToNode = this._huntDest ? Math.hypot(a.pos.x - this._huntDest.x, a.pos.z - this._huntDest.z) : 1e9;
+          if (farLk && (dToNode > 1.0 || Math.abs(lk.y - a.pos.y) < 2.5)) {
+            // 追跡先は0.7秒ごとに更新（敵が動くたびに経路が反転してすれ違い続けるのを防ぐ）
+            if (dToNode <= 1.0) {
+              // ノードには着いたが相手がまだ5m以上先：直接歩み寄る（詰まればスタック検出で対象を解除）
+              moveTo = lk;
+            } else {
+              if (!this._huntDest || this._huntT <= 0 || this._huntDest.distanceTo(lk) > 16) { this._huntDest = this._navTarget(lk); this._huntT = 0.7; }
+              moveTo = this._huntDest;
+            }
+          } else {
+            if (!this.searchGoal || a.pos.distanceTo(this.searchGoal) < 3 || Math.random() < dt * 0.35) {
+              // 探索点は必ず道路ノード（ナビグラフ上）から選ぶ。建物の中の座標へ直進して壁に詰まるのを防ぐ
+              const nodes = g.city.streetNodes;
+              let best = null, bs = 1e9;
+              const want = 18 + Math.random() * 26;
+              for (let k = 0; k < 12; k++) {
+                const n = nodes[(Math.random() * nodes.length) | 0];
+                const d = Math.hypot(n.x - lk.x, n.z - lk.z);
+                const sc = Math.abs(d - want) + Math.random() * 10;
+                if (d > 6 && sc < bs) { bs = sc; best = n; }
+              }
+              if (best) this.searchGoal = new THREE.Vector3(best.x, 0, best.z);
+            }
+            moveTo = this.searchGoal;
+          }
+          // 狙撃手は高所を確保。残り90秒の広域レーダー中は中央寄りの高所を選び直して合流を狙う
           if (this.isSniper && w.kind === 'sniper') {
-            if (!this.perch || this.perchT <= 0) { this.perch = this.pickPerch(t.pos); this.perchT = 12; }
             this.perchT -= dt;
+            const eg = g.matchTime <= (g.radarEndTime || 90); if (!this.perch || this.perchT <= 0) { this.perch = eg ? this.pickPerch(_v2.set(0, 0, 0), true) : this.pickPerch(t.pos); this.perchT = 12; }
             if (this.perch) moveTo = _v2.set(this.perch.x, this.perch.y, this.perch.z);
           }
         }
@@ -294,7 +326,9 @@ export class AIController {
         a.ads = false; this.adsT = 0;
         if (this.isSniper || (this.command === 'cover')) {
           this.perchT -= dt;
-          if (!this.perch || this.perchT <= 0) { this.perch = this.pickPerch(this.a.pos); this.perchT = 16; }
+          // 残り90秒の広域レーダー中は中央寄りの高所へ移って合流を狙う（隠れ続けて時間切れになるのを防ぐ）
+          const eg = this.isSniper && g.matchTime <= (g.radarEndTime || 90);
+          if (!this.perch || this.perchT <= 0) { this.perch = eg ? this.pickPerch(_v2.set(0, 0, 0), true) : this.pickPerch(this.a.pos); this.perchT = 16; }
           if (this.perch) moveTo = _v2.set(this.perch.x, this.perch.y, this.perch.z);
         }
         if (!moveTo) {
@@ -306,8 +340,21 @@ export class AIController {
               const n = (front.length ? front : nodes)[(Math.random() * (front.length || nodes.length)) | 0];
               this.goal = new THREE.Vector3(n.x, 0, n.z);
             } else {
-              const n = nodes[(Math.random() * nodes.length) | 0];
-              this.goal = new THREE.Vector3(n.x * 0.6, 0, n.z * 0.6);
+              // 標的不明：最後に見た場所（新しければ）か、中央寄りのノードへ寄って探す
+              const seenFresh = this.lastKnownT && (g.time - this.lastKnownT < 25);
+              if (seenFresh && Math.hypot(a.pos.x - this.lastKnown.x, a.pos.z - this.lastKnown.z) > 6 && Math.random() < 0.55) {
+                // 最後に見た場所の最寄り道路上ノードへ向かう（生の座標へ直進して壁に詰まらない）
+                let bn = null, bd = 1e9;
+                for (const n of nodes) { const d = Math.hypot(n.x - this.lastKnown.x, n.z - this.lastKnown.z); if (d < bd) { bd = d; bn = n; } }
+                this.goal = new THREE.Vector3(bn.x, 0, bn.z);
+              } else {
+                // 中央寄りの道路上ノードを75%、それ以外の道路上ノードを25%で選ぶ
+                // （座標を縮めて建物の中へ向かわせない＝壁に詰まってのスタックを防ぐ）
+                const centerPool = nodes.filter(n => Math.abs(n.x) <= 80 && Math.abs(n.z) <= 80);
+                const pool = centerPool.length && Math.random() < 0.75 ? centerPool : nodes;
+                const n = pool[(Math.random() * pool.length) | 0];
+                this.goal = new THREE.Vector3(n.x, 0, n.z);
+              }
             }
           }
           moveTo = this.goal;
@@ -317,9 +364,16 @@ export class AIController {
     }
 
     // バッグワーム／カメレオン（非交戦中に隠密展開）
-    if (!engage && a.optCd <= 0 && a.trion > ((OPTIONS[a.loadout.opt] && OPTIONS[a.loadout.opt].cost) || 0) + 8) {
-      if (a.loadout.opt === 'bagworm' && !a.bagworm && Math.random() < dt * 0.8 * P.bagMul) inp.opt = true;
-      if (a.loadout.opt === 'chameleon' && !a.chameleon && Math.random() < dt * 1.1 * P.optMul) inp.opt = true;
+    // 残り90秒の終盤で標的を探して動き回るとき（roam）はバッグワームを解く：隠れ続けて時間切れになるのを防ぎ、
+    // 広域レーダーに映る相手として遭遇しやすくする（交戦・待ち伏せ中は従来どおり着たまま）
+    {
+      const endg = g.matchTime <= (g.radarEndTime || 90);
+      const searching = endg && this.mode === 'roam';
+      if (!engage && a.optCd <= 0 && a.trion > ((OPTIONS[a.loadout.opt] && OPTIONS[a.loadout.opt].cost) || 0) + 8) {
+        if (a.loadout.opt === 'bagworm' && a.bagworm && searching) inp.opt = true;
+        if (a.loadout.opt === 'bagworm' && !a.bagworm && !searching && Math.random() < dt * 0.8 * P.bagMul) inp.opt = true;
+        if (a.loadout.opt === 'chameleon' && !a.chameleon && Math.random() < dt * 1.1 * P.optMul) inp.opt = true;
+      }
     }
 
     // ---- 味方への指示（自軍のCPUのみ） ----
@@ -332,7 +386,7 @@ export class AIController {
         }
       } else if (this.command === 'attack') {
         const foe = t || this.nearestEnemy();
-        if (foe && (!engage || !this.targetVisible)) moveTo = foe.pos;
+        if (foe && (!engage || !this.targetVisible)) moveTo = this.targetVisible ? foe.pos : this._navTarget(foe.pos);
       } else if (this.command === 'cover') {
         if (!engage) {
           this.perchT -= dt;
@@ -349,6 +403,8 @@ export class AIController {
     if (moveTo) this.followPath(moveTo, dt);
     // 近接メインの追跡：見えていない相手（遮蔽物の陰・橋の向こう）へもダッシュで詰める
     if (!engage && t && this.meleeMain && dist < 30 && a.dashCd <= 0 && a.trion > 10 && (inp.mx || inp.mz) && Math.random() < dt * 1.4) inp.dash = true;
+    // 残り90秒の広域レーダー中は、見えていない相手の元へダッシュも使って寄る（時間切れ対策）
+    if (!engage && t && g.matchTime <= (g.radarEndTime || 90) && a.dashCd <= 0 && a.trion > 12 && (inp.mx || inp.mz) && Math.random() < dt * 1.2) inp.dash = true;
     // 向き
     if (!engage && (inp.mx || inp.mz)) { a.aimYaw = Math.atan2(-inp.mx, -inp.mz); a.aimPitch *= 0.9; a.aimPoint.set(a.pos.x - Math.sin(a.aimYaw) * 20, a.pos.y + 1.4, a.pos.z - Math.cos(a.aimYaw) * 20); }
     // テレポーター：非交戦中は移動方向へワープして距離を詰める
@@ -366,7 +422,8 @@ export class AIController {
     if (this.checkT <= 0) {
       this.checkT = 0.8;
       const moved = Math.hypot(a.pos.x - this.lastPos.x, a.pos.z - this.lastPos.z);
-      if ((inp.mx || inp.mz) && moved < 0.5) {
+      if ((inp.mx || inp.mz) && moved < 0.5 && !(this.mode === 'engage' && this.targetVisible)) {
+        // 交戦中（敵が見えている）の壁際押し込みは「動けなくなった」に数えない
         this.stuckT += 0.8;
         if (a.onGround) inp.jump = true;
         if (this.stuckT > 2.0) {
@@ -375,7 +432,8 @@ export class AIController {
           this.stuckN = Math.min(5, (this.stuckN || 0) + 1);
           this.detourS = this.stuckN % 2 ? 1 : -1;
           this.detourT = 0.5 + this.stuckN * 0.35;
-          if (this.stuckN >= 3) this.goal = null;
+          if (this.stuckN >= 2 && this.target && !this.targetVisible) { this.target = null; this.searchGoal = null; }
+          if (this.stuckN >= 3) { this.goal = null; this.searchGoal = null; }
         }
       } else { this.stuckT = 0; if (moved > 4) this.stuckN = Math.max(0, (this.stuckN || 0) - 0.5) | 0; }
       this.lastPos.copy(a.pos);
@@ -388,7 +446,7 @@ export class AIController {
     }
   }
 
-  pickPerch(targetPos) {
+  pickPerch(targetPos, centerBias = false) {
     const city = this.game.city;
     let best = null, bs = 1e9;
     for (const n of city.nodes) {
@@ -398,7 +456,8 @@ export class AIController {
       const maxD = this.a.loadout.opt === 'bagworm' || this.isSniper ? 110 : 85;
       if (d < 22 || d > maxD) continue;
       const self = Math.hypot(n.x - this.a.pos.x, n.z - this.a.pos.z);
-      const s = self * 0.8 + Math.abs(d - 55) * 0.45 + Math.random() * 20;
+      // centerBias: 中央から約50mの高所に寄せる（終盤に両軍の狙撃手が顔を合わせやすくする）
+      const s = centerBias ? Math.abs(d - 34) * 1.0 + Math.random() * 10 : self * 0.8 + Math.abs(d - 55) * 0.45 + Math.random() * 20;
       if (s < bs) { bs = s; best = n; }
     }
     // 高所が見つからないときは、いちばん近い建物の窓・屋上を目指す
@@ -412,6 +471,22 @@ export class AIController {
       }
     }
     return best;
+  }
+
+  // 見えていない相手の位置（室内・壁の向こう等）へは、その位置の最寄りナビノードを目的地にする
+  // （生の座標へ直進して建物の角や壁に押し付き続けるのを防ぐ）
+  _navTarget(p) {
+    const city = this.game.city;
+    let nd = null, bd = 1e9;
+    const bAt = city.buildingAt(p.x, p.y, p.z);
+    for (const n of city.nodes) {
+      if (Math.abs(n.y - p.y) > 2.6) continue;
+      if ((n.b || null) !== (bAt || null)) continue;
+      const d = (n.x - p.x) ** 2 + (n.z - p.z) ** 2;
+      if (d < bd) { bd = d; nd = n; }
+    }
+    if (!nd) { nd = city.nearestNode(p); }
+    return nd ? new THREE.Vector3(nd.x, nd.y, nd.z) : p.clone();
   }
 
   followPath(dest, dt) {
