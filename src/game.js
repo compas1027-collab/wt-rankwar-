@@ -197,6 +197,7 @@ export class Game {
     this.allyCommand = null; this.commandTime = 0;
     this.radarRange = RADAR_RANGE;
     this.time = 0; this.matchTime = RULES.matchTime; this.matchDuration = RULES.matchTime;
+    this._matchStartTime = 0; this._transferDoneTime = -99;
     this.score = [0, 0];
     this.camYaw = Math.PI; this.camPitch = -0.08; this.camDist = 3.4; this.camDistCur = 3.4;
     this.camKick = 0; this.camKickP = 0;
@@ -907,6 +908,7 @@ export class Game {
     }
     this.score = [0, 0];
     this._respawnStats = { total: 0, relaxed1: 0, relaxed2: 0 };
+    this._matchStartTime = this.time; this._transferDoneTime = -99;
     this.matchTime = this.matchDuration || RULES.matchTime;
     // 解像度の自動段下げ状態は試合ごとにリセット（試合中ロックも解除して新しい試合で測り直す）
     this._prStep = 0; this._prHist.length = 0; this._prCool = 0; this._prTest = null; this._prLocked = false;
@@ -920,8 +922,14 @@ export class Game {
     this.hitstop = 0; this.endSlowT = 0; this._acc = 0;
     this.ui.onMatchStart(this);
     this._resetCommentary();
-    if (skipCountdown) { this.phase = 'playing'; this.countdown = 0; }
-    else { this.phase = 'countdown'; this.countdown = RULES.countdown + 0.99; this._lastCount = -1; }
+    if (skipCountdown) {
+      this.phase = 'playing'; this.countdown = 0;
+      this._transferDoneTime = this.time; this._matchStartTime = this.time;
+      this.ui.bigMessage('転送完了', 'B級ランク戦 開始', 1.3);
+    } else {
+      this.phase = 'countdown'; this.countdown = RULES.countdown + 0.99; this._lastCount = -1;
+      this.ui.bigMessage('転送開始', 'トリオン体を転送しています…', RULES.countdown + 1.05);
+    }
     // 初回発砲・武器切替・斬撃・シェーダコンパイルで起きる引っかかりを試合前につぶす
     // （カウントダウン中の1フレームで済ませるため、開始処理そのものは止めない）
     if (this._prewarmTimer) clearTimeout(this._prewarmTimer);
@@ -1021,34 +1029,40 @@ export class Game {
     }
   }
 
-  bailout(victim, killer) {
+  bailout(victim, killer, opts = {}) {
     if (victim.dead) return;
+    const voluntary = !!opts.voluntary;
     const before = [this.score[0], this.score[1]];
     if (victim.isPlayer) this.clearAimToggle();
     victim.dead = true; victim.stats.deaths++;
     victim.lastDeathPos = victim.pos.clone();
     victim.invulnT = 0;
+    victim.leaking = false;
     victim.shieldOn = false; victim.bagworm = false; victim.ads = false;
     if (victim.chameleon) { victim.chameleon = false; victim.setChameleonVisual(false); }
-    if (!killer && victim.lastAttacker && this.time - victim.lastHitT < 8) killer = victim.lastAttacker;
-    if (killer && killer.team !== victim.team) { killer.stats.kills++; this.score[killer.team] += RULES.killPoint; }
-    else this.score[1 - victim.team] += RULES.killPoint;
+    if (voluntary) killer = null;
+    else {
+      if (!killer && victim.lastAttacker && this.time - victim.lastHitT < 8) killer = victim.lastAttacker;
+      if (killer && killer.team !== victim.team) { killer.stats.kills++; this.score[killer.team] += RULES.killPoint; }
+      else this.score[1 - victim.team] += RULES.killPoint;
+    }
     if (killer && killer.lockTarget === victim) killer.lockTarget = null;
     for (const a of this.actors) if (a.lockTarget === victim) a.lockTarget = null;
     this.weapons.bailoutFx(victim);
     audio.play('bailout', victim.pos);
     const kname = killer ? killer.name : '—';
-    this.ui.killFeed(kname, victim.name, killer ? killer.team : 1 - victim.team, victim.team);
-    this.ui.bailoutNotice(victim, killer);
+    this.ui.killFeed(kname, victim.name, killer ? killer.team : 1 - victim.team, victim.team, voluntary ? '自発的ベイルアウト' : '緊急脱出');
+    this.ui.bailoutNotice(victim, killer, voluntary);
     // ベイルアウト演出：体がトリオン光へ崩壊して立ち昇る（actor.animate）
     victim.bailT = victim.bailDur || 0.55;
     victim.model.visible = true;
-    if (victim.isPlayer) this.ui.bigMessage('ベイルアウト', '緊急脱出', 2.5);
+    if (voluntary) this.ui.bigMessage('自発的ベイルアウト', '相手に得点は入りません', 2.2);
+    else if (victim.isPlayer) this.ui.bigMessage('ベイルアウト', '緊急脱出', 2.5);
     else if (killer && killer.isPlayer) this.ui.bigMessage('撃破', `${victim.name}隊員 ベイルアウト！`, 1.8);
     else this.ui.bigMessage('ベイルアウト', `${victim.name}隊員`, 1.2);
     if (this.ruleOptions.respawn) victim.respawnT = BODY.respawnDelay;
-    this._commentaryOnBailout(victim, killer, before);
-    this._checkWipe();
+    if (!voluntary) this._commentaryOnBailout(victim, killer, before);
+    this._checkWipe(voluntary);
   }
 
   // 復活場所：開始位置と同じ候補から、敵と35m以上・敵から見えない・直前と同じ場所は避ける
@@ -1118,6 +1132,22 @@ export class Game {
     const hs = a.human.heightScale || 1; a.model.scale.set(hs, hs, hs); a.J.weapon.visible = true;
     this.weapons.particles.burst(a.center(_v), 24, new THREE.Color(0.7, 1.5, 2.2), 4, 0.6, 0.3);
     if (a.isPlayer) { this.camYaw = yaw; this.camPitch = -0.08; this.spectate = null; this.ui.bigMessage('再出撃', '2秒間 無敵（攻撃で解除）', 1.6); }
+  }
+
+  // 自発的ベイルアウト：敵が60m以内にいない時だけ使える。相手に得点は入らない
+  canSelfBailout() {
+    const p = this.player;
+    if (!p || p.dead || this.phase !== 'playing') return false;
+    for (const a of this.actors) {
+      if (a.dead || a.team === p.team) continue;
+      if (a.pos.distanceTo(p.pos) <= 60) return false;
+    }
+    return true;
+  }
+  selfBailout() {
+    if (!this.canSelfBailout()) return false;
+    this.bailout(this.player, null, { voluntary: true });
+    return true;
   }
 
   // 難易度の切り替え（ポーズ中でも即反映）
@@ -1228,7 +1258,7 @@ export class Game {
     if (tile.type === 'car') this.weapons.explode(tile.center.clone(), { radius: 4.5, dmg: 25, wallDmg: 90 }, attacker);
   }
 
-  _checkWipe() {
+  _checkWipe(voluntary = false) {
     // 復活ありでは全滅終了・生存点を無効にする
     if (this.ruleOptions.respawn) return;
     const alive = [0, 0];
@@ -1236,19 +1266,21 @@ export class Game {
     if (this.phase !== 'playing') return;
     if (alive[0] === 0 || alive[1] === 0) {
       const survivor = alive[0] > 0 ? 0 : alive[1] > 0 ? 1 : -1;
-      if (survivor >= 0) this.score[survivor] += RULES.survivalBonus;
-      this.endMatch(survivor >= 0 ? '全滅' : '相打ち', survivor);
+      // 自発的ベイルアウトで全滅した場合は相手に生存点を入れない
+      const bonus = (survivor >= 0 && !voluntary) ? RULES.survivalBonus : 0;
+      if (bonus) this.score[survivor] += bonus;
+      this.endMatch(survivor >= 0 ? '全滅' : '相打ち', survivor, bonus);
     }
   }
 
-  endMatch(reason, survivor = -1) {
+  endMatch(reason, survivor = -1, bonus = 0) {
     if (this.phase === 'result') return;
     this.phase = 'result';
     this.endSlowT = 1.1;
     audio.play('end');
     const winner = this.score[0] > this.score[1] ? 0 : this.score[1] > this.score[0] ? 1 : -1;
     this.result = {
-      reason, winner, survivor, score: [...this.score],
+      reason, winner, survivor, bonus, score: [...this.score],
       rows: this.actors.map(a => ({ name: a.name, team: a.team, kills: a.stats.kills, deaths: a.stats.deaths, dmg: Math.round(a.stats.dmg), alive: !a.dead, isPlayer: a.isPlayer })),
     };
     this.clearResultTimer();
@@ -1442,7 +1474,16 @@ export class Game {
         if (a.isPlayer) audio.play('reloadEnd');
       }
     }
-    if (!a.shieldOn) a.trion = Math.min(BODY.trion, a.trion + BODY.trionRegen * dt);
+    if (!a.shieldOn) {
+      // HPが半分以下：傷口からトリオンが漏れ続け、トリオンの回復が半分になる
+      const rg = BODY.trionRegen * (a.leaking ? 0.5 : 1);
+      a.trion = Math.min(BODY.trion, a.trion + rg * dt);
+    }
+    a.leaking = a.hp > 0 && a.hp <= BODY.hp * 0.5;
+    if (a.leaking) {
+      a._woundT = (a._woundT || 0) - dt;
+      if (a._woundT <= 0) { a._woundT = 0.2 + Math.random() * 0.12; this.trionLeak(a, a.hp <= BODY.hp * 0.25 ? 3 : 2); }
+    }
     // 低トリオン：キューブが漏れ出す
     if (a.trion < 34) {
       a._leakT = (a._leakT || 0) - dt;
@@ -1674,10 +1715,10 @@ export class Game {
       const n = Math.floor(this.countdown);
       if (n !== this._lastCount) {
         this._lastCount = n;
-        if (n > 0) { this.ui.bigMessage(String(n), '試合開始まで', 0.9); audio.play('countdown'); }
-        else { this.ui.bigMessage('START', 'B級ランク戦 開始', 1.0); audio.play('start'); }
+        if (n > 0) audio.play('countdown');
+        else { this.ui.bigMessage('転送完了', 'B級ランク戦 開始', 1.4); audio.play('start'); this._transferDoneTime = this.time; }
       }
-      if (this.countdown <= 0) this.phase = 'playing';
+      if (this.countdown <= 0) { this.phase = 'playing'; this._matchStartTime = this.time; if (this._transferDoneTime < 0) this._transferDoneTime = this.time; }
     }
     const active = this.phase === 'playing';
     if (this.player && !this.player.dead && this.phase !== 'result') this._playerControl(h);

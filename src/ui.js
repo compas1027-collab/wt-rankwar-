@@ -190,6 +190,11 @@ export class UI {
     click('btnToForm', () => { this.buildFormation(); this.showScreen('formation'); });
     click('bSettings', () => this.openSettings(true));
     click('btnCloseSettings', () => this.closeSettings());
+    click('btnSelfBailout', () => {
+      const g = this.game;
+      if (this.pausedByUser && g.selfBailout()) { this.closeSettings(); return; }
+      this._updateSelfBailoutUI(true);
+    });
     click('btnQuit', () => { this.closeSettings(); this.game.clearResultTimer(); this.game.phase = 'menu'; this.commentary.clear(); for (const a of this.game.actors) a.model.visible = false; this.showScreen('title'); });
     click('btnSettingsTitle', () => this.openSettings(false));
     click('btnGuide', () => this.openGuide(false));
@@ -268,6 +273,25 @@ export class UI {
     $('pauseTitle').textContent = pause ? 'ポーズ' : '設定';
     $('pause').classList.add('show');
     if (pause) { this.pausedByUser = true; this.game.paused = true; this._exitLock(); this.resetInput(); }
+    this._updateSelfBailoutUI(pause);
+  }
+  // 一時停止メニューの「自発的ベイルアウト」：敵が60m以内にいない時だけ押せる
+  _updateSelfBailoutUI(pause) {
+    const row = $('selfBailRow');
+    if (!row) return;
+    const g = this.game, p = g && g.player;
+    const inMatch = !!pause && !!g && (g.phase === 'playing' || g.phase === 'countdown') && !!p;
+    row.style.display = inMatch ? '' : 'none';
+    if (!inMatch) return;
+    const btn = $('btnSelfBailout'), note = $('selfBailNote');
+    let ok = false, text = '';
+    if (p.dead) text = 'ベイルアウト中のため使えません';
+    else if (g.phase !== 'playing') text = '試合開始後に使えます';
+    else if (g.canSelfBailout()) { ok = true; text = '敵が60m以内にいません（押すと自分がベイルアウト。相手に得点は入りません）'; }
+    else text = '敵が60m以内にいるため使えません';
+    btn.disabled = !ok;
+    note.textContent = text;
+    note.className = 'stage-desc' + (ok ? '' : ' deny');
   }
   closeSettings() {
     $('pause').classList.remove('show');
@@ -369,13 +393,14 @@ export class UI {
     if (label) label.textContent = cur ? `指示：${COMMANDS[cur].name}` : '指示：なし';
   }
 
-  bailoutNotice(victim, killer) {
+  bailoutNotice(victim, killer, voluntary = false) {
     const feed = $('bailoutFeed');
     if (!feed) return;
     const el = document.createElement('div');
     el.className = 'bnote ' + (victim.team === 0 ? 'ally' : 'enemy');
     const who = victim.isPlayer ? 'あなた' : `${victim.name}隊員`;
-    el.innerHTML = `<b>${who}</b> ベイルアウト！${killer ? `<small>／ ${killer.name} の攻撃</small>` : ''}`;
+    el.innerHTML = voluntary ? `<b>${who}</b> 自発的ベイルアウト！<small>／ 得点なし</small>`
+      : `<b>${who}</b> ベイルアウト！${killer ? `<small>／ ${killer.name} の攻撃</small>` : ''}`;
     feed.prepend(el);
     while (feed.children.length > 4) feed.lastChild.remove();
     setTimeout(() => el.classList.add('out'), 4200);
@@ -560,7 +585,7 @@ export class UI {
     const t = $('resTitle');
     t.textContent = res.winner === 0 ? '勝利' : res.winner === 1 ? '敗北' : '引き分け';
     t.className = res.winner === 0 ? 'win' : res.winner === 1 ? 'lose' : 'draw';
-    $('resReason').textContent = `${res.reason}${res.survivor >= 0 ? `（${teams[res.survivor].name} 生存点+2）` : res.reason === '時間切れ' ? '（生存点なし）' : ''}`;
+    $('resReason').textContent = `${res.reason}${res.bonus ? `（${teams[res.survivor].name} 生存点+${res.bonus}）` : (res.reason === '時間切れ' || res.survivor >= 0) ? '（生存点なし）' : ''}`;
     $('resScore').innerHTML = `<span style="color:${teams[0].secondary}">${teams[0].name}</span> <b>${res.score[0]}</b> - <b>${res.score[1]}</b> <span style="color:${teams[1].secondary}">${teams[1].name}</span>`;
     const mvp = res.rows.slice().sort((a, b) => (b.kills * 100 + b.dmg) - (a.kills * 100 + a.dmg))[0];
     $('resMvp').textContent = mvp ? `MVP：${mvp.name}（撃破 ${mvp.kills} ／ 与ダメ ${mvp.dmg}）` : '';
@@ -932,11 +957,11 @@ export class UI {
       $('dmgArrow').style.opacity = 1;
     }
   }
-  killFeed(killer, victim, kTeam, vTeam) {
+  killFeed(killer, victim, kTeam, vTeam, note = '緊急脱出') {
     const el = document.createElement('div');
     el.className = 'kf';
     const tc = (t) => t === 0 ? 'ally' : 'enemy';
-    el.innerHTML = `<span class="${tc(kTeam)}">${killer}</span> <i>▶</i> <span class="${tc(vTeam)}">${victim}</span> <small>緊急脱出</small>`;
+    el.innerHTML = `<span class="${tc(kTeam)}">${killer}</span> <i>▶</i> <span class="${tc(vTeam)}">${victim}</span> <small>${note}</small>`;
     const kf = $('killfeed'); kf.prepend(el);
     while (kf.children.length > 5) kf.lastChild.remove();
     setTimeout(() => el.classList.add('fade'), 5000);
@@ -1019,25 +1044,43 @@ export class UI {
     ctx.restore();
     ctx.fillStyle = 'rgba(120,200,255,0.18)';
     ctx.beginPath(); ctx.moveTo(W / 2, H / 2); ctx.arc(W / 2, H / 2, 40 * u, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55); ctx.closePath(); ctx.fill();
-    for (const a of game.actors) {
+    // 味方を先に把握できるよう、敵→味方の順に描く（味方が埋もれない）
+    const order = game.actors.slice().sort((a, b) => (a.team === 0 ? 1 : 0) - (b.team === 0 ? 1 : 0));
+    const sinceTransfer = game.time - (game._transferDoneTime === undefined ? -99 : game._transferDoneTime);
+    for (const a of order) {
       if (a.dead) continue;
       const enemy = a.team !== 0;
       const dist = Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z);
-      // 敵はレーダー捕捉範囲内のみ表示。バッグワーム中は映らない
+      // 敵はレーダー捕捉範囲内のみ表示。バッグワーム中は映らない。味方は常に表示
       const onRadar = !enemy || (!a.bagworm && dist <= radar);
       if (!onRadar) continue;
       const spotted = enemy ? game.city.lineOfSight(p.eye(this._mmA), a.center(this._mmB)) : true;
       ctx.globalAlpha = enemy && !spotted ? 0.55 : 1;
       const [x, z] = toMM(a.pos.x, a.pos.z);
       const indoor = !!game.city.buildingAt(a.pos.x, a.pos.y, a.pos.z);
-      ctx.fillStyle = a.isPlayer ? '#ffffff' : enemy ? '#ff4d4d' : '#4fb0ff';
       if (a.isPlayer) {
+        ctx.fillStyle = '#ffffff';
         ctx.beginPath(); ctx.moveTo(x, z - 7 * u); ctx.lineTo(x + 5 * u, z + 5 * u); ctx.lineTo(x, z + 2.5 * u); ctx.lineTo(x - 5 * u, z + 5 * u); ctx.closePath(); ctx.fill();
-      } else {
+      } else if (enemy) {
+        ctx.fillStyle = '#ff4d4d';
         ctx.beginPath(); ctx.arc(x, z, 4 * u, 0, 7); ctx.fill();
         const fx = -Math.sin(a.yaw), fz = -Math.cos(a.yaw);
         const [x2, z2] = toMM(a.pos.x + fx * 6, a.pos.z + fz * 6);
         ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1.5 * u; ctx.beginPath(); ctx.moveTo(x, z); ctx.lineTo(x2, z2); ctx.stroke();
+      } else {
+        // 味方：明るい水色＋白縁取り＋大きめで一目で分かる。転送完了直後は波紋を出す
+        ctx.fillStyle = '#6fe0ff';
+        ctx.beginPath(); ctx.arc(x, z, 5.2 * u, 0, 7); ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6 * u; ctx.stroke();
+        const fx = -Math.sin(a.yaw), fz = -Math.cos(a.yaw);
+        const [x2, z2] = toMM(a.pos.x + fx * 7, a.pos.z + fz * 7);
+        ctx.strokeStyle = '#6fe0ff'; ctx.lineWidth = 1.8 * u; ctx.beginPath(); ctx.moveTo(x, z); ctx.lineTo(x2, z2); ctx.stroke();
+        if (sinceTransfer >= 0 && sinceTransfer < 5) {
+          const kk = (sinceTransfer % 1.2) / 1.2;
+          ctx.strokeStyle = `rgba(120,220,255,${((1 - kk) * 0.9).toFixed(3)})`;
+          ctx.lineWidth = 1.5 * u;
+          ctx.beginPath(); ctx.arc(x, z, (6 + kk * 12) * u, 0, 7); ctx.stroke();
+        }
       }
       if (indoor) {
         ctx.strokeStyle = '#ffd36a'; ctx.lineWidth = 1.2 * u; ctx.beginPath(); ctx.arc(x, z, 6.5 * u, 0, 7); ctx.stroke();
@@ -1121,6 +1164,7 @@ export class UI {
       } else rb.classList.remove('on');
       const status = [];
       if (p.invulnT > 0) status.push(`無敵 ${p.invulnT.toFixed(1)}s`);
+      if (p.leaking) status.push('トリオン漏れ');
       if (p.slowT > 0) status.push('ワイヤー減速');
       if (p.weightT > 0) status.push('鉛弾 重量');
       if (p.bagworm) status.push('バッグワーム');

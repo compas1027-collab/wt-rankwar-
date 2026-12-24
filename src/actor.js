@@ -212,6 +212,8 @@ export class Actor {
     this.dead = false; this.bailT = 0; this.bailDur = 0.55; this.respawnT = 0;
     this.invulnT = 0;            // 復活直後の無敵時間（自分が攻撃すると解除）
     this.lastDeathPos = null;    // 直前のベイルアウト位置（復活場所が同じにならないよう避ける）
+    this.leaking = false;        // HP半分以下で傷口からトリオンが漏れている
+    this._woundT = 0;
     this.chameleon = false;
     this.lockTarget = null;
     this.lastHitT = -9; this.lastHitDir = new THREE.Vector3();

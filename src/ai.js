@@ -140,6 +140,10 @@ export class AIController {
     const t = this.target && !this.target.dead ? this.target : null;
     let moveTo = null, engage = false;
     const dist = t ? a.pos.distanceTo(t.pos) : 1e9;
+    // 味方AI：開始後まず合流を目指す（狙撃手は合流せず高所へ）。敵が近ければ戦う
+    const leader = a.team === 0 && g.player && !g.player.dead ? g.player : null;
+    const rallying = !!leader && a !== leader && !this.isSniper
+      && (g.time - (g._matchStartTime || 0) < 25) && a.pos.distanceTo(leader.pos) > 9;
 
     if (t) {
       this.chooseSlot(dist);
@@ -261,39 +265,53 @@ export class AIController {
           if (optOK && o === 'teleporter' && w.kind === 'melee' && this.targetVisible && dist > 7 && dist < 19 && Math.random() < 0.65) inp.opt = true;
         }
       } else {
-        this.mode = 'hunt';
-        a.ads = false; this.adsT = 0;
-        moveTo = this.lastKnown;
-        // 狙撃手は高所を確保
-        if (this.isSniper && w.kind === 'sniper') {
-          if (!this.perch || this.perchT <= 0) { this.perch = this.pickPerch(t.pos); this.perchT = 12; }
-          this.perchT -= dt;
-          if (this.perch) moveTo = _v2.set(this.perch.x, this.perch.y, this.perch.z);
+        const enemyClose = this.targetVisible ? dist < 30 : dist < 12;
+        if (rallying && !enemyClose) {
+          // 開始後はまず合流を目指す（敵が近ければ下の hunt で戦う）
+          this.mode = 'rally';
+          a.ads = false; this.adsT = 0;
+          moveTo = _v2.copy(leader.pos).add(this.followOffset).clone();
+        } else {
+          this.mode = 'hunt';
+          a.ads = false; this.adsT = 0;
+          moveTo = this.lastKnown;
+          // 狙撃手は高所を確保
+          if (this.isSniper && w.kind === 'sniper') {
+            if (!this.perch || this.perchT <= 0) { this.perch = this.pickPerch(t.pos); this.perchT = 12; }
+            this.perchT -= dt;
+            if (this.perch) moveTo = _v2.set(this.perch.x, this.perch.y, this.perch.z);
+          }
         }
       }
     } else {
       // 標的不明：中央へ索敵（狙撃手は高所を確保しに行く）
-      this.mode = 'roam';
-      a.ads = false; this.adsT = 0;
-      if (this.isSniper || (this.command === 'cover')) {
-        this.perchT -= dt;
-        if (!this.perch || this.perchT <= 0) { this.perch = this.pickPerch(this.a.pos); this.perchT = 16; }
-        if (this.perch) moveTo = _v2.set(this.perch.x, this.perch.y, this.perch.z);
-      }
-      if (!moveTo) {
-        if (!this.goal || a.pos.distanceTo(this.goal) < 4) {
-          const nodes = g.city.streetNodes;
-          if (g.city.layout === 'river') {
-            // 河川敷：岸辺の最前線（橋のたもと付近）へ寄って索敵する
-            const front = nodes.filter(n => Math.abs(n.z) <= 64);
-            const n = (front.length ? front : nodes)[(Math.random() * (front.length || nodes.length)) | 0];
-            this.goal = new THREE.Vector3(n.x, 0, n.z);
-          } else {
-            const n = nodes[(Math.random() * nodes.length) | 0];
-            this.goal = new THREE.Vector3(n.x * 0.6, 0, n.z * 0.6);
-          }
+      if (rallying) {
+        this.mode = 'rally';
+        a.ads = false; this.adsT = 0;
+        moveTo = _v2.copy(leader.pos).add(this.followOffset).clone();
+      } else {
+        this.mode = 'roam';
+        a.ads = false; this.adsT = 0;
+        if (this.isSniper || (this.command === 'cover')) {
+          this.perchT -= dt;
+          if (!this.perch || this.perchT <= 0) { this.perch = this.pickPerch(this.a.pos); this.perchT = 16; }
+          if (this.perch) moveTo = _v2.set(this.perch.x, this.perch.y, this.perch.z);
         }
-        moveTo = this.goal;
+        if (!moveTo) {
+          if (!this.goal || a.pos.distanceTo(this.goal) < 4) {
+            const nodes = g.city.streetNodes;
+            if (g.city.layout === 'river') {
+              // 河川敷：岸辺の最前線（橋のたもと付近）へ寄って索敵する
+              const front = nodes.filter(n => Math.abs(n.z) <= 64);
+              const n = (front.length ? front : nodes)[(Math.random() * (front.length || nodes.length)) | 0];
+              this.goal = new THREE.Vector3(n.x, 0, n.z);
+            } else {
+              const n = nodes[(Math.random() * nodes.length) | 0];
+              this.goal = new THREE.Vector3(n.x * 0.6, 0, n.z * 0.6);
+            }
+          }
+          moveTo = this.goal;
+        }
       }
       a.lockTarget = null;
     }
