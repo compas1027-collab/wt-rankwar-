@@ -575,6 +575,7 @@ function roadMarkingAtlas() {
 
 function roadMarkingsGeometry() {
   const pos = [], nor = [], uvs = [], col = [], idx = [];
+  const manholes = [];   // マンホール中心の一覧（重なり距離の計測用）
   // アトラスの UV 領域（u0, v0, u1, v1）。v0 が下（キャンバスの下側）
   const V = (px, py) => [px / 1024, 1 - py / 1024];
   const R = {
@@ -598,7 +599,8 @@ function roadMarkingsGeometry() {
     col.push(c, c, c, c, c, c, c, c, c, c, c, c);
     idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
   };
-  const addDisc = (cx, cz, r, reg, seg = 10, c = 1) => {
+  const addDisc = (cx, cz, r, reg, seg = 10, c = 1, kind = 'marking') => {
+    if (reg === R.manhole) manholes.push({ x: +cx.toFixed(3), z: +cz.toFixed(3), r, kind });
     const b = pos.length / 3;
     const cu = (reg[0] + reg[2]) / 2, cv = (reg[1] + reg[3]) / 2, ru = (reg[2] - reg[0]) / 2, rv = (reg[3] - reg[1]) / 2;
     pos.push(cx, Y, cz); nor.push(0, 1, 0); uvs.push(cu, cv); col.push(c, c, c);
@@ -671,10 +673,17 @@ function roadMarkingsGeometry() {
     addQuad(rx - 8.3, rz - 4.3, rx - 7.9, rz - 0.25, R.paint, 0.92);
     // 横の道：西向き（-x）は南側車線 z>rz、東から進入
     addQuad(rx + 7.9, rz + 0.25, rx + 8.3, rz + 4.3, R.paint, 0.92);
-    // マンホール（交差点内）
-    for (let mh = 0; mh < 2; mh++) {
-      const mx = rx + (rnd() - 0.5) * 5, mz = rz + (rnd() - 0.5) * 5;
-      addDisc(mx, mz, 0.40, R.manhole, 10, 1);
+    // マンホール（交差点内）：2個の中心間距離が1.8m以上になるよう配置する（重ならないように）
+    {
+      const m1x = rx + (rnd() - 0.5) * 5, m1z = rz + (rnd() - 0.5) * 5;
+      let m2x = rx + (rnd() - 0.5) * 5, m2z = rz + (rnd() - 0.5) * 5;
+      if (Math.hypot(m2x - m1x, m2z - m1z) < 1.8) {
+        const ax = m1x - rx, az = m1z - rz, al = Math.hypot(ax, az);
+        if (al < 0.2) { m2x = rx + 2.0; m2z = rz; }        // 1個目がほぼ中心：2個目を軸上へ
+        else { const k = Math.max(1, 1.8 / al - 1); m2x = rx - ax * k; m2z = rz - az * k; }   // 中心の反対側へ写して距離1.8m以上を保証
+      }
+      addDisc(m1x, m1z, 0.40, R.manhole, 10, 1, 'intersection');
+      addDisc(m2x, m2z, 0.40, R.manhole, 10, 1, 'intersection');
     }
   }
   // 車道上のマンホール（区間ごと）
@@ -685,7 +694,7 @@ function roadMarkingsGeometry() {
         if (rnd() < 0.35) continue;
         const mx = horiz ? a + (rnd() - 0.5) * 4 : r + (rnd() < 0.5 ? -2.3 : 2.3);
         const mz = horiz ? r + (rnd() < 0.5 ? -2.3 : 2.3) : a + (rnd() - 0.5) * 4;
-        addDisc(mx, mz, 0.38, R.manhole, 8, 1);
+        addDisc(mx, mz, 0.38, R.manhole, 8, 1, 'section');
       }
     }
   }
@@ -696,6 +705,7 @@ function roadMarkingsGeometry() {
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx);
   g.computeBoundingSphere();
+  g.userData.manholes = manholes;
   return g;
 }
 
@@ -1212,7 +1222,10 @@ export class City {
     drawGroundOverlay(this.groundOverlayCanvas.getContext('2d'), 2048, assetsDone());
     const fallbackCanvas = groundFallbackCanvas(this.groundOverlayCanvas, 2048);
     const groundTex = new THREE.CanvasTexture(fallbackCanvas); groundTex.colorSpace = THREE.SRGBColorSpace; groundTex.anisotropy = 16;
-    this.groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.9, metalness: 0.02, envMapIntensity: 0.3 });
+    // 路面標示（y=0.022）との z-fighting は、標示を手前に寄せるのではなく地面側を奥へ押して防ぐ。
+    // （標示に負の polygonOffset を付けると、街灯の足元の光だまり pGlow（y=0.04）が標示の深度に負けて
+    //   光が標示に届かず、夜・霧雪で光の中の白線だけが暗い青に見えてしまうため）
+    this.groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.9, metalness: 0.02, envMapIntensity: 0.3, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 });
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260).rotateX(-Math.PI / 2), this.groundMat);
     ground.receiveShadow = true; s.add(ground);
     this.ground = ground;
@@ -1267,12 +1280,13 @@ export class City {
   }
 
   // 路面標示：車線・外側線・横断歩道・停止線・側溝・グレーチング・マンホールを1つの結合メッシュに
-  // 影は受けるだけ（castShadow=false / receiveShadow=true）、z-fighting 回避にわずかな高さ＋polygonOffset
+  // 影は受けるだけ（castShadow=false / receiveShadow=true）。z-fighting 回避は地面側の polygonOffset で行う
+  // （ここに負の polygonOffset を付けると街灯の光だまり pGlow が標示に隠れて白線が暗くなる）
   _buildRoadMarkings() {
     const geo = roadMarkingsGeometry();
     const mat = new THREE.MeshStandardMaterial({
       map: roadMarkingAtlas(), vertexColors: true, roughness: 0.82, metalness: 0.0, envMapIntensity: 0.22,
-      alphaTest: 0.35, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+      alphaTest: 0.35,
     });
     this.roadMarkMat = mat;
     const mesh = new THREE.Mesh(geo, mat);
@@ -1282,6 +1296,7 @@ export class City {
     this.scene.add(mesh);
     this.roadMarkings = mesh;
     this.roadMarkStats = { triangles: (geo.index ? geo.index.count : 0) / 3, drawCalls: 1 };
+    this.manholesMark = (geo.userData.manholes || []).map(m => ({ ...m }));
   }
 
   // 建物の影を落とすためだけの単純な箱（メイン描画には色も深さも書かない）
@@ -2625,14 +2640,27 @@ export class City {
     }
 
     // ---- マンホール・排水溝（円柱プール） ----
+    // 路面標示側のマンホール（manholesMark）や同じプールの他マンホールと中心が近すぎる場合は、
+    // 道に沿って少しずつずらし、全ペアの中心間距離が1.6m以上になるようにする。
+    this.manholesProp = [];
+    const nearManhole = (x, z) => {
+      for (const q of this.manholesMark || []) if (Math.hypot(q.x - x, q.z - z) < 1.6) return true;
+      for (const q of this.manholesProp) if (Math.hypot(q.x - x, q.z - z) < 1.6) return true;
+      return false;
+    };
     for (const rd of ROADS) for (const m of MIDS) {
       for (const horiz of [true, false]) {
-        const x = horiz ? m + (r() - 0.5) * 9 : rd + (r() - 0.5) * 3.5;
-        const z = horiz ? rd + (r() - 0.5) * 3.5 : m + (r() - 0.5) * 9;
+        let x = horiz ? m + (r() - 0.5) * 9 : rd + (r() - 0.5) * 3.5;
+        let z = horiz ? rd + (r() - 0.5) * 3.5 : m + (r() - 0.5) * 9;
+        for (let t = 0; t < 6 && nearManhole(x, z); t++) {
+          const sgn = t % 2 === 0 ? 1 : -1, step = 1.0 * Math.ceil((t + 1) / 2);
+          if (horiz) x += sgn * step; else z += sgn * step;
+        }
         const mm = new THREE.Matrix4().makeScale(0.44, 0.035, 0.44).setPosition(x, 0.018, z);
         this.pMetalCyl.add(mm, new THREE.Color(0.3, 0.32, 0.35), 0);
         const ring = new THREE.Matrix4().makeScale(0.52, 0.02, 0.52).setPosition(x, 0.012, z);
         this.pMetalCyl.add(ring, new THREE.Color(0.18, 0.19, 0.21), 0);
+        this.manholesProp.push({ x: +x.toFixed(3), z: +z.toFixed(3), r: 0.52, kind: 'prop' });
       }
     }
 

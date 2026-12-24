@@ -179,7 +179,7 @@ const _hmB = new THREE.Matrix4(), _hmC = new THREE.Matrix4();
 const _he1 = new THREE.Euler();
 const DOWN_AXIS = new THREE.Vector3(0, -1, 0);
 const POLE_R = new THREE.Vector3(-0.45, -1, -0.18).normalize();
-const POLE_R_IDLE = new THREE.Vector3(-0.55, -1, 0.14).normalize();   // 近接待機：前腕をほぼ垂直に下ろす
+const POLE_R_IDLE = new THREE.Vector3(-0.45, -1, -0.15).normalize();   // 近接待機：左腕(POLE_L)と鏡像の向きで、ひじを体の脇へ自然に下ろす
 const _hvPole = new THREE.Vector3();
 const POLE_L = new THREE.Vector3(0.45, -1, -0.15).normalize();
 const POLE_L_GUARD = new THREE.Vector3(0.4, -1, -0.2).normalize();
@@ -191,10 +191,10 @@ const AIM_P = { x: -0.035, y: 1.30, z: 0.30, pitch: 0, yaw: 0.0, roll: 0.0 };
 // 近接武器の待機姿勢：両腕を自然に下ろし、刀を右下に下げる（切先が地面・脚に触れない角度）。
 // x,y,z は武器の位置、pitch/yaw/roll は向き（rx=-0.74 で下向き約42°、yaw で右外側へ）。
 const MELEE_IDLE = {
-  kogetsu:  { x: -0.300, y: 0.955, z: 0.100, pitch: -0.740, yaw: -0.450, roll: -1.250 },
-  senku:    { x: -0.305, y: 0.975, z: 0.080, pitch: -0.500, yaw: -1.100, roll: -1.250 },
-  scorpion: { x: -0.290, y: 0.930, z: 0.080, pitch: -0.950, yaw: -0.400, roll: -1.200 },
-  raygust:  { x: -0.300, y: 0.955, z: 0.100, pitch: -0.760, yaw: -0.480, roll: -1.250 },
+  kogetsu:  { x: -0.230, y: 0.857, z: 0.080, pitch: -0.680, yaw: -0.450, roll: -1.250 },
+  senku:    { x: -0.250, y: 0.885, z: 0.055, pitch: -0.420, yaw: -1.220, roll: -1.250 },
+  scorpion: { x: -0.228, y: 0.835, z: 0.065, pitch: -0.850, yaw: -0.400, roll: -1.200 },
+  raygust:  { x: -0.230, y: 0.857, z: 0.080, pitch: -0.700, yaw: -0.480, roll: -1.250 },
 };
 const RELAX_WRIST_L = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.12, -0.10, 0.10));
 // ベイルアウト時の腕の投げ出し
@@ -1148,11 +1148,13 @@ export class Human {
       // 待機：両腕を下ろし、刀を右下に下げる（走りでは歩幅に合わせて腕を振る）
       const ID = MELEE_IDLE[st.weaponKey] || MELEE_IDLE.kogetsu;
       const runK2 = clamp((st.speed || 0) / 5.5, 0, 1);
-      const swing = Math.sin(this._gait) * 0.075 * runK2;
+      // 走り：右手（刀）は歩幅に合わせて前後に大きく振る（従来の約3倍）。振り切っても切先が地面に届かないよう、
+      // 振り幅に応じて手を少し持ち上げ、刀の向きも少し起こす。
+      const swing = Math.sin(this._gait) * 0.22 * runK2;
       const ix = ID.x + sway * 0.5;
-      const iy = ID.y + bob * 0.7 + Math.abs(swing) * 0.10;
+      const iy = ID.y + bob * 0.7 + Math.abs(swing) * 0.14;
       const iz = ID.z + swing;
-      const ipitch = ID.pitch - Math.abs(swing) * 0.55 + (st.pitch || 0) * 0.12;
+      const ipitch = ID.pitch + Math.abs(swing) * 0.25 + (st.pitch || 0) * 0.12;
       const iyaw = ID.yaw - swing * 0.6;
       // 右手首が無理なく握れるよう、握りのロールを前腕の向きに合わせる
       //（+X(roll) = A cos r + B sin r が肩→手の方向に最も近くなる r を選ぶ）
@@ -1247,7 +1249,10 @@ export class Human {
     // 左：フォアグリップ（刀は構えの時だけ添え、待機・走りでは脱力して体の脇に下ろす）
     if (melee) {
       const tw = (this.look.build || 1) * 0.87;
-      const ix = 0.075 * tw + 0.05, iy = -0.515, iz = 0.035;
+      // 走り：左腕も右腕（刀）と逆位相で前後に大きく振る。構え(cw)へ移るにつれて振りは止まる。
+      const runK2 = clamp((st.speed || 0) / 5.5, 0, 1);
+      const lsw = -Math.sin(this._gait) * 0.20 * runK2 * (1 - cw);
+      const ix = 0.075 * tw + 0.05, iy = -0.515 + Math.abs(lsw) * 0.10, iz = 0.035 + lsw;
       _hvG2.set(
         lerp(ix, 0.06, cw),
         lerp(iy, -0.33, cw),
