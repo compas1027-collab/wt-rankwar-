@@ -422,7 +422,9 @@ export class AIController {
     if (this.checkT <= 0) {
       this.checkT = 0.8;
       const moved = Math.hypot(a.pos.x - this.lastPos.x, a.pos.z - this.lastPos.z);
-      if ((inp.mx || inp.mz) && moved < 0.5 && !(this.mode === 'engage' && this.targetVisible)) {
+      const eng = this.mode === 'engage' && this.targetVisible;
+      this.engStillT = eng && moved < 0.5 ? (this.engStillT || 0) + 0.8 : 0;   // フェンス越しなどで撃ち合ったまま6秒動けない時は回り込む
+      if ((inp.mx || inp.mz) && moved < 0.5 && (!eng || this.engStillT > 6)) {
         // 交戦中（敵が見えている）の壁際押し込みは「動けなくなった」に数えない
         this.stuckT += 0.8;
         if (a.onGround) inp.jump = true;

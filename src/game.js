@@ -731,7 +731,7 @@ export class Game {
       }
       if (roads.length < 3 - k) continue;
       const all = elev.concat(roads);
-      // 味方同士は20〜70m（水平20m以上・3Dで70m以内）
+      // 味方同士は45〜130m（水平45m以上・3Dで130m以内）
       let ok = true;
       for (let i = 0; i < 3 && ok; i++) for (let j = i + 1; j < 3; j++) {
         if (_spDXZ(all[i], all[j]) < R.allyMinDist || _spD3(all[i], all[j]) > R.allyMaxDist) { ok = false; break; }
@@ -768,21 +768,27 @@ export class Game {
     for (let attempt = 0; attempt < 800; attempt++) {
       const t0 = this._pickCityTeam(road, elev, k, s0);
       if (!t0) continue;
-      // 敵チームは全員が70m以上・視線なしの候補だけから選ぶ（最近傍は130m以下）
-      const foeOK = (c) => t0.every(f => _spDXZ(c, f) >= R.enemyMinDist && _spD3(c, f) >= R.enemyMinDist && this._spawnNoSight(c, f));
-      const road1 = road.filter(foeOK), elev1 = elev.filter(foeOK);
+      // 先に距離だけで絞り、重い視線判定は選んだ3人ぶん（9組）だけ行う（全候補を調べると開始時に数秒固まる）
+      const farOK = (c) => {
+        let m = 1e9;
+        for (const f of t0) { if (_spDXZ(c, f) < R.enemyMinDist) return false; m = Math.min(m, _spD3(c, f)); }
+        return m >= R.enemyMinDist && m <= R.enemyMaxDist;
+      };
+      const road1 = road.filter(farOK), elev1 = elev.filter(farOK);
       if (road1.length < 3 - k || elev1.length < k) continue;
-      const t1 = this._pickCityTeam(road1, elev1, k, s1);
+      let t1 = null, n0 = 0, n1 = 0, avg = 0, diff = 0;
+      for (let q = 0; q < 10 && !t1; q++) {
+        const c1 = this._pickCityTeam(road1, elev1, k, s1);
+        if (!c1) break;
+        // 自軍側から見ても、一番近い敵は130m以内
+        if (!t0.every(a => c1.some(b => _spD3(a, b) <= R.enemyMaxDist))) continue;
+        n0 = this._spawnNearAvg(t0, c1); n1 = this._spawnNearAvg(c1, t0);
+        avg = (n0 + n1) / 2; diff = Math.abs(n0 - n1) / Math.max(1, avg);
+        if (diff > R.balanceMaxDiff) continue;
+        if (!t0.every(a => c1.every(b => this._spawnNoSight(a, b)))) continue;
+        t1 = c1;
+      }
       if (!t1) continue;
-      // 一番近い敵とは 70〜130m（全ペア70m以上は上で保証、ここで最近傍が上限以下かを両方向で確認）
-      let maxOK = true;
-      for (const a of t0) { let m = 1e9; for (const b of t1) m = Math.min(m, _spD3(a, b)); if (m > R.enemyMaxDist) { maxOK = false; break; } }
-      if (maxOK) for (const b of t1) { let m = 1e9; for (const a of t0) m = Math.min(m, _spD3(a, b)); if (m > R.enemyMaxDist) { maxOK = false; break; } }
-      if (!maxOK) continue;
-      const n0 = this._spawnNearAvg(t0, t1), n1 = this._spawnNearAvg(t1, t0);
-      const avg = (n0 + n1) / 2;
-      const diff = Math.abs(n0 - n1) / Math.max(1, avg);
-      if (diff > R.balanceMaxDiff) continue;
       const m0 = t0.map((c, i) => this._spawnMember(c, 0, i));
       const m1 = t1.map((c, i) => this._spawnMember(c, 1, i));
       return { k, attempts: attempt + 1, flow: 'city', members: m0.concat(m1), nearAvg: [+n0.toFixed(1), +n1.toFixed(1)], nearDiff: +diff.toFixed(3) };
@@ -1077,7 +1083,7 @@ export class Game {
     this._checkWipe(voluntary);
   }
 
-  // 復活場所：開始位置と同じ候補から、敵と35m以上・敵から見えない・直前と同じ場所は避ける
+  // 復活場所：開始位置と同じ候補から、敵と60m以上・敵から見えない・直前の場所から30m以上離す
   _pickRespawnPoint(a) {
     const cand = this._buildSpawnCandidates();
     const list = cand.list;

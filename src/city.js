@@ -1352,6 +1352,12 @@ export class City {
     this.groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.9, metalness: 0.02, envMapIntensity: 0.3, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 });
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(this.groundSize, this.groundSize).rotateX(-Math.PI / 2), this.groundMat);
     ground.receiveShadow = true; s.add(ground);
+    // 市街地の外側：街の端から遠景ビルの足元まで地面を続ける（無いと白い帯に見える）
+    if (this.layout === 'city') {
+      const far = new THREE.Mesh(new THREE.PlaneGeometry(1100, 1100).rotateX(-Math.PI / 2),
+        new THREE.MeshStandardMaterial({ color: 0x3c3a3a, roughness: 0.95, metalness: 0, envMapIntensity: 0.3, polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 6 }));
+      far.position.y = -0.12; s.add(far);
+    }
     this.ground = ground;
     this.overlayTex = new THREE.CanvasTexture(this.groundOverlayCanvas); this.overlayTex.colorSpace = THREE.SRGBColorSpace; this.overlayTex.anisotropy = 16;
     this.overlayMat = new THREE.MeshStandardMaterial({ map: this.overlayTex, transparent: true, roughness: 0.82, metalness: 0.02, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, envMapIntensity: 0.35 });
@@ -1978,7 +1984,7 @@ export class City {
     parade(-8.2, -9.15, 8.2, -8.95, L2, L2 + 0.95);
     parade(-8.2, 8.95, 8.2, 9.15, L2, L2 + 0.95);
     parade(-8.15, -9, -7.95, 8.0, L2, L2 + 0.95);
-    parade(7.95, -9, 8.15, 8.0, L2, L2 + 0.95);
+    parade(7.95, -9, 8.15, 6.4, L2, L2 + 0.95);   // ランプを上がった所（z 6.4〜9）は開けておく
     parade(11.95, 7.95, 12.15, 9.0, L2, L2 + 0.95);
     parade(8.0, 8.95, 12.15, 9.15, L2, L2 + 0.95);
     // 2F外周の簡易ガード（西・東レーンの外側）
@@ -3942,7 +3948,24 @@ export class City {
     for (let i = 0; i < 4; i++) this._link(pl[i], pl[(i + 1) % 4]);
     this._link(pl[0], this.streetMap.get(key(0, -20))); this._link(pl[2], this.streetMap.get(key(0, 20)));
     this._link(pl[3], this.streetMap.get(key(-20, 0))); this._link(pl[1], this.streetMap.get(key(20, 0)));
+    this._buildParkingNodes(key);
     this.streetNodes = [...this.streetMap.values()];
+  }
+
+  // 立体駐車場の2F・屋上へ、AIもランプを通って上がれるようにする（通り道が無いと人だけが安全に隠れられる）
+  _buildParkingNodes(key) {
+    for (const z of (this.zones || []).filter(q => q.type === 'parking')) {
+      const pts = [
+        [-9.6, 0, 11.5], [-9.6, 0, 8.7], [-9.6, 1.5, 1.0], [-9.6, 3, -7.4],          // 地上 → ランプA → 2F
+        [-2, 3, -4], [1, 3, 3], [7, 3, -3], [7, 3, -7.4], [9.6, 3, -7.4],               // 2Fを横切る（停めた車を避ける）
+        [9.6, 4.5, 1.0], [9.6, 6, 7.4], [6.4, 6, 7.4], [0, 6, 4], [-5, 6, -5],           // ランプB → 屋上
+      ].map(([x, y, zz]) => this._node(z.cx + x, y, z.cz + zz, 'deck'));
+      const order = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13];
+      for (let i = 0; i + 1 < order.length; i++) this._link(pts[order[i]], pts[order[i + 1]]);
+      this._link(pts[4], pts[5]); this._link(pts[5], pts[6]);
+      this._link(pts[0], this.streetMap.get(key(z.cx, z.cz + 20)));
+      this._link(pts[0], this.streetMap.get(key(z.cx - 20, z.cz)));
+    }
   }
 
   // 河川敷のナビ：川原の中（|z|<43）にはノードを置かず、両岸の陸地（障害物を避けた格子）と橋だけをつなぐ
@@ -4022,6 +4045,7 @@ export class City {
     for (const n of this.nodes) {
       const dy = Math.abs(n.y - p.y);
       if (dy > 2.6) continue;
+      if (n.kind === 'deck' && dy > 0.9) continue;   // 駐車場のランプ途中は、同じ高さにいる時だけ使う（横から直進して引っかからないように）
       if ((n.b || null) !== (b || null)) continue;
       const d = (n.x - p.x) ** 2 + (n.z - p.z) ** 2;
       if (d < bd) { bd = d; best = n; }
