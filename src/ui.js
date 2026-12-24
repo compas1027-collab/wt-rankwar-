@@ -192,6 +192,8 @@ export class UI {
     click('bView', () => { if (this.game) this.game.toggleView(); });
     click('btnBackTitle', () => this.showScreen('title'));
     click('btnStart', () => { this._requestFullscreen(); this._startOrGuide(); });    click('btnAgain', () => this.startGame());
+    click('btnSpectate', () => { if (this.game) this.game.chooseWipe('spectate'); });
+    click('btnFastForward', () => { if (this.game) { this.game.chooseWipe('fast'); if (this.game.fastForward) this.toast('結果まで早送りしています…', 1.8); } });
     click('btnToForm', () => { this.buildFormation(); this.showScreen('formation'); });
     click('bSettings', () => this.openSettings(true));
     click('btnCloseSettings', () => this.closeSettings());
@@ -588,18 +590,59 @@ export class UI {
   }
   _memberDesc(m) { return `${WEAPONS[m.main].desc} / ${OPTIONS[m.opt].desc}`; }
 
+  // 自軍全滅後の選択パネル（観戦／結果まで早送り）
+  showWipeChoice() {
+    const el = $('wipeChoice');
+    if (el) el.classList.add('show');
+    this.resetInput();
+    this._exitLock();
+  }
+  hideWipeChoice() {
+    const el = $('wipeChoice');
+    if (el) el.classList.remove('show');
+  }
+
   // ---------- 結果画面 ----------
   showResult(res, teams) {
     const t = $('resTitle');
-    t.textContent = res.winner === 0 ? '勝利' : res.winner === 1 ? '敗北' : '引き分け';
-    t.className = res.winner === 0 ? 'win' : res.winner === 1 ? 'lose' : 'draw';
-    $('resReason').textContent = `${res.reason}${res.bonus ? `（${teams[res.survivor].name} 生存点+${res.bonus}）` : (res.reason === '時間切れ' || res.survivor >= 0) ? '（生存点なし）' : ''}`;
-    $('resScore').innerHTML = `<span style="color:${teams[0].secondary}">${teams[0].name}</span> <b>${res.score[0]}</b> - <b>${res.score[1]}</b> <span style="color:${teams[1].secondary}">${teams[1].name}</span>`;
+    const ranking = res.ranking || null;
+    const myRank = ranking ? ranking.find(r => r.team === 0).rank : (res.winner === 0 ? 1 : res.winner === 1 ? 2 : 1);
+    const topCount = ranking ? ranking.filter(r => r.rank === 1).length : (res.winner === -1 ? 2 : 1);
+    const win = myRank === 1 && topCount === 1;
+    const draw = myRank === 1 && topCount > 1;
+    t.textContent = win ? '勝利' : draw ? '引き分け' : '敗北';
+    t.className = win ? 'win' : draw ? 'draw' : 'lose';
+    $('resReason').textContent = `${res.reason}${res.bonus ? `（${teams[res.survivor].name} 生存点+${res.bonus}）` : ''}`;
+    const tc = (i) => (teams[i] && (teams[i].color || teams[i].secondary)) || '#fff';
+    if (teams.length <= 2) {
+      $('resScore').innerHTML = `<span style="color:${tc(0)}">${teams[0].name}</span> <b>${res.score[0]}</b> - <b>${res.score[1]}</b> <span style="color:${tc(1)}">${teams[1].name}</span>`;
+    } else {
+      const mine = ranking ? ranking.find(r => r.team === 0) : null;
+      $('resScore').innerHTML = mine
+        ? `<span style="color:${tc(0)}">${teams[0].name}</span> は <b>${mine.rank}位</b>（合計 ${mine.total}点）`
+        : `<b>${res.score[0]}</b>`;
+    }
     const mvp = res.rows.slice().sort((a, b) => (b.kills * 100 + b.dmg) - (a.kills * 100 + a.dmg))[0];
     $('resMvp').textContent = mvp ? `MVP：${mvp.name}（撃破 ${mvp.kills} ／ 与ダメ ${mvp.dmg}）` : '';
-    let html = '<tr><th>隊</th><th>名前</th><th>撃破</th><th>被撃破</th><th>与ダメージ</th><th>状態</th></tr>';
-    for (const r of res.rows) {
-      html += `<tr class="${r.team === 0 ? 'ally' : 'enemy'}${r.isPlayer ? ' me' : ''}"><td>${teams[r.team].name}</td><td>${r.name}${r.isPlayer ? '（あなた）' : ''}</td><td>${r.kills}</td><td>${r.deaths}</td><td>${r.dmg}</td><td>${r.alive ? '生存' : '緊急脱出'}</td></tr>`;
+    // 順位表（撃破点・生存点・合計。同点は同順位）
+    const rankTable = $('resRank');
+    if (rankTable) {
+      if (ranking) {
+        let rh = '<tr><th>順位</th><th>チーム</th><th>撃破点</th><th>生存点</th><th>合計</th></tr>';
+        for (const r of ranking) {
+          rh += `<tr class="rk${r.team === 0 ? ' me' : ''}"><td>${r.rank}位</td><td style="color:${r.color}">${r.name}${r.team === 0 ? '（あなた）' : ''}</td><td>${r.kills}</td><td>${r.survival}</td><td><b>${r.total}</b></td></tr>`;
+        }
+        rankTable.innerHTML = rh;
+        rankTable.style.display = '';
+      } else { rankTable.innerHTML = ''; rankTable.style.display = 'none'; }
+    }
+    // 個人成績（順位の良いチーム順 → 撃破 → 与ダメ）
+    const rowRank = (r) => (res.ranks ? res.ranks[r.team] : (r.team === 0 ? 1 : 2));
+    const rows = res.rows.slice().sort((a, b) => rowRank(a) - rowRank(b) || b.kills - a.kills || b.dmg - a.dmg || a.team - b.team);
+    let html = '<tr><th>チーム</th><th>名前</th><th>撃破</th><th>被撃破</th><th>与ダメージ</th><th>状態</th></tr>';
+    for (const r of rows) {
+      const name = teams[r.team].short || teams[r.team].name;
+      html += `<tr class="${r.team === 0 ? 'ally' : 'enemy'}${r.isPlayer ? ' me' : ''}"><td style="color:${r.color || tc(r.team)}">${name}</td><td>${r.name}${r.isPlayer ? '（あなた）' : ''}</td><td>${r.kills}</td><td>${r.deaths}</td><td>${r.dmg}</td><td>${r.alive ? '生存' : '緊急脱出'}</td></tr>`;
     }
     $('resTable').innerHTML = html;
     this._exitLock();
@@ -968,7 +1011,7 @@ export class UI {
   killFeed(killer, victim, kTeam, vTeam, note = '緊急脱出') {
     const el = document.createElement('div');
     el.className = 'kf';
-    const tc = (t) => t === 0 ? 'ally' : 'enemy';
+    const tc = (t) => t === 0 ? 'ally' : t < 0 ? 'neutral' : 'enemy';
     el.innerHTML = `<span class="${tc(kTeam)}">${killer}</span> <i>▶</i> <span class="${tc(vTeam)}">${victim}</span> <small>${note}</small>`;
     const kf = $('killfeed'); kf.prepend(el);
     while (kf.children.length > 5) kf.lastChild.remove();

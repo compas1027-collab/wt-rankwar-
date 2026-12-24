@@ -66,6 +66,17 @@
   <div id="dmgArrow"></div>
   <div id="bigMsg"><div id="bigMain"></div><div id="bigSub"></div></div>
   <div id="flash"></div>
+  <!-- 自軍全滅後：観戦か結果まで早送り -->
+  <div id="wipeChoice">
+    <div class="wc-box">
+      <b>自軍は全滅しました</b>
+      <small>試合は続いています。観戦するか、結果まで早送りできます。</small>
+      <div class="wc-btns">
+        <button id="btnSpectate" class="mbtn">観戦する</button>
+        <button id="btnFastForward" class="mbtn primary">結果まで早送り</button>
+      </div>
+    </div>
+  </div>
   <div id="fpsScope"><i></i><b></b></div>
   <div id="fpsShield"></div>
 
@@ -162,6 +173,8 @@
     <div id="resReason"></div>
     <div id="resScore"></div>
     <div id="resMvp"></div>
+    <table id="resRank"></table>
+    <div class="res-subhead">個人成績</div>
     <table id="resTable"></table>
     <div class="menu-btns row">
       <button id="btnToForm" class="mbtn">編成に戻る</button>

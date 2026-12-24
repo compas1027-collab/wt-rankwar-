@@ -84,7 +84,7 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 @keyframes bnoteIn { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
 .kf { background: var(--ui); padding: 3px 8px; font-size: 11.5px; border-radius: 4px; border: 1px solid var(--line); transition: opacity 1s; white-space: nowrap; }
 .kf.fade { opacity: 0; }
-.kf .ally { color: var(--ally); font-weight: 700; } .kf .enemy { color: var(--enemy); font-weight: 700; }
+.kf .ally { color: var(--ally); font-weight: 700; } .kf .enemy { color: var(--enemy); font-weight: 700; } .kf .neutral { color: #cfd8e6; font-weight: 700; }
 .kf i { color: #ddd; font-style: normal; font-size: 9px; } .kf small { color: #9ab; margin-left: 4px; }
 
 #minimap { z-index: 5; position: absolute; top: calc(8px + var(--st)); right: calc(10px + var(--sr)); width: 144px; height: 144px; border-radius: 50%; box-shadow: 0 0 12px rgba(0, 0, 0, 0.6); }
@@ -137,6 +137,30 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 #bigSub { font-size: 15px; color: #bfe6ff; letter-spacing: 2px; }
 #flash { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 14px; color: #ffcf66; text-shadow: 0 0 4px #000; opacity: 0; transition: opacity .2s; }
 #flash.show { opacity: 1; }
+
+/* 自軍全滅後：観戦／結果まで早送りの選択 */
+#wipeChoice { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; pointer-events: auto; z-index: 20; background: rgba(4, 8, 16, 0.55); }
+#wipeChoice.show { display: flex; }
+.wc-box { text-align: center; padding: 14px 20px; border-radius: 12px; background: rgba(8, 14, 28, 0.94); border: 1px solid var(--line); max-width: min(540px, 92vw); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); }
+.wc-box b { display: block; font-size: 20px; letter-spacing: 2px; color: #fff; }
+.wc-box small { display: block; color: #9fc0e0; font-size: 12px; margin: 6px 0 12px; line-height: 1.5; }
+.wc-btns { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.wc-btns .mbtn { min-width: 170px; }
+@media (max-height: 460px) {
+  .wc-box { padding: 8px 14px; }
+  .wc-box b { font-size: 16px; }
+  .wc-box small { font-size: 10.5px; margin: 3px 0 8px; }
+  .wc-btns .mbtn { padding: 7px 14px; font-size: 13px; min-width: 140px; }
+}
+
+/* 結果画面：順位表 */
+#resRank { width: 100%; border-collapse: collapse; font-size: 13px; margin: 2px 0 4px; }
+#resRank th { color: #8fa6c8; font-weight: 400; font-size: 11px; border-bottom: 1px solid var(--line); padding: 4px; }
+#resRank td { padding: 5px 4px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+#resRank tr.rk td:first-child { font-weight: 900; color: #fff; }
+#resRank tr.rk.me td { background: rgba(80, 140, 255, 0.10); }
+#resRank tr.rk.me td:first-child { color: #ffe27a; }
+.res-subhead { margin: 10px 0 2px; font-size: 12px; color: #8fe0ff; letter-spacing: 2px; font-weight: 700; text-align: left; }
 
 /* FPSスコープ（スナイパーADS）：周囲を黒く隈取る */
 #fpsScope { position: absolute; inset: 0; display: none; pointer-events: none; z-index: 3; }

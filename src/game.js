@@ -1050,7 +1050,7 @@ export class Game {
   bailout(victim, killer, opts = {}) {
     if (victim.dead) return;
     const voluntary = !!opts.voluntary;
-    const before = [this.score[0], this.score[1]];
+    const before = this.score.slice();
     if (victim.isPlayer) this.clearAimToggle();
     victim.dead = true; victim.stats.deaths++;
     victim.lastDeathPos = victim.pos.clone();
@@ -1061,15 +1061,15 @@ export class Game {
     if (voluntary) killer = null;
     else {
       if (!killer && victim.lastAttacker && this.time - victim.lastHitT < 8) killer = victim.lastAttacker;
+      // 撃破1点は倒した人のチームに入る。攻撃者なし（自爆・事故・自発的ベイルアウト）は誰にも点を入れない
       if (killer && killer.team !== victim.team) { killer.stats.kills++; this.score[killer.team] += RULES.killPoint; }
-      else this.score[1 - victim.team] += RULES.killPoint;
     }
     if (killer && killer.lockTarget === victim) killer.lockTarget = null;
     for (const a of this.actors) if (a.lockTarget === victim) a.lockTarget = null;
     this.weapons.bailoutFx(victim);
     audio.play('bailout', victim.pos);
     const kname = killer ? killer.name : '—';
-    this.ui.killFeed(kname, victim.name, killer ? killer.team : 1 - victim.team, victim.team, voluntary ? '自発的ベイルアウト' : '緊急脱出');
+    this.ui.killFeed(kname, victim.name, killer ? killer.team : -1, victim.team, voluntary ? '自発的ベイルアウト' : '緊急脱出');
     this.ui.bailoutNotice(victim, killer, voluntary);
     // ベイルアウト演出：体がトリオン光へ崩壊して立ち昇る（actor.animate）
     victim.bailT = victim.bailDur || 0.55;
@@ -1081,6 +1081,7 @@ export class Game {
     if (this.ruleOptions.respawn) victim.respawnT = BODY.respawnDelay;
     if (!voluntary) this._commentaryOnBailout(victim, killer, before);
     this._checkWipe(voluntary);
+    this._maybeShowWipeChoice();
   }
 
   // 復活場所：開始位置と同じ候補から、敵と60m以上・敵から見えない・直前の場所から30m以上離す
@@ -1285,18 +1286,41 @@ export class Game {
   }
 
   _checkWipe(voluntary = false) {
-    // 復活ありでは全滅終了・生存点を無効にする
+    // 復活ありでは全滅終了・生存点を無効にする（全チーム共通）
     if (this.ruleOptions.respawn) return;
-    const alive = [0, 0];
-    for (const a of this.actors) if (!a.dead) alive[a.team]++;
     if (this.phase !== 'playing') return;
-    if (alive[0] === 0 || alive[1] === 0) {
-      const survivor = alive[0] > 0 ? 0 : alive[1] > 0 ? 1 : -1;
-      // 自発的ベイルアウトは撃破点だけなし。生存点は最後まで残った側に入る（負けそうな時に逃げて2点を消せないように）
+    const n = this.teams.length;
+    const alive = new Array(n).fill(0);
+    for (const a of this.actors) if (!a.dead) alive[a.team]++;
+    const remain = [];
+    for (let t = 0; t < n; t++) if (alive[t] > 0) remain.push(t);
+    // 最後に1チームだけ残ったら終了し生存点+2。残りが2チーム以上なら試合は続ける
+    if (remain.length <= 1) {
+      const survivor = remain.length === 1 ? remain[0] : -1;
       const bonus = survivor >= 0 ? RULES.survivalBonus : 0;
-      if (bonus) this.score[survivor] += bonus;
+      if (bonus) { this.score[survivor] += bonus; this.survivalPoints[survivor] = (this.survivalPoints[survivor] || 0) + bonus; }
       this.endMatch(survivor >= 0 ? '全滅' : '相打ち', survivor, bonus);
     }
+    void voluntary;
+  }
+
+  // 自軍が全滅しても試合は続ける：観戦か「結果まで早送り」を選んでもらう
+  _maybeShowWipeChoice() {
+    if (this.phase !== 'playing' || this.ruleOptions.respawn) return;
+    const p = this.player;
+    if (!p || !p.dead || this.playerWiped || this.wipeMenuOpen) return;
+    if (this.actors.some(a => a.team === p.team && !a.dead)) return;
+    this.playerWiped = true;
+    this.wipeMenuOpen = true;
+    if (this.ui && this.ui.showWipeChoice) this.ui.showWipeChoice();
+  }
+
+  chooseWipe(mode) {
+    this.wipeMenuOpen = false;
+    this.fastForward = mode === 'fast';
+    if (this.ui && this.ui.hideWipeChoice) this.ui.hideWipeChoice();
+    if (this.fastForward && this.player) this.spectate = null;
+    return mode;
   }
 
   endMatch(reason, survivor = -1, bonus = 0) {
@@ -1304,13 +1328,30 @@ export class Game {
     this.phase = 'result';
     this.endSlowT = 1.1;
     audio.play('end');
-    const winner = this.score[0] > this.score[1] ? 0 : this.score[1] > this.score[0] ? 1 : -1;
+    const n = this.teams.length;
+    const killPoints = new Array(n).fill(0);
+    for (const a of this.actors) killPoints[a.team] += a.stats.kills;
+    const score = this.score.slice();
+    // 順位は合計得点で決める。同点なら同順位（1位・1位・3位…）
+    const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => score[b] - score[a]);
+    const ranks = new Array(n).fill(0);
+    for (let i = 0; i < n; i++) {
+      const t = order[i];
+      ranks[t] = (i > 0 && score[t] === score[order[i - 1]]) ? ranks[order[i - 1]] : i + 1;
+    }
+    const top = Math.max(...score);
+    const tops = order.filter(t => score[t] === top);
+    const winner = tops.length === 1 ? tops[0] : -1;
+    const ranking = this.teams.map((T, t) => ({
+      team: t, rank: ranks[t], name: T.name, short: T.short, color: T.color, key: T.key,
+      kills: killPoints[t], survival: this.survivalPoints[t] || 0, total: score[t],
+    })).sort((a, b) => a.rank - b.rank || b.total - a.total);
     this.result = {
-      reason, winner, survivor, bonus, score: [...this.score],
-      rows: this.actors.map(a => ({ name: a.name, team: a.team, kills: a.stats.kills, deaths: a.stats.deaths, dmg: Math.round(a.stats.dmg), alive: !a.dead, isPlayer: a.isPlayer })),
+      reason, winner, survivor, bonus, score, killPoints, survivalPoints: this.survivalPoints.slice(), ranks, ranking,
+      rows: this.actors.map(a => ({ name: a.name, team: a.team, teamName: this.teams[a.team].name, color: this.teams[a.team].color, kills: a.stats.kills, deaths: a.stats.deaths, dmg: Math.round(a.stats.dmg), alive: !a.dead, isPlayer: a.isPlayer })),
     };
     this.clearResultTimer();
-    this._say('match_end', { winner: winner >= 0 ? this.teams[winner].name + 'の勝利' : '引き分け' });
+    this._say('match_end', { winner: winner >= 0 ? this.teams[winner].name + 'の勝利' : '同点決着' });
     this._resultTimer = setTimeout(() => { this._resultTimer = 0; this.ui.showResult(this.result, this.teams); }, 1600);
   }
 
@@ -1815,6 +1856,20 @@ export class Game {
       this._updateSnow(dt);
       this._updateLights(dt);
       if (render) { this.renderer.shadowMap.needsUpdate = true; this.post.render(this.scene, this.camera, this.time); }
+      return;
+    }
+    // 全滅後の選択待ち：試合は止め、観戦カメラとHUDだけ動かす
+    if (this.wipeMenuOpen) {
+      this.renderFrame(dt, 1, render);
+      return;
+    }
+    // 結果まで早送り：1フレームで最大4秒ぶん進めて描画は省く
+    if (this.fastForward) {
+      const t0f = performance.now();
+      let stepsF = 0;
+      while (this.phase === 'playing' && stepsF < 240 && performance.now() - t0f < 12) { this.simulate(1 / 60); stepsF++; }
+      if (this.phase !== 'playing') this.fastForward = false;
+      this.renderFrame(dt, 1, false);
       return;
     }
     // 時間スケール（ヒットストップ・決着スロー）
