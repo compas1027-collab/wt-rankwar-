@@ -322,9 +322,12 @@ export class Game {
   _cityQcfg() {
     if (!this._crowd) return this.qcfg;
     const Q = this.qcfg;
-    if (!this._crowdQ || this._crowdQBase !== Q) {
-      this._crowdQBase = Q;
-      this._crowdQ = { ...Q, treeMidDist: 2.0, treeFarDist: 6, sectorNear: 34, sectorFar: 46 };
+    const fog = !!(this.stage && this.stage.env === 'fog');
+    if (!this._crowdQ || this._crowdQBase !== Q || this._crowdQFog !== fog) {
+      this._crowdQBase = Q; this._crowdQFog = fog;
+      // 霧雪はもともと霧が濃いので、混雑時は木と外周セクターをさらに手前で切り替える（遠いビルは霧にほぼ隠れる）
+      this._crowdQ = fog ? { ...Q, treeMidDist: 1.5, treeFarDist: 4.5, sectorNear: 24, sectorFar: 36 }
+                        : { ...Q, treeMidDist: 2.0, treeFarDist: 6, sectorNear: 34, sectorFar: 46 };
     }
     return this._crowdQ;
   }

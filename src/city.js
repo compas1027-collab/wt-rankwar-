@@ -1160,6 +1160,39 @@ class BoxBatch {
   }
 }
 
+// 街プロップをグリッド（既定4×4）に分割して持つバッチ。
+// 普段は視野に入った区画だけを描き（フラスタムカリング）、霧雪の混雑時は遠い区画をフェードアウトして三角形を抑える。
+class PropCellBatch {
+  constructor(n = 4, half = 150) {
+    this.n = n; this.half = half; this.size = (half * 2) / n;
+    this.cells = Array.from({ length: n * n }, () => new BoxBatch(true));
+  }
+  _cell(x, z) {
+    let i = Math.floor((x + this.half) / this.size), j = Math.floor((z + this.half) / this.size);
+    i = Math.max(0, Math.min(this.n - 1, i)); j = Math.max(0, Math.min(this.n - 1, j));
+    return j * this.n + i;
+  }
+  boxC(x0, y0, z0, x1, y1, z1, color, s = 0.5) {
+    if (x0 > x1) [x0, x1] = [x1, x0]; if (y0 > y1) [y0, y1] = [y1, y0]; if (z0 > z1) [z0, z1] = [z1, z0];
+    this.cells[this._cell((x0 + x1) * 0.5, (z0 + z1) * 0.5)].boxC(x0, y0, z0, x1, y1, z1, color, s);
+  }
+  box(x0, y0, z0, x1, y1, z1, s = 0.5) {
+    if (x0 > x1) [x0, x1] = [x1, x0]; if (y0 > y1) [y0, y1] = [y1, y0]; if (z0 > z1) [z0, z1] = [z1, z0];
+    this.cells[this._cell((x0 + x1) * 0.5, (z0 + z1) * 0.5)].box(x0, y0, z0, x1, y1, z1, s);
+  }
+  buildCells(scene, mat) {
+    const out = [];
+    for (let j = 0; j < this.n; j++) for (let i = 0; i < this.n; i++) {
+      const b = this.cells[j * this.n + i]; if (!b.pos.length) continue;
+      const m = new THREE.Mesh(b.build(), mat.clone());
+      m.castShadow = false; m.receiveShadow = true; scene.add(m);
+      const x0 = -this.half + i * this.size, z0 = -this.half + j * this.size;
+      out.push({ mesh: m, mat: m.material, x0, z0, x1: x0 + this.size, z1: z0 + this.size, op: 1, hidden: false });
+    }
+    return out;
+  }
+}
+
 // テクスチャ付き看板・シャッター用の結合クアッド（1ドローコール）
 class QuadBatch {
   constructor() { this.pos = []; this.nor = []; this.uv = []; this.idx = []; }
@@ -1327,7 +1360,8 @@ export class City {
 
     this.batch = new BoxBatch();
     this.roofBatch = new BoxBatch();
-    this.propBatch = new BoxBatch(true);     // 頂点カラー付きの街プロップ（1ドローコール）
+    this.propBatch = new PropCellBatch(4, 150);   // 頂点カラー付きの街プロップ（4×4グリッド分割：遠い区画のカリングと霧雪混雑時のフェード用）
+    this.loopBatch = new BoxBatch(true);     // 高架環状線・列車（遠景）：霧雪の混雑時に個別にフェードアウトできるよう別メッシュにする
     this.lightBatch = new BoxBatch();
     this.glowBatch = new BoxBatch(true);     // 信号・自販機等の小さな発光体（頂点カラー）
     this.signBatch = new QuadBatch();        // 店舗看板・シャッター（アトラスで1ドローコール）
@@ -1384,10 +1418,16 @@ export class City {
     const roofMat = this.roofMat = new THREE.MeshStandardMaterial({ map: roofTexture(), roughness: 0.9, metalness: 0.03, envMapIntensity: 0.4 });
     const roof = new THREE.Mesh(this.roofBatch.build(), roofMat);
     roof.castShadow = false; roof.receiveShadow = true; s.add(roof);
-    // 街プロップ（信号機・ガードレール・自販機・屋上手すり等）を結合描画
+    // 街プロップ（信号機・ガードレール・自販機・屋上手すり等）を区画ごとに結合描画。影は落とさない
     const propMat = this.propMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.28, envMapIntensity: 0.7 });
-    const props = new THREE.Mesh(this.propBatch.build(), propMat);
-    props.castShadow = false; props.receiveShadow = true; s.add(props);   // 結合プロップ(約9万三角形)は影を落とさない（影は影プロキシと小物・キャラに限定）
+    this.propCells = this.propBatch.buildCells(s, propMat);
+    // 高架環状線（遠景）は別メッシュ・別マテリアル。霧雪の混雑時だけ透明度でフェードアウトさせて三角形を抑える
+    if (this.loopBatch.pos.length) {
+      const loopMat = this.loopMat = propMat.clone();
+      const loop = new THREE.Mesh(this.loopBatch.build(), loopMat);
+      loop.castShadow = false; loop.receiveShadow = true; loop.visible = true; s.add(loop);
+      this.loopMesh = loop; this._loopOp = 1;
+    }
     const glowMat = this.glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
     const glows = new THREE.Mesh(this.glowBatch.build(), glowMat);
     s.add(glows);
@@ -2187,6 +2227,59 @@ export class City {
     }
   }
 
+  // 霧雪の混雑時だけ、遠い区画の街プロップ（ガードレール・自販機・屋上手すり等）を透明度でフェードアウトする。
+  // 霧(0.021)では約60mで8割近く霞むため、境界を跨ぐときは0.25秒かけて消す（急に消えない）。
+  _updatePropCells(dt, camPos) {
+    const cells = this.propCells; if (!cells) return;
+    const env = this.envLook || this.env;
+    const fogCrowd = env === 'fog' && this._crowd && camPos;
+    for (const c of cells) {
+      let hide = false;
+      if (fogCrowd) {
+        const dx = camPos.x < c.x0 ? c.x0 - camPos.x : camPos.x > c.x1 ? camPos.x - c.x1 : 0;
+        const dz = camPos.z < c.z0 ? c.z0 - camPos.z : camPos.z > c.z1 ? camPos.z - c.z1 : 0;
+        const d = Math.hypot(dx, dz);
+        hide = c.hidden ? d > 48 : d > 58;   // 境界でちらつかないよう戻す側は近く
+        c.hidden = hide;
+      } else c.hidden = false;
+      const target = hide ? 0 : 1;
+      if (c.op !== target) {
+        const step = (dt || 0) / 0.25;
+        c.op = target > c.op ? Math.min(target, c.op + step) : Math.max(target, c.op - step);
+        if (c.op <= 0.001) c.mesh.visible = false;
+        else {
+          c.mesh.visible = true;
+          const m = c.mat;
+          if (c.op >= 0.999) { m.opacity = 1; if (m.transparent) { m.transparent = false; m.needsUpdate = true; } }
+          else { if (!m.transparent) { m.transparent = true; m.needsUpdate = true; } m.opacity = c.op; }
+        }
+      } else if (target === 0 && c.mesh.visible) c.mesh.visible = false;
+      else if (target === 1 && c.op >= 1 && !c.mesh.visible) c.mesh.visible = true;
+    }
+  }
+
+  // 霧雪の混雑時だけ、遠くの高架環状線（外周R=176m）を透明度でふわっと消して三角形を抑える。
+  // 霧が濃く、街の端から見ても数割〜霞んで見える距離なので、0.35秒かけてフェードする（急に消えない）。
+  _updateLoopFade(dt) {
+    const mesh = this.loopMesh; if (!mesh) return;
+    const env = this.envLook || this.env;
+    const target = (env === 'fog' && this._crowd) ? 0 : 1;
+    let op = this._loopOp;
+    if (op === undefined) op = this._loopOp = 1;
+    if (op !== target) {
+      const step = (dt || 0) / 0.35;
+      op = this._loopOp = target > op ? Math.min(target, op + step) : Math.max(target, op - step);
+      const m = this.loopMat || mesh.material;
+      if (op <= 0.001) { mesh.visible = false; }
+      else {
+        mesh.visible = true;
+        if (op >= 0.999) { m.opacity = 1; if (m.transparent) { m.transparent = false; m.needsUpdate = true; } }
+        else { if (!m.transparent) { m.transparent = true; m.needsUpdate = true; } m.opacity = op; }
+      }
+    } else if (target === 0 && mesh.visible) { mesh.visible = false; }
+    else if (target === 1 && op >= 1 && !mesh.visible) { mesh.visible = true; }
+  }
+
   // 外周セクターの距離LOD（カメラからセクターAABBまでの距離で不透明度をフェードし、遠い区画の小物・室内を描画しない）
   _updateSectors(camPos, q) {
     if (!this.sectors || !camPos) return;
@@ -2506,6 +2599,8 @@ export class City {
   setEnvLook(env) {
     this.envLook = env;
     const night = env === 'night', dusk = env === 'dusk', fog = env === 'fog';
+    // 霧雪：遠景リング（142m以遠）は霧にほぼ完全に溶けるため省略して軽くする（昼・夜・夕方は表示）
+    if (this.skylineMeshes) for (const m of this.skylineMeshes) m.visible = !fog;
     this._applyTreeEnvTint();
     // オフィス窓：夜は室内灯（窓の一部）が暖色で灯る。夕方・霧はほんのり
     const ei = night ? 0.7 : dusk ? 0.26 : fog ? 0.18 : 0.0;
@@ -3732,6 +3827,8 @@ export class City {
     // 頂上の赤い航空障害灯（夜も光る）
     const beacon = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.7, 1.7), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.32, 0.22), toneMapped: false }));
     beacon.position.set(tx, 232, tz); this.scene.add(beacon);
+    // 遠景リング（142m以遠）は霧雪だと99%以上霧に溶けて見えないので、霧のときは描画を省く
+    this.skylineMeshes = [meshA, meshB, meshRoof, meshAnt, meshC, meshT, beacon];
     // 外周の見えない壁
     const E = this.worldHalf;
     this._addCollider(-E - 2, 0, -E - 2, E + 2, 60, -E, null, 'bound');
@@ -3783,7 +3880,7 @@ export class City {
     const R = cityWide ? 176 : 126, deckY = 9.4, deckH = 1.1, W = 3.4;
     const conc = new THREE.Color(0.66, 0.70, 0.77), concD = new THREE.Color(0.46, 0.50, 0.58);
     const sideCol = new THREE.Color(0.10, 0.42, 0.88), railD = new THREE.Color(0.16, 0.18, 0.22);
-    const pb = this.propBatch;
+    const pb = this.loopBatch;
     const addB = (x0, y0, z0, x1, y1, z1, col) => { if (x0 > x1) [x0, x1] = [x1, x0]; if (y0 > y1) [y0, y1] = [y1, y0]; if (z0 > z1) [z0, z1] = [z1, z0]; pb.boxC(x0, y0, z0, x1, y1, z1, col, 0.5); };
     for (const alongX of [true, false]) {
       for (const c of [-R, R]) {
@@ -4507,6 +4604,8 @@ export class City {
     if (this._ovRefresh > 0 && this.overlayTex) { this._ovRefresh--; this.overlayTex.needsUpdate = true; }
     this._updateTrees(dt, camPos, q);
     this._updateSectors(camPos, q);
+    this._updateLoopFade(dt);
+    this._updatePropCells(dt, camPos);
     if (this.waterNormal) {   // 水面の波をゆっくり流す
       this.waterNormal.offset.x += dt * 0.014; this.waterNormal.offset.y += dt * 0.021;
       if (this.waterTex) { this.waterTex.offset.x += dt * 0.004; }
