@@ -1233,11 +1233,11 @@ export class Game {
       if (focus && this.player && this.player.dead) this.camYaw += dt * 0.15;
     }
     if (!focus) return;
-    const yaw = this.camYaw, pitch = this.camPitch;
     const shakeMul = S.cameraShake === undefined ? 1 : S.cameraShake;
 
     // ---- FPS（一人称）：目の位置にカメラを置き、自分モデルは見せない ----
     if (fpsMode) {
+      const yaw = this.camYaw, pitch = this.camPitch;
       const eyeY = focus.crouch ? 1.08 : 1.62;
       cam.position.set(focus.pos.x, focus.pos.y + eyeY, focus.pos.z);
       if (this.camKick > 0.0001) {
@@ -1261,6 +1261,30 @@ export class Game {
       return;
     }
 
+    // 観戦中：後ろが壁で味方の頭にめり込む向きなら、一番開けている向きへ回す
+    const spectating = focus !== this.player;
+    if (spectating) {
+      // 実際のカメラと同じ肩越しの位置から、後ろにどれだけ空きがあるか
+      const clear = (y) => {
+        const o = _v2.set(focus.pos.x, focus.pos.y + 1.58, focus.pos.z), r = _back.set(Math.cos(y), 0, -Math.sin(y));
+        const hr = this.city.raycast(o, r, 0.87);
+        o.addScaledVector(r, hr ? Math.max(0, hr.t - 0.25) : 0.62);
+        const cp = Math.cos(this.camPitch);
+        const hh = this.city.raycast(o, _v3.set(Math.sin(y) * cp, -Math.sin(this.camPitch), Math.cos(y) * cp), this.camDist + 0.3);
+        return hh ? hh.t : this.camDist + 0.3;
+      };
+      if (this._specOf !== focus) this.camPitch = -0.12;
+      if (this._specOf !== focus || clear(this.camYaw) < 2.0) {
+        let by = this.camYaw, bd = clear(by);
+        if (bd < 2.0) {
+          for (let k = 1; k < 16; k++) { const y = this.camYaw + k * Math.PI / 8, d = clear(y); if (d > bd + 0.2) { bd = d; by = y; } }
+          this.camYaw = by;
+        }
+        if (this._specOf !== focus) { this._specOf = focus; this.camDistCur = undefined; }
+      }
+    } else this._specOf = null;
+    const yaw = this.camYaw, pitch = this.camPitch;
+
     const head = _v.set(focus.pos.x, focus.pos.y + 1.58, focus.pos.z);
     const right = _v2.set(Math.cos(yaw), 0, -Math.sin(yaw));
     let sh = 0.62;
@@ -1269,8 +1293,8 @@ export class Game {
     const pivot = _pivot.copy(head).addScaledVector(right, sh);
     const fwd = _v3.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
     const back = _back.copy(fwd).negate();
-    const ads = this.player && this.player.ads;
-    const wantDist = this.player && this.player.crouch ? this.camDist * 0.82 : ads ? this.camDist * 0.72 : this.camDist;
+    const ads = !spectating && this.player && this.player.ads;
+    const wantDist = !spectating && this.player && this.player.crouch ? this.camDist * 0.82 : ads ? this.camDist * 0.72 : this.camDist;
     let dist = wantDist;
     const h = this.city.raycast(pivot, back, dist + 0.3);
     if (h) dist = Math.max(0.35, h.t - 0.3);
@@ -1340,7 +1364,9 @@ export class Game {
       if (a.dead) continue;
       const d = a.pos.distanceTo(cam);
       const hideSelf = a === p && (fpsSelf || this.camDistCur <= 0.75);
-      a.model.visible = d < 200 && !hideSelf;
+      // 観戦中にカメラが近すぎる味方は隠す（頭の中が映るのを防ぐ）
+      const hideSpec = p && p.dead && a === this.spectate && this.camDistCur <= 0.9;
+      a.model.visible = d < 200 && !hideSelf && !hideSpec;
       if (a.model.visible && !a.isPlayer) {
         const Q = this.qcfg;
         const farD = Q.actorFarDist || Q.lodFar;

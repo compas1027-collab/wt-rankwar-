@@ -390,3 +390,22 @@ body.touch #killfeed .kf:nth-child(n+2) { display: none; }
   /* 中央の大きな文字（「撃破」等）も右のVIEWボタンに重ならない位置へ寄せる */
   #bigMsg { left: 43%; }
 }
+
+/* ---------- 低い横画面（iPhoneのブラウザでバーが出ている時など） ---------- */
+@media (max-height: 365px) and (orientation: landscape) {
+  body.touch { --btn-scale: 1; }   /* 低い画面ではボタン拡大を無効にして重なりを防ぐ */
+  body.touch #teamList { top: calc(4px + var(--st)); gap: 1px; }
+  body.touch .tl { font-size: 8.5px; line-height: 1.28; padding: 0 5px 1px; }
+  body.touch #cmdPad { top: calc(112px + var(--st)); bottom: auto; left: calc(8px + var(--sl)); transform-origin: left top; }
+  body.touch #cmdState { display: none; }
+  body.touch .cbtn { height: 28px; }
+  body.touch #bDash { top: calc(146px + var(--st)); bottom: auto; width: 50px; height: 50px; }
+  body.touch #minimap { width: 92px; height: 92px; }
+  body.touch #topBtns, body.touch #fps { right: calc(110px + var(--sr)); }
+  body.touch #bReload { top: calc(48px + var(--st)); right: calc(154px + var(--sr)); width: 44px; height: 44px; }
+  body.touch #killfeed { top: calc(144px + var(--st)); bottom: auto; right: auto; left: calc(156px + var(--sl)); align-items: flex-start; }
+}
+/* 少し低い横画面（844x390など）：「指示：なし」がチーム一覧の最下段に重なるのを防ぐ */
+@media (max-height: 400px) and (orientation: landscape) {
+  body.touch #cmdState { display: none; }
+}
