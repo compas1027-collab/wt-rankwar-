@@ -1059,7 +1059,8 @@ class InstPool {
   add(m, color, stage = 0) {
     let s = Math.min(stage, this.meshes.length - 1);
     while (s >= 0 && !this.free[s].length) s--;
-    if (s < 0) return null;
+    // 上限を超えたら描画せずに捨てるのではなく枠を広げる（捨てると「見えないのに当たる壁」になる）
+    if (s < 0) { s = 0; this._grow(0); }
     const idx = this.free[s].pop();
     const mesh = this.meshes[s];
     mesh.setMatrixAt(idx, m); if (color) mesh.setColorAt(idx, color);
@@ -1067,6 +1068,20 @@ class InstPool {
     this.slotH[s][idx] = h; this.used[s].add(idx);
     this.dirty.add(s);
     return h;
+  }
+  _grow(s) {
+    const mesh = this.meshes[s], old = this.caps[s], cap = Math.ceil(old * 1.5) + 16;
+    this.caps = this.caps.slice(); this.caps[s] = cap;
+    const im = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16);
+    im.array.set(mesh.instanceMatrix.array); im.setUsage(THREE.DynamicDrawUsage);
+    const ic = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
+    ic.array.set(mesh.instanceColor.array);
+    mesh.dispose();   // 古いGPUバッファを捨てる
+    mesh.instanceMatrix = im; mesh.instanceColor = ic;
+    for (let k = old; k < cap; k++) mesh.setMatrixAt(k, ZERO_M);
+    for (let k = cap - 1; k >= old; k--) this.free[s].push(k);
+    while (this.slotH[s].length < cap) this.slotH[s].push(null);
+    this.dirty.add(s);
   }
   remove(h) {
     if (!h || h.idx < 0) return;

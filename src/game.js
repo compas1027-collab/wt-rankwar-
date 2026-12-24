@@ -2427,7 +2427,7 @@ export class Game {
     void dt;
   }
 
-  // モバイル：fps が 45 を下回る状態が何秒も続いたら、実効 pixelRatio 上限を 2 → 1.5 → 1.25 へ下げる。
+  // モバイル：fps が 53 を下回る状態が何秒も続いたら、実効 pixelRatio 上限を 2 → 1.5 → 1.25 へ下げる。
   // 0.5秒ごとの fps を 8 区間（4秒）平均し、一時的なスパイク1回では下げない。
   // iPhone低電力モード等の30fps固定端末では解像度を下げてもfpsが伸びない（30fpsで頭打ちのため）。
   // そこで段を下げたあと一定区間（クールダウン6秒のあと8区間）測り直し、
@@ -2444,7 +2444,7 @@ export class Game {
     const avg = sum / H.length;
     if (this._prTest) {
       // 段下げ後の再計測：fps が伸びていれば維持、伸びなければ元の段へ戻して試合中はロック
-      const improved = avg >= this._prTest.lowAvg * 1.15 || avg >= 45;
+      const improved = avg >= this._prTest.lowAvg * 1.1 || avg >= 55;
       if (improved) { this._prTest = null; H.length = 0; }
       else {
         this._prStep = this._prTest.fromStep; this._prTest = null;
@@ -2454,7 +2454,7 @@ export class Game {
       }
       return;
     }
-    if (avg < 45 && avg > 5 && this._prStep < MOBILE_PR_STEPS.length - 1) {
+    if (avg < 53 && avg > 5 && this._prStep < MOBILE_PR_STEPS.length - 1) {
       const fromStep = this._prStep;
       this._prStep++;
       H.length = 0; this._prCool = 6;

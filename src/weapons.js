@@ -173,6 +173,12 @@ export class WeaponSystem {
       const f = a.aimForward(_v3);
       return out.copy(cam.position).addScaledVector(f, 0.35);
     }
+    // 画面に出ていない隊員は姿勢の更新が省かれ、武器の表示位置が古いまま残る。早送り中も同じ。
+    // その位置から撃つと弾が別の場所から出て当たらないので、いまの立ち位置から計算する
+    if (!a.isPlayer && !a.model.visible || this.game.fastForward) {
+      const f = a.aimForward(_v3);
+      return out.set(a.pos.x + f.x * 0.75, a.pos.y + (a.crouch ? 0.95 : 1.3), a.pos.z + f.z * 0.75);
+    }
     // 実際の武器位置から出す（見た目とトレーサーのズレを防ぐ）
     a.J.weapon.getWorldPosition(out);
     const f = a.aimForward(_v3);
