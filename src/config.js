@@ -259,7 +259,7 @@ export const PRESETS = {
       { name: '紫藤 環', role: '攻撃手', main: 'scorpion', sub: 'viper', opt: 'chameleon', look: { skin: 0xeec9ab, hair: 0x6a3a86, hairStyle: 2, height: 0.97, build: 0.93, gender: 'f' } },
       { name: '夜見 蒼', role: '銃手', main: 'lightning', sub: 'raygust', opt: 'escudo', look: { skin: 0xe2b795, hair: 0x34557a, hairStyle: 0, height: 1.03, build: 1.04, gender: 'm' } },
       // 4人目（オリジナル）：爆破・重火力の爆破手
-      { name: '久遠 灯', role: '爆破手', main: 'meteora', sub: 'kogetsu', opt: 'grasshopper', look: { skin: 0xf1d0b4, hair: 0x1d1b26, hairStyle: 2, height: 0.97, build: 0.95, gender: 'f' } },
+      { name: '久遠 灯', role: '爆破手', main: 'kogetsu', sub: 'meteora', opt: 'grasshopper', look: { skin: 0xf1d0b4, hair: 0x1d1b26, hairStyle: 2, height: 0.97, build: 0.95, gender: 'f' } },
     ],
   },
   // 近接・旋空弧月＋狙撃軸。接敵したら一気に詰めてくる
@@ -270,7 +270,7 @@ export const PRESETS = {
       { name: '隠岐 孝二', role: '狙撃手', main: 'eaglet', sub: 'lightning', opt: 'bagworm', look: { skin: 0xe7c4a3, hair: 0x2e7358, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
       { name: '水上 敏志', role: '射手', main: 'asteroid', sub: 'hound', opt: 'escudo', look: { skin: 0xe9c6a9, hair: 0xc8a869, hairStyle: 2, height: 0.98, build: 0.94, gender: 'm' } },
       // 4人目（オリジナル）：曲射＋炸裂の迫撃手
-      { name: '鷹宮 颯', role: '迫撃手', main: 'tomahawk', sub: 'kogetsu', opt: 'spider', look: { skin: 0xdcae87, hair: 0x6b4a2c, hairStyle: 0, height: 1.01, build: 1.02, gender: 'm' } },
+      { name: '鷹宮 颯', role: '迫撃手', main: 'raygust', sub: 'tomahawk', opt: 'spider', look: { skin: 0xdcae87, hair: 0x6b4a2c, hairStyle: 0, height: 1.01, build: 1.02, gender: 'm' } },
     ],
   },
   // 機動力・新トリガー軸。テレポーターに加え、千佳のアイビスが遠距離から撃ち抜く
@@ -281,7 +281,7 @@ export const PRESETS = {
       { name: '三雲 修', role: '射手（戦術）', main: 'asteroid', sub: 'tomahawk', opt: 'spider', look: { skin: 0xe8c3a2, hair: 0x3d4c66, hairStyle: 1, height: 1.0, build: 0.98, gender: 'm' } },
       { name: '雨取 千佳', role: '狙撃手', main: 'ibis', sub: 'meteora', opt: 'bagworm', look: { skin: 0xf6dcc4, hair: 0x8a4e2e, hairStyle: 2, height: 0.94, build: 0.9, gender: 'f' } },
       // 4人目（オリジナル）：盾剣で前線を支える重装手
-      { name: '小鳥遊 蓮', role: '重装手', main: 'raygust', sub: 'hound', opt: 'grasshopper', look: { skin: 0xf3d5b8, hair: 0x4a3c5a, hairStyle: 1, height: 1.0, build: 1.08, gender: 'f' } },
+      { name: '小鳥遊 蓮', role: '重装手', main: 'hound', sub: 'raygust', opt: 'grasshopper', look: { skin: 0xf3d5b8, hair: 0x4a3c5a, hairStyle: 1, height: 1.0, build: 1.08, gender: 'f' } },
     ],
   },
 };

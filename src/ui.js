@@ -538,7 +538,9 @@ export class UI {
   }
 
   _setAuto4() {
-    this.setup.teams = PRESET_ORDER.map((k, i) => {
+    // 自分が選んでいる部隊はそのまま自軍に置く
+    const mine = PRESETS[this.setup.teams[0].key] ? this.setup.teams[0].key : PRESET_ORDER[0];
+    this.setup.teams = [mine, ...PRESET_ORDER.filter(k => k !== mine)].map((k, i) => {
       const T = clonePreset(k); T.count = MAX_MEMBERS; T.custom = false; T.color = TEAM_COLORS[i]; return T;
     });
     this.buildFormation(false);
@@ -561,8 +563,7 @@ export class UI {
       const sel = document.createElement('select'); sel.className = 'preset-sel';
       const usedByOther = new Set(teams.filter((_, i) => i !== ti).map(T => T.key));
       for (const k of PRESET_ORDER) {
-        const o = new Option(PRESETS[k].name, k);
-        if (usedByOther.has(k)) o.disabled = true;
+        const o = new Option(PRESETS[k].name + (usedByOther.has(k) ? '（入れ替え）' : ''), k);
         sel.add(o);
       }
       if (team.custom) sel.add(new Option('カスタム', 'custom'));
@@ -570,6 +571,15 @@ export class UI {
       sel.addEventListener('change', () => {
         audio.play('ui');
         if (sel.value === 'custom') { team.custom = true; return; }
+        // 他のチームが使っている部隊を選んだら、その部隊と入れ替える（4チーム戦でも自分の部隊を選べるように。人数は席ごとに維持）
+        const j = teams.findIndex((T, i) => i !== ti && T.key === sel.value);
+        if (j >= 0) {
+          const other = teams[j], c0 = team.count, c1 = other.count;
+          teams[ti] = other; teams[j] = team; other.count = c0; team.count = c1;
+          other.color = TEAM_COLORS[ti]; team.color = TEAM_COLORS[j];
+          this.buildFormation();
+          return;
+        }
         const np = clonePreset(sel.value); np.count = team.count; np.color = TEAM_COLORS[ti]; np.custom = false;
         teams[ti] = np;
         this.buildFormation();

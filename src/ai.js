@@ -76,7 +76,7 @@ export class AIController {
         for (const m of mates) {
           if (m.target === e && m.targetVisible) { score -= 20 * coord; break; }
         }
-        if (coord > 0.7 && e.isPlayer) score -= 10 * coord;
+        if (coord > 0.7 && e.isPlayer && this.game.teams.length <= 2) score -= 10 * coord;   // 3チーム以上では人だけを狙わない
       }
       // 連携：弱った敵を優先して仕留める（coordMul が高いほど徹底）
       const ehr = e.hp / BODY.hp;

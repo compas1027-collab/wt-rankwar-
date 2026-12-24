@@ -303,7 +303,7 @@ export class Game {
     let near = 0;
     const r2 = 22 * 22;
     for (const a of this.actors) if (!a.dead && a.pos.distanceToSquared(cam) < r2) near++;
-    const want = near >= 4;
+    const want = this._crowd ? near >= 3 : near >= 4;   // 境目で木や影がちらつかないよう、戻す側は1人ぶん余裕を持たせる
     if (want !== this._crowd) this._applyCrowdState(want);
   }
   _applyCrowdState(on) {
@@ -826,7 +826,8 @@ export class Game {
   // 1チームぶん（size人）の候補を、距離で絞られたプールから選ぶ。
   // 自チーム同士は水平45m以上・3Dで130m以内。狙撃手は高い場所の先頭（屋上優先→上の階）に割り当てる。
   // 4人など人数が多い時も見つけられるよう、判定済み候補をランダム順でたどるバックトラック（上限付き）で探す。
-  _pickTeamNodesFromPools(road, elev, size, sniperIdx, k) {
+  // hidden(c)：相手チームから見えないかの判定（重いので、実際に置いてみる候補だけに使う）
+  _pickTeamNodesFromPools(road, elev, size, sniperIdx, k, hidden = null) {
     const R = SPAWN_RULES;
     // 座標はあとで小数点2桁に丸めるので、境界ぴったりを避ける余白を取る
     const okWith = (c, arr) => {
@@ -848,7 +849,7 @@ export class Game {
       while (guard++ < 60 && !got) {
         const pf = (roof.length && (Math.random() < 0.65 || !up.length)) ? roof : (up.length ? up : elev);
         const c = pf[(Math.random() * pf.length) | 0];
-        if (okWith(c, chosen)) got = c;
+        if (okWith(c, chosen) && (!hidden || hidden(c))) got = c;
       }
       if (!got) return null;
       sniperNode = got; chosen.push(got);
@@ -873,6 +874,7 @@ export class Game {
       shuffleInPlace(cands);
       for (let n = 0; n < cands.length; n++) {
         const c = cands[n];
+        if (hidden && !hidden(c)) continue;
         chosen.push(c);
         const ok = needRoad ? dfs(rLeft - 1, eLeft) : dfs(rLeft, eLeft - 1);
         if (ok) return true;
@@ -905,7 +907,9 @@ export class Game {
     if (list.length < total) return null;
     const zones = this._buildSpawnZones(layout, list);
     const teamZones = this._teamZonesFor(layout, nT);
-    const teamPools = teamZones.map(z => zones.pools[z]);
+    // 市街地の2チーム戦は区域で分けず、従来どおり「一番近い敵が70〜130m」になる場所を街全体から選ぶ（向かい合う区域だと遠すぎて接敵が遅い）
+    const duel = layout !== 'river' && nT === 2;
+    const teamPools = duel ? [list, list] : teamZones.map(z => zones.pools[z]);
     if (teamPools.some(p => !p.length)) return null;
     const snipers = teams.map((T, t) => { const s = this._spawnSniperOf(T); return s >= 0 && s < sizes[t] ? s : -1; });
     const kElevs = sizes.map((sz, t) => {
@@ -922,6 +926,14 @@ export class Game {
 
     // 1回分の抽選。まず全チームの候補を距離だけで絞って選び、視線判定は選んだ人同士の組だけに行う。
     // cap: これ以上見える組が増えたら途中で打ち切る（河川敷でより良い組を探すとき用）
+    // 市街地は街が変わらないので、2地点の見通しは一度調べたら覚えておく
+    const los = this._spawnLos && this._spawnLos.list === list ? this._spawnLos.map : (this._spawnLos = { list, map: new Map() }).map;
+    const hiddenPair = (a, b) => {
+      const key = a.id < b.id ? a.id * 131072 + b.id : b.id * 131072 + a.id;
+      let v = los.get(key);
+      if (v === undefined) { v = this._spawnNoSight(a, b); los.set(key, v); }
+      return v;
+    };
     const makeAttempt = (minDist, strictLOS, cap) => {
       const sel = new Array(nT); const flat = [];
       const order = Array.from({ length: nT }, (_, i) => i);
@@ -932,23 +944,27 @@ export class Game {
         const size = sizes[t], k = kElevs[t];
         const road = [], elev = [];
         for (const c of teamPools[t]) {
-          let ok = true;
+          let ok = true, near = 1e9;
           for (let f = 0; f < flat.length; f++) {
             const o = flat[f];
-            if (_spDXZ(c, o) < dMin || _spD3(c, o) < dMin) { ok = false; break; }
+            const d3 = _spD3(c, o); near = Math.min(near, d3);
+            if (_spDXZ(c, o) < dMin || d3 < dMin) { ok = false; break; }
           }
-          if (!ok) continue;
+          if (!ok || (duel && flat.length && near > R.enemyMaxDist - 0.05)) continue;
           if (layout === 'river' || c.cat === 'road') road.push(c); else elev.push(c);
         }
         if (road.length < size - k || elev.length < k) return null;
-        const arr = this._pickTeamNodesFromPools(road, elev, size, snipers[t], k);
+        // 1人置くごとに、すでに置いた相手から見えないかを確かめる（全員選んでからまとめて調べると16人ではまず通らない）
+        const hidden = strictLOS && flat.length ? (c) => flat.every(o => hiddenPair(c, o)) : null;
+        const arr = this._pickTeamNodesFromPools(road, elev, size, snipers[t], k, hidden);
         if (!arr) return null;
+        if (duel && flat.length && !flat.every(o => arr.some(c => _spD3(c, o) <= R.enemyMaxDist + (size >= 4 ? 40 : 0)))) return null;   // 相手側から見ても遠すぎない（4人は170mまで）
         sel[t] = arr; for (const c of arr) flat.push(c);
       }
       let visiblePairs = 0;
       for (let a = 0; a < nT; a++) for (let b = a + 1; b < nT; b++) {
         for (const p of sel[a]) for (const q of sel[b]) {
-          if (!this._spawnNoSight(p, q)) {
+          if (!hiddenPair(p, q)) {
             if (strictLOS) return null;
             visiblePairs++;
             if (cap !== undefined && cap !== Infinity && visiblePairs >= cap) return null;
@@ -981,8 +997,9 @@ export class Game {
     } else {
       res = runPhase(R.enemyMinDist, true, 400, Math.min(deadline, t0 + 29));
       if (!res) { relaxed = 1; res = runPhase(R.enemyRelaxMinDist, true, 260, Math.min(deadline, t0 + 42)); }
-      if (!res) { relaxed = 2; res = runPhase(R.enemyRelaxMinDist, false, 80, deadline + 3); }
     }
+    // 遅い端末で時間切れになっても、固まった固定位置には戻さず、距離だけは守って散らす（視線の計算をしないので軽い）
+    if (!res) { relaxed = 2; for (let a = 0; a < 60 && !res; a++) { attempts++; const r = makeAttempt(R.enemyRelaxMinDist, false, 1e9); if (r) res = r; } }
     if (!res) return null;
     const members = [];
     for (let t = 0; t < nT; t++) for (let i = 0; i < sizes[t]; i++) members.push(this._spawnMember(res.sel[t][i], t, i));
@@ -993,7 +1010,7 @@ export class Game {
     const ms = +(performance.now() - t0).toFixed(2);
     return {
       flow: layout === 'river' ? 'river' : 'city', attempts: res.attempts || attempts, relaxed,
-      visiblePairs: layout === 'river' ? res.visiblePairs : 0, minCross: +minCross.toFixed(1), ms,
+      visiblePairs: res.visiblePairs, minCross: +minCross.toFixed(1), ms,
       zones: teamZones, kElev: kElevs, members,
       spawn: teams.map((_, t) => members.filter(m => m.team === t).map(m => [m.x, m.z])),
     };
@@ -2089,7 +2106,7 @@ export class Game {
     if (this.fastForward) {
       const t0f = performance.now();
       let stepsF = 0;
-      while (this.phase === 'playing' && stepsF < 240 && performance.now() - t0f < 12) { this.simulate(1 / 60); stepsF++; }
+      while (this.phase === 'playing' && stepsF < 240 && performance.now() - t0f < 12) { this.time += 1 / 60; this.simulate(1 / 60); stepsF++; }   // 時計も進める（武器の持ち替えなど時刻で動くAIが止まらないように）
       if (this.phase !== 'playing') this.fastForward = false;
       this.renderFrame(dt, 1, false);
       return;
