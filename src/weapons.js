@@ -171,18 +171,30 @@ export class WeaponSystem {
     if (a.isPlayer && this.game.viewMode === 'fps' && !this.game.freeCam) {
       const cam = this.game.camera;
       const f = a.aimForward(_v3);
-      return out.copy(cam.position).addScaledVector(f, 0.35);
-    }
-    // 画面に出ていない隊員は姿勢の更新が省かれ、武器の表示位置が古いまま残る。早送り中も同じ。
-    // その位置から撃つと弾が別の場所から出て当たらないので、いまの立ち位置から計算する
-    if (!a.isPlayer && !a.model.visible || this.game.fastForward) {
+      out.copy(cam.position).addScaledVector(f, 0.35);
+    } else if (!a.isPlayer && !a.model.visible || this.game.fastForward) {
+      // 画面に出ていない隊員は姿勢の更新が省かれ、武器の表示位置が古いまま残る。早送り中も同じ。
+      // その位置から撃つと弾が別の場所から出て当たらないので、いまの立ち位置から計算する
       const f = a.aimForward(_v3);
-      return out.set(a.pos.x + f.x * 0.75, a.pos.y + (a.crouch ? 0.95 : 1.3), a.pos.z + f.z * 0.75);
+      out.set(a.pos.x + f.x * 0.75, a.pos.y + (a.crouch ? 0.95 : 1.3), a.pos.z + f.z * 0.75);
+    } else {
+      // 実際の武器位置から出す（見た目とトレーサーのズレを防ぐ）
+      a.J.weapon.getWorldPosition(out);
+      const f = a.aimForward(_v3);
+      out.set(out.x + f.x * 0.55, out.y + 0.02, out.z + f.z * 0.55);
     }
-    // 実際の武器位置から出す（見た目とトレーサーのズレを防ぐ）
-    a.J.weapon.getWorldPosition(out);
-    const f = a.aimForward(_v3);
-    return out.set(out.x + f.x * 0.55, out.y + 0.02, out.z + f.z * 0.55);
+    // 壁際の貫通対策：胸（しゃがみ中は低く）からマズルまでの間にコライダーがあれば、
+    // 遮蔽物の手前（h.t - 0.05）へクランプして、壁越しに弾が発生するのを防ぐ
+    const hs = (a.human && a.human.heightScale) || 1;
+    _v1.set(a.pos.x, a.pos.y + (a.crouch ? 0.95 : 1.3) * hs, a.pos.z);
+    _v2.subVectors(out, _v1);
+    const md = _v2.length();
+    if (md > 0.05) {
+      _v2.divideScalar(md);
+      const h = this.city.raycast(_v1, _v2, md);
+      if (h) out.copy(_v1).addScaledVector(_v2, Math.max(0, h.t - 0.05));
+    }
+    return out;
   }
 
   startReload(a) {
@@ -309,14 +321,17 @@ export class WeaponSystem {
 
   // 1体との交差距離（なければ null）
   _rayOne(o, d, maxT, a, rad) {
-    const px = a.pos.x, pz = a.pos.z, y0 = a.pos.y + 0.1, y1 = a.pos.y + 1.8;
+    // しゃがみ・身長差を見た目に合わせる（しゃがみ中の頭は約1.4m、立ちは1.8m×身長倍率）
+    const hs = (a.human && a.human.heightScale) || 1;
+    const px = a.pos.x, pz = a.pos.z, y0 = a.pos.y + 0.1, y1 = a.pos.y + (a.crouch ? 1.45 : 1.8) * hs;
     const wx = o.x - px, wz = o.z - pz;
     const dd = d.x * d.x + d.z * d.z;
     let res = null;
     const test = (t) => {
       t = Math.max(0, Math.min(maxT, t));
       const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
-      const cy = Math.max(y0, Math.min(y1, y));
+      if (y > y1) return; // 頭上は空振り（y1 が実際の頭の上端。球面の膨らみで上に伸ばさない）
+      const cy = Math.max(y0, y);
       const dist2 = (x - px) ** 2 + (y - cy) ** 2 + (z - pz) ** 2;
       if (dist2 < rad * rad) {
         const th = Math.max(0, t - Math.sqrt(Math.max(0, rad * rad - dist2)));
@@ -364,7 +379,16 @@ export class WeaponSystem {
     let pierced = 0, endT = w.range;
     for (const h of hits) {
       if (h.ground || (h.col && h.col.kind === 'bound')) { endT = h.t; break; }
-      if (!h.tile) continue; // 床スラブ・階段は貫通
+      if (!h.tile) {
+        // モールの外壁・柱・家具（staticWall）はビームを止める。
+        // 市街地の床スラブ・階段など（static）は従来通り貫通させる
+        if (h.col && h.col.kind === 'staticWall') {
+          endT = h.t;
+          this._impactFx(o.clone().addScaledVector(dir, h.t), w.color, dir, 10);
+          break;
+        }
+        continue;
+      }
       if (!h.tile.alive) continue;
       const pt = o.clone().addScaledVector(dir, h.t);
       this.city.damageTile(h.tile, w.wallDmg, pt, a);
@@ -700,7 +724,7 @@ export class WeaponSystem {
     if (fpsSelf) {
       // FPS：カメラの目の前に小さな斬撃アークを出す（体を囲む大きなリングは出さない）
       const fx = -Math.sin(a.yaw), fz = -Math.cos(a.yaw);
-      const ey = a.crouch ? 1.08 : 1.62;
+      const ey = (a.crouch ? 1.08 : 1.62) * ((a.human && a.human.heightScale) || 1);
       s.mesh.position.set(a.pos.x + fx * 1.25, a.pos.y + ey - 0.42, a.pos.z + fz * 1.25);
       s.mesh.rotation.set(Math.PI / 2, a.yaw, step === 1 ? 0.7 : step === 2 ? 0 : -0.7);
       s.baseScale = 0.13;

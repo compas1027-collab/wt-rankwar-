@@ -232,7 +232,7 @@ export class Actor {
   get alive() { return !this.dead; }
 
   center(out = new THREE.Vector3()) { return out.set(this.pos.x, this.pos.y + 1.0, this.pos.z); }
-  eye(out = new THREE.Vector3()) { return out.set(this.pos.x, this.pos.y + 1.62, this.pos.z); }
+  eye(out = new THREE.Vector3()) { return out.set(this.pos.x, this.pos.y + (this.crouch ? 1.08 : 1.62) * ((this.human && this.human.heightScale) || 1), this.pos.z); }
   forward(out = new THREE.Vector3()) { return out.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); }
   aimForward(out = new THREE.Vector3()) { return out.set(-Math.sin(this.aimYaw), 0, -Math.cos(this.aimYaw)); }
 

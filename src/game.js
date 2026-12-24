@@ -200,7 +200,7 @@ export class Game {
     const fogColor = new THREE.Color(0x3c3552);
     this.scene.fog = new THREE.FogExp2(fogColor, 0.0042);
     this.scene.background = fogColor;
-    this.camera = new THREE.PerspectiveCamera(ui.settings.fov || 66, 16 / 9, 0.08, 1100);
+    this.camera = new THREE.PerspectiveCamera(ui.settings.fov || 66, 16 / 9, 0.05, 1100);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);   // FPSビューモデルをカメラの子として描画するため
     this.viewMode = ui.settings.view === 'fps' ? 'fps' : 'tps';
@@ -1964,13 +1964,13 @@ export class Game {
       // FPS：目の位置からクロスヘア（画面中心）方向へレイを飛ばし、その命中点を狙う
       const cp = Math.cos(this.camPitch);
       const dir = _v.set(-Math.sin(this.camYaw) * cp, Math.sin(this.camPitch), -Math.cos(this.camYaw) * cp);
-      const eyeY = p.crouch ? 1.08 : 1.62;
+      const eyeY = (p.crouch ? 1.08 : 1.62) * ((p.human && p.human.heightScale) || 1);
       const o = _v2.set(p.pos.x, p.pos.y + eyeY, p.pos.z);
       const range = 240;
       const wh = this.city.raycast(o, dir, range);
       const ah = this.weapons.rayActors(o, dir, wh ? wh.t : range, p, 0.5);
       const t = ah ? ah.t : wh ? wh.t : range;
-      p.aimPoint.copy(o).addScaledVector(dir, Math.max(2, t));
+      p.aimPoint.copy(o).addScaledVector(dir, Math.max(0.3, t));
     } else {
       const cam = this.camera;
       const dir = _v.set(0, 0, -1).applyQuaternion(cam.quaternion);
@@ -1979,7 +1979,7 @@ export class Game {
       const wh = this.city.raycast(o, dir, range);
       const ah = this.weapons.rayActors(o, dir, wh ? wh.t : range, p, 0.5);
       const t = ah ? ah.t : wh ? wh.t : range;
-      p.aimPoint.copy(o).addScaledVector(dir, Math.max(2, t));
+      p.aimPoint.copy(o).addScaledVector(dir, Math.max(0.3, t));
     }
     if (inp.attack || inp.shield || p.ads || lt) p.anim.aimT = Math.max(p.anim.aimT, 0.6);
   }
@@ -2120,7 +2120,7 @@ export class Game {
     // ---- FPS（一人称）：目の位置にカメラを置き、自分モデルは見せない ----
     if (fpsMode) {
       const yaw = this.camYaw, pitch = this.camPitch;
-      const eyeY = focus.crouch ? 1.08 : 1.62;
+      const eyeY = (focus.crouch ? 1.08 : 1.62) * ((focus.human && focus.human.heightScale) || 1);
       cam.position.set(focus.pos.x, focus.pos.y + eyeY, focus.pos.z);
       if (this.camKick > 0.0001) {
         cam.position.y += this.camKickP * 0.012;
@@ -2179,7 +2179,12 @@ export class Game {
     const wantDist = !spectating && this.player && this.player.crouch ? this.camDist * 0.82 : ads ? this.camDist * 0.72 : this.camDist;
     let dist = wantDist;
     const h = this.city.raycast(pivot, back, dist + 0.3);
-    if (h) dist = Math.max(0.35, h.t - 0.3);
+    if (h) {
+      // 壁面とカメラのクリアランスを0.10〜0.12m確保し、near(0.05)で壁面がクリップされて透けるのを防ぐ
+      const clr = 0.12;
+      if (h.t - clr >= 0.06) dist = Math.min(dist, h.t - clr);
+      else dist = Math.max(0.03, h.t - 0.04);
+    }
     if (this.camDistCur === undefined) this.camDistCur = dist;
     this.camDistCur = dist < this.camDistCur ? dist : this.camDistCur + (dist - this.camDistCur) * (1 - Math.exp(-dt * 6));
     cam.position.copy(pivot).addScaledVector(back, this.camDistCur);

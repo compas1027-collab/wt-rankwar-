@@ -4767,7 +4767,7 @@ export class City {
   // ====== 毎フレーム ======
   update(dt, actors, camPos, q) {
     if (this._ovRefresh > 0 && this.overlayTex) { this._ovRefresh--; this.overlayTex.needsUpdate = true; }
-    if (this.mall) updateMallCull(this, camPos);
+    if (this.mall) updateMallCull(this, camPos, actors ? (actors.find(a => a.isPlayer && !a.dead) || null) : null);
     this._updateTrees(dt, camPos, q);
     this._updateSectors(camPos, q);
     this._updateLoopFade(dt);

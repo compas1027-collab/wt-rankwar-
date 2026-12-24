@@ -402,7 +402,8 @@ export function buildMall(c) {
     if (x0 > x1) [x0, x1] = [x1, x0]; if (y0 > y1) [y0, y1] = [y1, y0]; if (z0 > z1) [z0, z1] = [z1, z0];
     b.boxC(x0, y0, z0, x1, y1, z1, col, uv);
   };
-  const stat = (b, x0, y0, z0, x1, y1, z1, uv = 0.25) => { sBox(b, x0, y0, z0, x1, y1, z1, uv); addCol(x0, y0, z0, x1, y1, z1); };
+  // kind: 'static' は床スラブ・階段など（ビームは貫通）、'staticWall' は壁・柱・家具など（ビームを止める）
+  const stat = (b, x0, y0, z0, x1, y1, z1, uv = 0.25, kind = 'static') => { sBox(b, x0, y0, z0, x1, y1, z1, uv); addCol(x0, y0, z0, x1, y1, z1, null, kind); };
 
   // ============================================================
   // 1. 地面
@@ -430,16 +431,16 @@ export function buildMall(c) {
   {
     const T = M.wallT;
     // N壁 (z 24.4..25)
-    stat(shellB, -40, 0, IZ, -EH, RY, 25); stat(shellB, EH, 0, IZ, 40, RY, 25); stat(shellB, -EH, ENH, IZ, EH, RY, 25);
+    stat(shellB, -40, 0, IZ, -EH, RY, 25, 0.25, 'staticWall'); stat(shellB, EH, 0, IZ, 40, RY, 25, 0.25, 'staticWall'); stat(shellB, -EH, ENH, IZ, EH, RY, 25, 0.25, 'staticWall');
     // S壁
-    stat(shellB, -40, 0, -25, -EH, RY, -IZ); stat(shellB, EH, 0, -25, 40, RY, -IZ); stat(shellB, -EH, ENH, -25, EH, RY, -IZ);
+    stat(shellB, -40, 0, -25, -EH, RY, -IZ, 0.25, 'staticWall'); stat(shellB, EH, 0, -25, 40, RY, -IZ, 0.25, 'staticWall'); stat(shellB, -EH, ENH, -25, EH, RY, -IZ, 0.25, 'staticWall');
     // E壁 (x 39.4..40)
-    stat(shellB, IX, 0, -25, 40, RY, -EH); stat(shellB, IX, 0, EH, 40, RY, 25); stat(shellB, IX, ENH, -EH, 40, RY, EH);
+    stat(shellB, IX, 0, -25, 40, RY, -EH, 0.25, 'staticWall'); stat(shellB, IX, 0, EH, 40, RY, 25, 0.25, 'staticWall'); stat(shellB, IX, ENH, -EH, 40, RY, EH, 0.25, 'staticWall');
     // W壁
-    stat(shellB, -40, 0, -25, -IX, RY, -EH); stat(shellB, -40, 0, EH, -IX, RY, 25); stat(shellB, -40, ENH, -EH, -IX, RY, EH);
+    stat(shellB, -40, 0, -25, -IX, RY, -EH, 0.25, 'staticWall'); stat(shellB, -40, 0, EH, -IX, RY, 25, 0.25, 'staticWall'); stat(shellB, -40, ENH, -EH, -IX, RY, EH, 0.25, 'staticWall');
     // 屋上パラペット（高さ1.1）
-    stat(shellB, -40.2, RY, -25.2, 40.2, RY + 1.1, -24.6); stat(shellB, -40.2, RY, 24.6, 40.2, RY + 1.1, 25.2);
-    stat(shellB, -40.2, RY, -24.6, -39.6, RY + 1.1, 24.6); stat(shellB, 39.6, RY, -24.6, 40.2, RY + 1.1, 24.6);
+    stat(shellB, -40.2, RY, -25.2, 40.2, RY + 1.1, -24.6, 0.25, 'staticWall'); stat(shellB, -40.2, RY, 24.6, 40.2, RY + 1.1, 25.2, 0.25, 'staticWall');
+    stat(shellB, -40.2, RY, -24.6, -39.6, RY + 1.1, 24.6, 0.25, 'staticWall'); stat(shellB, 39.6, RY, -24.6, 40.2, RY + 1.1, 24.6, 0.25, 'staticWall');
   }
   // スラブ：2F / 3F / 屋上（穴：吹き抜け・階段・エスカレーター）
   const holes2F = [
@@ -465,10 +466,10 @@ export function buildMall(c) {
   sBox(shellB, -39.4, RY, -24.4, 39.4, RY + 0.02, 24.4, 0.2);
   // ブリッジA（2F・東西：z±1.5 / x -10..10）
   stat(innerB, -10, 3.7, -1.5, 10, 4.0, 1.5);
-  stat(innerB, -10, 4.0, 1.36, 10, 5.05, 1.5); stat(innerB, -10, 4.0, -1.5, 10, 5.05, -1.36);
+  stat(innerB, -10, 4.0, 1.36, 10, 5.05, 1.5, 0.25, 'staticWall'); stat(innerB, -10, 4.0, -1.5, 10, 5.05, -1.36, 0.25, 'staticWall');
   // ブリッジB（3F・南北：x±1.5 / z -7..7）
   stat(innerB, -1.5, 7.7, -7, 1.5, 8.0, 7);
-  stat(innerB, 1.36, 8.0, -7, 1.5, 9.05, 7); stat(innerB, -1.5, 8.0, -7, -1.36, 9.05, 7);
+  stat(innerB, 1.36, 8.0, -7, 1.5, 9.05, 7, 0.25, 'staticWall'); stat(innerB, -1.5, 8.0, -7, -1.36, 9.05, 7, 0.25, 'staticWall');
 
   // 外壁ファサードの装飾（見た目のみ：コーニス・柱型・ガラス窓・入口庇）
   {
@@ -499,7 +500,7 @@ export function buildMall(c) {
     }
     // 入口の庇（4方向）＋支柱
     const can = (x0, z0, x1, z1) => {
-      stat(extP, x0, 4.0, z0, x1, 4.32, z1);
+      stat(extP, x0, 4.0, z0, x1, 4.32, z1, 0.25, 'staticWall');
     };
     can(-4.6, 25, 4.6, 28.0); can(-4.6, -28.0, 4.6, -25); can(40, -4.6, 43.0, 4.6); can(-43.0, -4.6, -40, 4.6);
     sBoxC(extP, -4.3, 0, 27.3, -3.9, 4.0, 27.7, dk, 0.5); sBoxC(extP, 3.9, 0, 27.3, 4.3, 4.0, 27.7, dk, 0.5);
@@ -543,8 +544,8 @@ export function buildMall(c) {
       segs.push({ a: d2 + hw, b: a1, t: 'panel', si: 2 });
     } else segs.push({ a: a0, b: a1, t: 'panel', si: 0 });
     const putStatic = (p0, p1, yb, yt) => { // ヘッダー（壊れない）
-      if (axis === 'z') stat(floorB[f], fixed - halfT, yb, p0, fixed + halfT, yt, p1, 0.4);
-      else stat(floorB[f], p0, yb, fixed - halfT, p1, yt, fixed + halfT, 0.4);
+      if (axis === 'z') stat(floorB[f], fixed - halfT, yb, p0, fixed + halfT, yt, p1, 0.4, 'staticWall');
+      else stat(floorB[f], p0, yb, fixed - halfT, p1, yt, fixed + halfT, 0.4, 'staticWall');
     };
     for (const sg of segs) {
       if (sg.b - sg.a < 0.05) continue;
@@ -633,7 +634,7 @@ export function buildMall(c) {
   // 屋上階段の開口周りの手すり（屋上側：落ちないように。登り口 x=-8 / x=8 は開ける）
   {
     const railC = new THREE.Color(0.62, 0.66, 0.72);
-    const rail = (x0, z0, x1, z1) => { stat(roofB, x0, 12, z0, x1, 13.05, z1, 0.5); };
+    const rail = (x0, z0, x1, z1) => { stat(roofB, x0, 12, z0, x1, 13.05, z1, 0.5, 'staticWall'); };
     // R1 開口: x -16..-8, z -12.5..-10.1
     rail(-16.1, -12.6, -8.0, -12.4); rail(-16.1, -10.2, -8.0, -10.0); rail(-16.1, -12.5, -15.9, -10.1);
     // R2 開口: x 8..16, z -12.5..-10.1
@@ -698,7 +699,7 @@ export function buildMall(c) {
       const tryProp = (r, yb, yt, color, batchTarget = batch, uv = 0.5) => {
         if (!clearSpot(r[0], yb, r[1], r[2], yt, r[3], 0.28, forbid)) return false;
         batchTarget.boxC(r[0], yb, r[1], r[2], yt, r[3], color, uv);
-        addCol(r[0], yb, r[1], r[2], yt, r[3], null, 'static');
+        addCol(r[0], yb, r[1], r[2], yt, r[3], null, 'staticWall');
         return true;
       };
       const uC = (uMin + uMax) / 2;
@@ -718,7 +719,7 @@ export function buildMall(c) {
           if (tryProp(r, y0, y0 + 1.55, colShelf)) {
             sBoxC(batch, r[0], y0 + 1.55, r[1], r[2], y0 + 1.9, r[3], colTop, 0.5);
             // 当たり判定は棚全体の高さ1.9に合わせる（上で1.55で置いたので上乗せ）
-            c._addCollider(r[0], y0 + 1.55, r[1], r[2], y0 + 1.9, r[3], null, 'static');
+            c._addCollider(r[0], y0 + 1.55, r[1], r[2], y0 + 1.9, r[3], null, 'staticWall');
           }
         }
       });
@@ -784,13 +785,13 @@ export function buildMall(c) {
       // 柱の間も空けすぎない（近くに別の柱を置かない）
       let near = false;
       c._query(r[0] - 3.5, r[1] - 3.5, r[2] + 3.5, r[3] + 3.5, (col) => {
-        if (col.active && col.kind === 'static' && col.maxY - col.minY > 3.5 && col.minY >= y0 - 0.1 && col.maxY <= y0 + 4.1) {
+        if (col.active && (col.kind === 'static' || col.kind === 'staticWall') && col.maxY - col.minY > 3.5 && col.minY >= y0 - 0.1 && col.maxY <= y0 + 4.1) {
           if (col.minX > r[0] - 3.0 && col.maxX < r[2] + 3.0 && col.minZ > r[1] - 3.0 && col.maxZ < r[3] + 3.0) near = true;
         }
       });
       if (near) continue;
       sBox(floorB[f], r[0], y0, r[1], r[2], y0 + 4.0, r[3], 0.4);
-      addCol(r[0], y0, r[1], r[2], y0 + 4.0, r[3]);
+      addCol(r[0], y0, r[1], r[2], y0 + 4.0, r[3], null, 'staticWall');
       sBoxC(floorP[f], r[0] - 0.06, y0, r[1] - 0.06, r[2] + 0.06, y0 + 0.3, r[3] + 0.06, colCol, 0.5);
     }
   }
@@ -818,7 +819,7 @@ export function buildMall(c) {
     if (clearSpot(r[0], 0, r[1], r[2], 1.15, r[3], 0.3, null)) {
       sBoxC(floorP[0], r[0], 0, r[1], r[2], 1.05, r[3], new THREE.Color(0.72, 0.58, 0.42), 0.5);
       sBoxC(floorP[0], r[0] - 0.15, 1.05, r[1] - 0.15, r[2] + 0.15, 1.15, r[3] + 0.15, new THREE.Color(0.86, 0.84, 0.8), 0.5);
-      addCol(r[0], 0, r[1], r[2], 1.15, r[3]);
+      addCol(r[0], 0, r[1], r[2], 1.15, r[3], null, 'staticWall');
     }
   }
 
@@ -891,7 +892,7 @@ export function buildMall(c) {
       b.boxC(x - 0.30, y0 + 1.46, z - 0.30, x + 0.30, y0 + 1.84, z + 0.30, leaC[1], 0.5);
       b.boxC(x - 0.46, y0 + 1.34, z - 0.46, x - 0.14, y0 + 1.58, z + 0.14, leaC[2], 0.5);
       b.boxC(x + 0.12, y0 + 1.22, z - 0.46, x + 0.42, y0 + 1.48, z - 0.10, leaC[2], 0.5);
-      addCol(r[0], y0, r[1], r[2], y0 + 1.5, r[3]);
+      addCol(r[0], y0, r[1], r[2], y0 + 1.5, r[3], null, 'staticWall');
       occupied.push(r); return true;
     };
     const propBox = (b, cx, cz, n, u0, u1, d0, d1, ya, yb, col) => {
@@ -914,7 +915,7 @@ export function buildMall(c) {
       propBox(b, x, z, n, -0.85, 0.85, -0.26, 0.26, y0 + 0.98, y0 + 1.05, woodD);     // 背もたれ上端
       propBox(b, x, z, n, -0.74, -0.60, -0.24, 0.22, y0, y0 + 0.40, metalC);          // 脚
       propBox(b, x, z, n, 0.60, 0.74, -0.24, 0.22, y0, y0 + 0.40, metalC);
-      addCol(r[0], y0, r[1], r[2], y0 + 1.05, r[3]);
+      addCol(r[0], y0, r[1], r[2], y0 + 1.05, r[3], null, 'staticWall');
       occupied.push(r); return true;
     };
     const quadGuide = (f, cx, yb, yt, cz, n, cell, w = 1.0) => {
@@ -935,7 +936,7 @@ export function buildMall(c) {
       propBox(b, x, z, n, -0.54, 0.54, -0.05, 0.05, y0 + 1.02, y0 + 2.12, boardC);     // パネル
       propBox(b, x, z, n, -0.54, 0.54, -0.06, -0.04, y0 + 2.08, y0 + 2.14, boardEdgeC); // 上縁
       quadGuide(f, x + n[0] * 0.056, y0 + 1.08, y0 + 2.06, z + n[1] * 0.056, n, cell);
-      addCol(r[0], y0, r[1], r[2], y0 + 2.0, r[3]);
+      addCol(r[0], y0, r[1], r[2], y0 + 2.0, r[3], null, 'staticWall');
       occupied.push(r); return true;
     };
     // 1F 入口ホールの壁に取り付ける案内板（壁面に貼るだけ・当たり判定なし）
@@ -991,10 +992,10 @@ export function buildMall(c) {
     const ax0 = M.atrium.x0, ax1 = M.atrium.x1, az0 = M.atrium.z0, az1 = M.atrium.z1;
     const fr = new THREE.Color(0.82, 0.84, 0.88);
     for (const [x0, z0, x1, z1] of [[ax0 - 0.5, az0 - 0.5, ax1 + 0.5, az0], [ax0 - 0.5, az1, ax1 + 0.5, az1 + 0.5], [ax0 - 0.5, az0, ax0, az1], [ax1, az0, ax1 + 0.5, az1]]) {
-      sBoxC(roofB, x0, RY, z0, x1, RY + 0.6, z1, fr, 0.5); addCol(x0, RY, z0, x1, RY + 0.6, z1);
+      sBoxC(roofB, x0, RY, z0, x1, RY + 0.6, z1, fr, 0.5); addCol(x0, RY, z0, x1, RY + 0.6, z1, null, 'staticWall');
     }
     skylightB.box(ax0, RY + 0.12, az0, ax1, RY + 0.22, az1, 0.25);
-    addCol(ax0, RY + 0.1, az0, ax1, RY + 0.6, az1);
+    addCol(ax0, RY + 0.1, az0, ax1, RY + 0.6, az1, null, 'staticWall');
     // 空調室外機・給水タンク（屋上の遮蔽物・壊れない静的）
     const acC = new THREE.Color(0.82, 0.85, 0.88), acD = new THREE.Color(0.22, 0.25, 0.3), tkC = new THREE.Color(0.76, 0.79, 0.83);
     const props = [
@@ -1006,14 +1007,14 @@ export function buildMall(c) {
       if (!clearSpot(r[0], RY, r[1], r[2], RY + h, r[3], 1.2, null)) continue;
       sBoxC(roofB, r[0], RY, r[1], r[2], RY + h, r[3], acC, 0.5);
       sBoxC(roofB, r[0] + 0.3, RY + h, r[1] + 0.3, r[2] - 0.3, RY + h + 0.05, r[3] - 0.3, acD, 0.5);
-      addCol(r[0], RY, r[1], r[2], RY + h, r[3]);
+      addCol(r[0], RY, r[1], r[2], RY + h, r[3], null, 'staticWall');
     }
     for (const [x, z] of [[-34, 20], [34, 20], [-34, -18], [34, -18]]) {
       const r = [x - 1.5, z - 1.5, x + 1.5, z + 1.5];
       if (!clearSpot(r[0], RY, r[1], r[2], RY + 3.2, r[3], 1.6, null)) continue;
       sBoxC(roofB, r[0], RY + 0.5, r[1], r[2], RY + 3.2, r[3], tkC, 0.5);
       for (const [ox, oz] of [[-1.2, -1.2], [1.2, -1.2], [-1.2, 1.2], [1.2, 1.2]]) sBoxC(roofB, x + ox - 0.08, RY, z + oz - 0.08, x + ox + 0.08, RY + 0.5, z + oz + 0.08, acD, 0.5);
-      addCol(r[0], RY + 0.5, r[1], r[2], RY + 3.2, r[3]);
+      addCol(r[0], RY + 0.5, r[1], r[2], RY + 3.2, r[3], null, 'staticWall');
     }
     // 屋上の避難口の目印（小さな発光）
     const lc = new THREE.Color(1.4, 1.3, 1.05);
@@ -1026,7 +1027,7 @@ export function buildMall(c) {
   for (const ob of OUTER_BUILDINGS) {
     const w = ob.x1 - ob.x0, d = ob.z1 - ob.z0;
     sBox(extB, ob.x0, 0, ob.z0, ob.x1, ob.h, ob.z1, 0.25);
-    addCol(ob.x0, 0, ob.z0, ob.x1, ob.h, ob.z1);
+    addCol(ob.x0, 0, ob.z0, ob.x1, ob.h, ob.z1, null, 'staticWall');
     // 屋上の縁
     sBoxC(extP, ob.x0 - 0.15, ob.h, ob.z0 - 0.15, ob.x1 + 0.15, ob.h + 0.45, ob.z0 + 0.25, new THREE.Color(ob.tint[0] * 0.8, ob.tint[1] * 0.8, ob.tint[2] * 0.8), 0.4);
     sBoxC(extP, ob.x0 - 0.15, ob.h, ob.z1 - 0.25, ob.x1 + 0.15, ob.h + 0.45, ob.z1 + 0.15, new THREE.Color(ob.tint[0] * 0.8, ob.tint[1] * 0.8, ob.tint[2] * 0.8), 0.4);
@@ -1055,7 +1056,7 @@ export function buildMall(c) {
       sBoxC(extP, r[0], 0.32, r[1], r[2], 1.1, r[3], col, 0.5);
       if (alongZ) sBoxC(extP, cx - 0.82, 1.1, cz - 1.05, cx + 0.82, 1.62, cz + 1.05, new THREE.Color(0.3, 0.38, 0.5), 0.5);
       else sBoxC(extP, cx - 1.05, 1.1, cz - 0.82, cx + 1.05, 1.62, cz + 0.82, new THREE.Color(0.3, 0.38, 0.5), 0.5);
-      addCol(r[0], 0, r[1], r[2], 1.62, r[3]);
+      addCol(r[0], 0, r[1], r[2], 1.62, r[3], null, 'staticWall');
     };
     let ci = 0;
     for (let x = -25.6; x <= 17; x += 2.9) { if ((ci * 7 + 3) % 5 < 3) addCar(x, 46.0, true, ci); ci++; }
@@ -1363,39 +1364,50 @@ const _tmpV = new THREE.Vector3(), _tmpV2 = new THREE.Vector3();
 // ============================================================
 // 見えない階・店の描画カリング
 // ============================================================
-export function updateMallCull(c, cam) {
+// 1点（カメラ or プレイヤー）から見える階・屋上を返す
+function mallCullAt(M, x, y, z) {
+  const vis = [false, false, false];
+  let roof = false;
+  const inside = Math.abs(x) < M.ix && Math.abs(z) < M.iz && y < 12.4 && y > -0.5;
+  if (!inside) {
+    // 外からは外壁で遮られるため室内は描画しない。屋上は外から見えるので描画する。
+    // 入口のすぐ前（高さ4.2m未満）だけ1Fを見せる。入口前はTPSカメラの後退（camDist 3.4m）＋余裕まで広げる
+    roof = true;
+    const nearN = Math.abs(x) < 6.5 && z > 24 && z < 34.5, nearS = Math.abs(x) < 6.5 && z < -24 && z > -34.5;
+    const nearE = Math.abs(z) < 6.5 && x > 39 && x < 49.5, nearW = Math.abs(z) < 6.5 && x < -39 && x > -49.5;
+    if (y < 4.2 && (nearN || nearS || nearE || nearW)) vis[0] = true;
+    return { vis, roof };
+  }
+  const f = Math.max(0, Math.min(2, Math.floor((y - 0.6) / 4)));
+  // 吹き抜け（x±10,z±7）からの水平距離。廊下の対角（約10.7m）までを「吹き抜け周辺」として扱い、
+  // 廊下コーナーで上階がポンと消えないように12mへ広げる
+  const ax = M.atrium.x0, ax1 = M.atrium.x1, az = M.atrium.z0, az1 = M.atrium.z1;
+  const dx = x < ax ? ax - x : x > ax1 ? x - ax1 : 0;
+  const dz = z < az ? az - z : z > az1 ? z - az1 : 0;
+  const dAt = Math.hypot(dx, dz);
+  if (dAt <= 12.0) vis[0] = vis[1] = vis[2] = true;
+  else vis[f] = true;
+  // 3Fから屋上階段の開口付近なら屋上の小物も見せる
+  if (f === 2 && y > 7.5 && ((Math.abs(x + 12) < 5.5 && Math.abs(z + 11.3) < 4) || (Math.abs(x - 12) < 5.5 && Math.abs(z + 11.3) < 4))) roof = true;
+  return { vis, roof };
+}
+
+export function updateMallCull(c, cam, focus = null) {
   const mall = c.mall;
   if (!mall || !cam) return;
   const M = mall.M, g = mall.groups, v = mall.vis;
-  const x = cam.x, z = cam.z, y = cam.y;
-  const inside = Math.abs(x) < M.ix && Math.abs(z) < M.iz && y < 12.4 && y > -0.5;
-  const vis = [false, false, false];
-  let roofVis = true;
-  if (!inside) {
-    const onRoof = y >= 10.6 && Math.abs(x) < M.halfX + 1.5 && Math.abs(z) < M.halfZ + 1.5;
-    if (onRoof) { roofVis = true; }
-    else {
-      // 外からは外壁で遮られるため室内は描画しない。入口のすぐ前（高さ3.5m未満）だけ1Fを見せる
-      roofVis = true;
-      const nearN = Math.abs(x) < 5 && z > 24 && z < 30.2, nearS = Math.abs(x) < 5 && z < -24 && z > -30.2;
-      const nearE = Math.abs(z) < 5 && x > 39 && x < 45.2, nearW = Math.abs(z) < 5 && x < -39 && x > -45.2;
-      if (y < 3.6 && (nearN || nearS || nearE || nearW)) vis[0] = true;
-    }
-  } else {
-    const f = Math.max(0, Math.min(2, Math.floor((y - 0.6) / 4)));
-    // 吹き抜け（x±10,z±7）からの水平距離
-    const ax = M.atrium.x0, ax1 = M.atrium.x1, az = M.atrium.z0, az1 = M.atrium.z1;
-    const dx = x < ax ? ax - x : x > ax1 ? x - ax1 : 0;
-    const dz = z < az ? az - z : z > az1 ? z - az1 : 0;
-    const dAt = Math.hypot(dx, dz);
-    if (dAt <= 8.0) { vis[0] = vis[1] = vis[2] = true; }
-    else {
-      vis[f] = true;
-      // 3Fから屋上階段の開口付近なら屋上の小物も見せる
-      if (f === 2 && ((Math.abs(x + 12) < 5.5 && Math.abs(z + 11.3) < 4) || (Math.abs(x - 12) < 5.5 && Math.abs(z + 11.3) < 4))) roofVis = true;
-    }
-    roofVis = roofVis && (y > 7.5 ? roofVis : false);
-    if (f < 2) roofVis = false;
+  const a = mallCullAt(M, cam.x, cam.y, cam.z);
+  const vis = a.vis;
+  let roofVis = a.roof;
+  // プレイヤー（focus）位置基準も和集合で含める：カメラが壁際・入口の外へ抜けても、
+  // プレイヤーのいる階は消さない（廊下コーナー・入口前での階のポン消え対策）
+  if (focus) {
+    const p = focus.pos || focus;
+    const hs = (focus.human && focus.human.heightScale) || 1;
+    const fy = p.y + (focus.pos ? (focus.crouch ? 1.08 : 1.62) * hs : 0);
+    const b = mallCullAt(M, p.x, fy, p.z);
+    for (let i = 0; i < 3; i++) vis[i] = vis[i] || b.vis[i];
+    roofVis = roofVis || b.roof;
   }
   let changed = false;
   for (let f = 0; f < 3; f++) {
