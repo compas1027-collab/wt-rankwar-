@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { RULES, BODY, WEAPONS, WEAPON_ORDER, OPTIONS, PRESETS, clonePreset, STAGES, COMMANDS, DIFFICULTY, ALLY_AI, VIEW_MODES } from './config.js';
 import { audio } from './audio.js';
-import { City, FLOOR_H } from './city.js';
+import { City, FLOOR_H, WORLD_HALF } from './city.js';
 import { Actor, makeWeaponModel } from './actor.js';
 import { WeaponSystem } from './weapons.js';
 import { AIController } from './ai.js';
@@ -128,6 +128,27 @@ export function getSpawnSets(layout) {
     const trio = spawnSetTrio(s);
     return { index: i, layout, yaw0: s.yaw, team0: trio, team1: trio.map(([x, z]) => [-x, -z]) };
   });
+}
+
+// ===== 1人ずつランダムな開始位置（city.nodes から候補を作る） =====
+// 候補：市街地＝道路（street / plaza）・室内の各階（center / window）・屋上（roof / roofEdge）。
+// 階段・ドア・外階段は使わない。河川敷＝両岸の陸地（bank）。
+// 条件：6人は別々／敵とは45m以上かつ開始時に視線が通らない／味方同士は20〜70m／
+// 1チームにつき室内か屋上から始まるのは1〜2人／狙撃手は屋上か上の階を優先／
+// 両チームの室内人数と敵までの平均距離の差を小さくする。
+export const SPAWN_RULES = {
+  enemyMinDist: 45, allyMinDist: 20, allyMaxDist: 70,
+  elevatedMin: 1, elevatedMax: 2, balanceMaxDiff: 0.15,
+  respawnEnemyMinDist: 35, respawnPrevMinDist: 8, invulnTime: 2.0,
+  headY: 1.45,
+};
+const SPAWN_CAT = { road: ['street', 'plaza'], indoor: ['center', 'window'], roof: ['roof', 'roofEdge'], river: ['bank'] };
+const _spA = new THREE.Vector3(), _spB = new THREE.Vector3(), _spC = new THREE.Vector3(), _spD = new THREE.Vector3();
+function _spD3(a, b) { return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
+function _spDXZ(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
+function _spShuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
+  return arr;
 }
 
 export class Game {
@@ -598,6 +619,224 @@ export class Game {
     this.snow.position.set(c.x, 0, c.z);
   }
 
+  // ---------- 開始位置（1人ずつランダム） ----------
+  _buildSpawnCandidates() {
+    const city = this.city;
+    const layout = city.layout === 'river' ? 'river' : 'city';
+    if (this._spawnCand && this._spawnCand.city === city && this._spawnCand.layout === layout) return this._spawnCand;
+    const R = BODY.radius;
+    const freeAt = (x, y, z) => {
+      let hit = false;
+      city._query(x - R - 0.05, z - R - 0.05, x + R + 0.05, z + R + 0.05, (c) => {
+        if (!c.active || c.kind === 'bound') return;
+        if (c.maxY <= y + 0.5 || c.minY >= y + 1.78) return;
+        if (x + R > c.minX && x - R < c.maxX && z + R > c.minZ && z - R < c.maxZ) hit = true;
+      });
+      if (hit) return false;
+      const g = city.groundHeight(x, z, R * 0.6, y + 0.45);
+      return Math.abs(g - y) < 0.08;
+    };
+    const list = [];
+    for (const n of city.nodes) {
+      let cat = null;
+      if (layout === 'river') {
+        if (SPAWN_CAT.river.includes(n.kind)) cat = 'road';
+      } else if (SPAWN_CAT.road.includes(n.kind)) cat = 'road';
+      else if (n.b && SPAWN_CAT.indoor.includes(n.kind) && n.y < n.b.height - 0.01) cat = 'indoor';
+      else if (n.b && SPAWN_CAT.roof.includes(n.kind)) cat = 'roof';
+      if (!cat) continue;
+      const x = n.x, y = n.y, z = n.z;
+      if (Math.abs(x) > WORLD_HALF - 1.5 || Math.abs(z) > WORLD_HALF - 1.5) continue;
+      if (!freeAt(x, y, z)) continue;
+      list.push({
+        id: n.id, x, y, z, cat,
+        floor: n.b ? (cat === 'roof' ? n.b.floors : Math.round(n.y / FLOOR_H)) : 0,
+        bId: n.b ? n.b.id : -1, floors: n.b ? n.b.floors : 0,
+        bank: layout === 'river' ? Math.sign(z) : 0,
+      });
+    }
+    this._spawnCand = { city, layout, list };
+    return this._spawnCand;
+  }
+
+  // 2地点の間に視線が通らないか（目↔胴・目↔目・胴↔胴のどれも遮られる）
+  _spawnNoSight(a, b) {
+    const city = this.city;
+    _spA.set(a.x, a.y + 1.62, a.z); _spB.set(a.x, a.y + 1.0, a.z);
+    _spC.set(b.x, b.y + 1.62, b.z); _spD.set(b.x, b.y + 1.0, b.z);
+    if (city.lineOfSight(_spA, _spD)) return false;
+    if (city.lineOfSight(_spC, _spB)) return false;
+    if (city.lineOfSight(_spA, _spC)) return false;
+    if (city.lineOfSight(_spB, _spD)) return false;
+    return true;
+  }
+
+  // 開けた方向（体の高さ[膝・胸・目]で一番遠くまで抜ける向き。低い家具や遮蔽物も避ける）
+  _openYawAt(x, y, z) {
+    const city = this.city;
+    const o = _spA;
+    const d = _spB;
+    const N = 24;
+    let bestD = -1, best = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      d.set(-Math.sin(a), 0, -Math.cos(a));
+      let dist = 60;
+      for (const hy of [0.55, 1.15, 1.62]) {
+        const h = city.raycast(o.set(x, y + hy, z), d, 60);
+        dist = Math.min(dist, h ? h.t : 60);
+      }
+      if (dist > bestD + 0.05) { bestD = dist; best = [a]; }
+      else if (Math.abs(dist - bestD) <= 0.05) best.push(a);
+    }
+    return best.length ? best[(Math.random() * best.length) | 0] : Math.random() * Math.PI * 2;
+  }
+
+  _spawnSniperOf(team) {
+    return team.members.findIndex(m => (m.role || '').includes('狙撃') || WEAPONS[m.main].kind === 'sniper');
+  }
+
+  _pickCityTeam(poolRoad, poolElev, k, sniperIdx) {
+    const R = SPAWN_RULES;
+    const poolRoof = poolElev.filter(c => c.cat === 'roof');
+    const poolUp = poolElev.filter(c => c.cat === 'indoor' && c.floor >= 1);
+    for (let t = 0; t < 500; t++) {
+      const elev = []; const used = new Set();
+      const add = (c) => { if (!c || used.has(c.id)) return false; used.add(c.id); elev.push(c); return true; };
+      if (sniperIdx >= 0) {
+        // 狙撃手：屋上を優先、次に上の階（2F以上）
+        let c = null;
+        if (poolRoof.length && (Math.random() < 0.65 || !poolUp.length)) c = poolRoof[(Math.random() * poolRoof.length) | 0];
+        else if (poolUp.length) c = poolUp[(Math.random() * poolUp.length) | 0];
+        else c = poolElev[(Math.random() * poolElev.length) | 0];
+        add(c);
+      }
+      let guard = 0;
+      while (elev.length < k && guard++ < 100) add(poolElev[(Math.random() * poolElev.length) | 0]);
+      if (elev.length < k) continue;
+      const elevIds = new Set(elev.map(c => c.id));
+      const roadPool = poolRoad.filter(c => !elevIds.has(c.id));
+      if (roadPool.length < 3 - k) continue;
+      const roads = []; guard = 0;
+      while (roads.length < 3 - k && guard++ < 200) {
+        const c = roadPool[(Math.random() * roadPool.length) | 0];
+        if (!roads.some(r => r.id === c.id)) roads.push(c);
+      }
+      if (roads.length < 3 - k) continue;
+      const all = elev.concat(roads);
+      // 味方同士は20〜70m（水平20m以上・3Dで70m以内）
+      let ok = true;
+      for (let i = 0; i < 3 && ok; i++) for (let j = i + 1; j < 3; j++) {
+        if (_spDXZ(all[i], all[j]) < R.allyMinDist || _spD3(all[i], all[j]) > R.allyMaxDist) { ok = false; break; }
+      }
+      if (!ok) continue;
+      const out = new Array(3);
+      if (sniperIdx >= 0) {
+        out[sniperIdx] = elev[0];
+        const rest = _spShuffle(elev.slice(1).concat(roads));
+        const idxs = [0, 1, 2].filter(i => i !== sniperIdx);
+        idxs.forEach((mi, j) => { out[mi] = rest[j]; });
+      } else {
+        const rest = _spShuffle(all.slice());
+        out[0] = rest[0]; out[1] = rest[1]; out[2] = rest[2];
+      }
+      return out;
+    }
+    return null;
+  }
+
+  _spawnNearAvg(A, B) {
+    let s = 0;
+    for (const a of A) { let m = 1e9; for (const b of B) m = Math.min(m, _spD3(a, b)); s += m; }
+    return s / A.length;
+  }
+
+  _sampleCityPlan(list, teams) {
+    const R = SPAWN_RULES;
+    const road = list.filter(c => c.cat === 'road');
+    const elev = list.filter(c => c.cat === 'indoor' || c.cat === 'roof');
+    if (road.length < 2 || elev.length < 2) return null;
+    const k = R.elevatedMin + ((Math.random() * (R.elevatedMax - R.elevatedMin + 1)) | 0);
+    const s0 = this._spawnSniperOf(teams[0]), s1 = this._spawnSniperOf(teams[1]);
+    for (let attempt = 0; attempt < 800; attempt++) {
+      const t0 = this._pickCityTeam(road, elev, k, s0);
+      if (!t0) continue;
+      // 敵チームは全員が45m以上・視線なしの候補だけから選ぶ
+      const foeOK = (c) => t0.every(f => _spDXZ(c, f) >= R.enemyMinDist && _spD3(c, f) >= R.enemyMinDist && this._spawnNoSight(c, f));
+      const road1 = road.filter(foeOK), elev1 = elev.filter(foeOK);
+      if (road1.length < 3 - k || elev1.length < k) continue;
+      const t1 = this._pickCityTeam(road1, elev1, k, s1);
+      if (!t1) continue;
+      const n0 = this._spawnNearAvg(t0, t1), n1 = this._spawnNearAvg(t1, t0);
+      const avg = (n0 + n1) / 2;
+      const diff = Math.abs(n0 - n1) / Math.max(1, avg);
+      if (diff > R.balanceMaxDiff) continue;
+      const m0 = t0.map((c, i) => this._spawnMember(c, 0, i));
+      const m1 = t1.map((c, i) => this._spawnMember(c, 1, i));
+      return { k, attempts: attempt + 1, flow: 'city', members: m0.concat(m1), nearAvg: [+n0.toFixed(1), +n1.toFixed(1)], nearDiff: +diff.toFixed(3) };
+    }
+    return null;
+  }
+
+  _pickBankTeam(pool) {
+    const R = SPAWN_RULES;
+    for (let t = 0; t < 500; t++) {
+      const a = pool[(Math.random() * pool.length) | 0], b = pool[(Math.random() * pool.length) | 0], c = pool[(Math.random() * pool.length) | 0];
+      if (a.id === b.id || b.id === c.id || a.id === c.id) continue;
+      const arr = [a, b, c];
+      let ok = true;
+      for (let i = 0; i < 3 && ok; i++) for (let j = i + 1; j < 3; j++) {
+        if (_spDXZ(arr[i], arr[j]) < R.allyMinDist || _spD3(arr[i], arr[j]) > R.allyMaxDist) { ok = false; break; }
+      }
+      if (ok) return _spShuffle(arr);
+    }
+    return null;
+  }
+
+  _sampleRiverPlan(list, teams) {
+    const R = SPAWN_RULES;
+    const banks = list.filter(c => c.cat === 'road');
+    const side = Math.random() < 0.5 ? 1 : -1;
+    const b0 = banks.filter(c => c.bank === side), b1 = banks.filter(c => c.bank === -side);
+    if (b0.length < 3 || b1.length < 3) return null;
+    for (let attempt = 0; attempt < 800; attempt++) {
+      const t0 = this._pickBankTeam(b0); if (!t0) continue;
+      const t1 = this._pickBankTeam(b1); if (!t1) continue;
+      let ok = true;
+      for (const a of t0) for (const b of t1) {
+        if (_spDXZ(a, b) < R.enemyMinDist || _spD3(a, b) < R.enemyMinDist) { ok = false; break; }
+      }
+      if (!ok) continue;
+      const n0 = this._spawnNearAvg(t0, t1), n1 = this._spawnNearAvg(t1, t0);
+      const avg = (n0 + n1) / 2;
+      const diff = Math.abs(n0 - n1) / Math.max(1, avg);
+      if (diff > R.balanceMaxDiff) continue;
+      const m0 = t0.map((c, i) => this._spawnMember(c, 0, i));
+      const m1 = t1.map((c, i) => this._spawnMember(c, 1, i));
+      return { k: 0, attempts: attempt + 1, flow: 'river', side, members: m0.concat(m1), nearAvg: [+n0.toFixed(1), +n1.toFixed(1)], nearDiff: +diff.toFixed(3) };
+    }
+    return null;
+  }
+
+  _spawnMember(c, team, i) {
+    // 実際に置く座標（小数点2桁丸め）で向きを決める（丸めで向きがずれないように）
+    const x = +c.x.toFixed(2), y = +c.y.toFixed(2), z = +c.z.toFixed(2);
+    return {
+      team, i, x, y, z,
+      cat: c.cat, floor: c.floor, bId: c.bId, floors: c.floors, bank: c.bank,
+      yaw: this._openYawAt(x, y, z),
+    };
+  }
+
+  _sampleSpawnPlan(layout, teams) {
+    const cand = this._buildSpawnCandidates();
+    if (!cand.list.length) return null;
+    const plan = layout === 'river' ? this._sampleRiverPlan(cand.list, teams) : this._sampleCityPlan(cand.list, teams);
+    if (!plan) return null;
+    plan.spawn = [0, 1].map(t => plan.members.filter(m => m.team === t).map(m => [m.x, m.z]));
+    return plan;
+  }
+
   // ---------- 試合開始 ----------
   defaultSetup(allyKey = 'hakuyo') {
     const enemyKey = allyKey === 'hakuyo' ? 'ninomiya' : 'hakuyo';
@@ -614,39 +853,41 @@ export class Game {
     this.setup = setup;
     this.allyCommand = null; this.commandTime = 0;
     this.teams = [setup.ally, setup.enemy];
-    // ---- 開始位置の組を選ぶ（設定ONでランダム・OFFは従来どおり） ----
+    // ---- 開始位置を選ぶ（設定ONで1人ずつランダム・OFFは従来どおり） ----
     const S0 = this.ui.settings || {};
     const layoutKey = this.city.layout === 'river' ? 'river' : 'city';
-    const sets = getSpawnSets(layoutKey);
-    let spawn, yaw0;
-    if (S0.randomSpawn !== false && sets.length) {
-      let idx;
-      if (this._forceSpawnIdx != null) idx = this._forceSpawnIdx % sets.length;
-      else {
-        idx = Math.floor(Math.random() * sets.length);
-        if (sets.length > 1 && idx === this._lastSpawnIdx[layoutKey]) idx = (idx + 1) % sets.length;
+    let spawn = null, yaw0 = Math.PI, plan = null;
+    if (S0.randomSpawn !== false) {
+      plan = this._sampleSpawnPlan(layoutKey, this.teams);
+      if (plan) {
+        this.lastSpawn = {
+          random: true, layout: layoutKey, mode: plan.flow, k: plan.k, attempts: plan.attempts,
+          nearAvg: plan.nearAvg, nearDiff: plan.nearDiff, members: plan.members, spawn: plan.spawn,
+          yaw0: plan.members[0].yaw,
+        };
       }
-      this._lastSpawnIdx[layoutKey] = idx;
-      const s = sets[idx];
-      spawn = [s.team0, s.team1]; yaw0 = s.yaw0;
-      this.lastSpawn = { random: true, layout: layoutKey, index: idx, total: sets.length, yaw0, spawn };
-    } else {
+    }
+    if (!plan) {
       spawn = SPAWN_FIXED[0]; yaw0 = SPAWN_FIXED[1];
-      this.lastSpawn = { random: false, layout: layoutKey, index: -1, total: 0, yaw0, spawn };
+      this.lastSpawn = { random: false, layout: layoutKey, mode: 'legacy', index: -1, total: 0, yaw0, spawn };
     }
     for (let team = 0; team < 2; team++) {
       const T = this.teams[team];
       T.members.forEach((m, i) => {
         const a = new Actor(this, { ...m, team, teamInfo: T, isPlayer: team === 0 && i === 0 });
         if (a.human) a.human.setOutlineEnabled(!!this.qcfg.outline);
-        const [x, z] = spawn[team][i];
-        const yawT = team === 0 ? yaw0 : yaw0 + Math.PI;
-        a.spawnPoint = new THREE.Vector3(x, 0, z);
-        a.pos.set(x, 0, z);
+        const pm = plan ? plan.members[team * 3 + i] : null;
+        let x, y = 0, z, yawT;
+        if (pm) { x = pm.x; y = pm.y; z = pm.z; yawT = pm.yaw; }
+        else { [x, z] = spawn[team][i]; yawT = team === 0 ? yaw0 : yaw0 + Math.PI; }
+        a.spawnPoint = new THREE.Vector3(x, y, z);
+        a.pos.set(x, y, z);
         a.prevPos = a.pos.clone();
+        a.onGround = !!pm;
+        a.spawnCat = pm ? pm.cat : 'road';
         a.yaw = a.aimYaw = yawT;
         a.prevYaw = a.yaw;
-        a.aimPoint.set(x - Math.sin(yawT) * 20, 1.4, z - Math.cos(yawT) * 20);
+        a.aimPoint.set(x - Math.sin(yawT) * 20, y + 1.4, z - Math.cos(yawT) * 20);
         this.scene.add(a.model);
         this.actors.push(a);
         if (a.isPlayer) {
@@ -666,11 +907,11 @@ export class Game {
       });
     }
     this.score = [0, 0];
-    this.matchTime = RULES.matchTime;
+    this.matchTime = this.matchDuration || RULES.matchTime;
     // 解像度の自動段下げ状態は試合ごとにリセット（試合中ロックも解除して新しい試合で測り直す）
     this._prStep = 0; this._prHist.length = 0; this._prCool = 0; this._prTest = null; this._prLocked = false;
     if (this.quality === 'mobile') this.applyQuality(this.quality, true);
-    this.camYaw = yaw0; this.camPitch = -0.08;
+    this.camYaw = plan ? plan.members[0].yaw : yaw0; this.camPitch = -0.08;
     this.camDist = 3.4; this.camDistCur = 3.4;
     this._vmAds = 0;
     this.spectate = null;
