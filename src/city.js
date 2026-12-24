@@ -1,6 +1,7 @@
 // ===== 市街地・ビル内部・物理・破壊システム =====
 import * as THREE from 'three';
 import { setAssetsAnisotropy, loadAllAssets, onAssetsReady, assetsDone, getTexSet, getLeafTex, getLeafClusterTex, getTreeAsset, texPattern } from './assets.js';
+import { buildMall, updateMallCull, flushMall } from './mall.js';
 
 export const FLOOR_H = 4;
 const WALL_T = 0.3;
@@ -1254,16 +1255,17 @@ export class City {
     this.scene = this.root;
     this.layout = opts.layout || 'city';
     this.env = opts.env || 'day';
-    // レイアウトごとの世界の広さ：市街地は 7×7 区画の ±148、河川敷は従来の ±108 のまま
-    this.worldHalf = this.layout === 'city' ? CITY_WORLD_HALF : WORLD_HALF;
-    this.groundHalf = this.layout === 'city' ? CITY_WORLD_HALF : 130;
+    // レイアウトごとの世界の広さ：市街地は 7×7 区画の ±148、モールは ±70（約140m四方）、河川敷は従来の ±108 のまま
+    this.worldHalf = this.layout === 'city' ? CITY_WORLD_HALF : this.layout === 'mall' ? 70 : WORLD_HALF;
+    this.groundHalf = this.layout === 'city' ? CITY_WORLD_HALF : this.layout === 'mall' ? 70 : 130;
     this.worldSize = this.worldHalf * 2;
     this.groundSize = this.groundHalf * 2;
     this.rnd = mulberry32(20240607);
-    // コライダー空間ハッシュ：市街地は ±148 を覆う ±150・50セル、河川敷は従来のまま（-132..132・44セル）
+    // コライダー空間ハッシュ：市街地は ±148 を覆う ±150・50セル、モールは ±72・24セル、河川敷は従来のまま（-132..132・44セル）
     this.cell = 6;
-    this.gmin = this.layout === 'city' ? -150 : -132;
-    this.gn = this.layout === 'city' ? 50 : 44;
+    this.gmin = this.layout === 'city' ? -150 : this.layout === 'mall' ? -72 : -132;
+    this.gn = this.layout === 'city' ? 50 : this.layout === 'mall' ? 24 : 44;
+    this.BoxBatch = BoxBatch; this.QuadBatch = QuadBatch;
     this.grid = new Array(this.gn * this.gn); for (let i = 0; i < this.grid.length; i++) this.grid[i] = [];
     this.zones = [];
     this.sectors = {};
@@ -1308,11 +1310,19 @@ export class City {
     this.doors.length = 0; this.nodes.length = 0; this.lightSpots.length = 0;
     this.lamps.length = 0; this.extras.length = 0; this.debris = [];
     this.debrisMesh = null;
+    this.mall = null; this._extraPools = null;
   }
 
   // ====== 構築 ======
   build() {
     const s = this.scene;
+    // 市街地D（ショッピングモール）：専用ビルダー（既存4ステージの処理には入らない）
+    if (this.layout === 'mall') {
+      this.texConcrete = concreteTextures();
+      this.texGlass = glassTextures();
+      buildMall(this);
+      return;
+    }
     this.texConcrete = concreteTextures();
     this.texGlass = glassTextures();
     this.texOffice = officeTextures();
@@ -2633,6 +2643,7 @@ export class City {
   }
 
   flush() {
+    if (this.layout === 'mall') { flushMall(this); return; }
     this.pConcrete.flush(); this.pOffice.flush(); this.pBrick.flush(); this.pGlass.flush(); this.pCar.flush(); this.pWheel.flush();
     this.pLight.flush(); this.pPole.flush(); this.pGlow.flush();
     this.pTrunk.flush(); this.pLeaf.flush(); this.pTank.flush(); this.pMetalCyl.flush();
@@ -4602,6 +4613,7 @@ export class City {
   // ====== 毎フレーム ======
   update(dt, actors, camPos, q) {
     if (this._ovRefresh > 0 && this.overlayTex) { this._ovRefresh--; this.overlayTex.needsUpdate = true; }
+    if (this.mall) updateMallCull(this, camPos);
     this._updateTrees(dt, camPos, q);
     this._updateSectors(camPos, q);
     this._updateLoopFade(dt);

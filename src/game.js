@@ -152,6 +152,13 @@ export const SPAWN_RULES = {
   respawnEnemyMinDist: 60, respawnPrevMinDist: 30, invulnTime: 2.0,
   timeBudgetMs: 44,
 };
+// 市街地D（モール）の開始位置ルール：2〜4チーム・最大16人、半分以上を室内、敵30m以上＆視線なし、味方15m以上
+// 復活は敵25m以上＆見えない場所
+export const SPAWN_RULES_MALL = {
+  enemyMinDist: 30, allyMinDist: 15, indoorRatio: 0.5,
+  respawnEnemyMinDist: 25, respawnPrevMinDist: 30, invulnTime: 2.0,
+  timeBudgetMs: 64,
+};
 // 市街地のチーム分散アンカー（チームを割り当てる4方向の目安位置。隣同士145m・向かい同士202m）
 const SPAWN_ANCHORS4 = [[-20, -101], [101, -20], [20, 101], [-101, 20]];
 const SPAWN_CAT = { road: ['street', 'plaza'], indoor: ['center', 'window'], roof: ['roof', 'roofEdge'], river: ['bank'] };
@@ -683,7 +690,7 @@ export class Game {
   // ---------- 開始位置（1人ずつランダム） ----------
   _buildSpawnCandidates() {
     const city = this.city;
-    const layout = city.layout === 'river' ? 'river' : 'city';
+    const layout = city.layout === 'river' ? 'river' : city.layout === 'mall' ? 'mall' : 'city';
     if (this._spawnCand && this._spawnCand.city === city && this._spawnCand.layout === layout) return this._spawnCand;
     const R = BODY.radius;
     const freeAt = (x, y, z) => {
@@ -702,6 +709,12 @@ export class Game {
       let cat = null;
       if (layout === 'river') {
         if (SPAWN_CAT.river.includes(n.kind)) cat = 'road';
+      } else if (layout === 'mall') {
+        // モール：室内（1F〜3Fの通路・窓際・店内）／屋上／屋外（道路・歩道）
+        if (n.b && n.b.mall) {
+          if (n.y < 11.5 && (n.kind === 'center' || n.kind === 'window' || n.kind === 'store')) cat = 'indoor';
+          else if (n.y >= 11.5 && (n.kind === 'roof' || n.kind === 'roofEdge')) cat = 'roof';
+        } else if (!n.b && n.kind === 'street') cat = 'road';
       } else if (SPAWN_CAT.road.includes(n.kind)) cat = 'road';
       else if (n.b && SPAWN_CAT.indoor.includes(n.kind) && n.y < n.b.height - 0.01) cat = 'indoor';
       else if (n.b && SPAWN_CAT.roof.includes(n.kind)) cat = 'roof';
@@ -710,8 +723,8 @@ export class Game {
       if (Math.abs(x) > city.worldHalf - 1.5 || Math.abs(z) > city.worldHalf - 1.5) continue;
       if (!freeAt(x, y, z)) continue;
       list.push({
-        id: n.id, x, y, z, cat,
-        floor: n.b ? (cat === 'roof' ? n.b.floors : Math.round(n.y / FLOOR_H)) : 0,
+        id: n.id, x, y, z, cat, kind: n.kind,
+        floor: n.b ? (n.b.mall ? (cat === 'roof' ? 3 : Math.round(n.y / FLOOR_H)) : (cat === 'roof' ? n.b.floors : Math.round(n.y / FLOOR_H))) : 0,
         bId: n.b ? n.b.id : -1, floors: n.b ? n.b.floors : 0,
         bank: layout === 'river' ? Math.sign(z) : 0,
       });
@@ -1019,6 +1032,205 @@ export class Game {
     };
   }
 
+  // ===== 市街地D（モール）の開始位置：2〜4チーム・最大16人、半分以上を室内に。敵は30m以上＆視線なし、味方は15m以上 =====
+  // 先に距離だけで候補を絞り、視線判定は選んだ人（とすでに置いた敵）にだけ行う。計算が間に合わない端末でも固まらせない。
+  _sampleSpawnPlanMall(teams) {
+    const cand = this._buildSpawnCandidates();
+    if (!cand.list.length) return null;
+    const list = cand.list;
+    const nT = teams.length;
+    const sizes = teams.map(T => Math.max(MIN_MEMBERS, Math.min(MAX_MEMBERS, T.count || T.members.length)));
+    const total = sizes.reduce((a, b) => a + b, 0);
+    if (list.length < total) return null;
+    const indoorAll = list.filter(c => c.cat === 'indoor');
+    const outAll = list.filter(c => c.cat === 'road' || c.cat === 'roof');
+    const quota = Math.ceil(total * SPAWN_RULES_MALL.indoorRatio);   // 半分以上（切り上げ）を室内に
+    if (indoorAll.length < quota || outAll.length < total - quota) return null;
+    // チームごとの室内人数（合計が quota 以上になるよう振り分け、どちらのプールも使えるようにする）
+    const tOrder = Array.from({ length: nT }, (_, i) => i);
+    for (let i = tOrder.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [tOrder[i], tOrder[j]] = [tOrder[j], tOrder[i]]; }
+    const kIn = sizes.map(s => Math.min(s, Math.floor(quota / nT)));
+    let assigned = kIn.reduce((a, b) => a + b, 0);
+    let g2 = 0;
+    while (assigned < quota && g2++ < 64) { for (const t of tOrder) { if (kIn[t] < sizes[t]) { kIn[t]++; assigned++; if (assigned >= quota) break; } } }
+    if (assigned < quota) return null;
+    const R = SPAWN_RULES_MALL;
+    const snipers = teams.map((T, t) => { const s = this._spawnSniperOf(T); return s >= 0 && s < sizes[t] ? s : -1; });
+    // チームごとの担当エリア（モールの4隅）。チーム同士が向かい合う場所に固まらないよう、距離と視線の条件はこの中で満たす
+    const anchors4 = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
+    { const r0 = (Math.random() * 4) | 0; const dir = Math.random() < 0.5 ? 1 : -1; for (let i = 0; i < 4; i++) { const j = (((r0 + dir * i) % 4) + 4) % 4; const tmp = anchors4[i]; anchors4[i] = anchors4[j]; anchors4[j] = tmp; } }
+    const teamAnchor = new Array(nT);
+    if (nT === 2) { teamAnchor[0] = anchors4[0]; teamAnchor[1] = anchors4[2]; }
+    else for (let t = 0; t < nT; t++) teamAnchor[t] = anchors4[t];
+    const los = this._spawnLosMall && this._spawnLosMall.list === list ? this._spawnLosMall.map : (this._spawnLosMall = { list, map: new Map() }).map;
+    const hiddenPair = (a, b) => {
+      const key = a.id < b.id ? a.id * 131072 + b.id : b.id * 131072 + a.id;
+      let v = los.get(key);
+      if (v === undefined) { v = this._spawnNoSight(a, b); los.set(key, v); }
+      return v;
+    };
+    const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = a[i]; a[i] = a[j]; a[j] = t; } return a; };
+    const t0 = performance.now();
+    const deadline = t0 + R.timeBudgetMs;
+    let attempts = 0;
+
+    const pickTeam = (inC, outC, kin, kout, sniperIdx, hidden, hardDeadline, greedy) => {
+      const chosen = [];
+      const okAlly = (c) => { for (const o of chosen) { if (o.id === c.id) return false; if (_spDXZ(c, o) < R.allyMinDist + 0.05) return false; } return true; };
+      if (greedy) {
+        const pickN = (src, n) => {
+          for (let k = 0; k < n; k++) {
+            let got = null;
+            for (let i = 0; i < src.length; i++) {
+              const c = src[i];
+              if (!okAlly(c)) continue;
+              if (hidden && !hidden(c)) continue;
+              got = c; break;
+            }
+            if (!got) return false;
+            chosen.push(got);
+            const idx = src.indexOf(got); src.splice(idx, 1);
+          }
+          return true;
+        };
+        if (!pickN(inC, kin) || !pickN(outC, kout)) return null;
+      } else {
+        let visited = 0; const LIMIT = 1400;
+        const dfs = (iL, oL) => {
+          if (iL <= 0 && oL <= 0) return true;
+          if ((visited & 31) === 0 && performance.now() > hardDeadline) return false;
+          if (visited++ > LIMIT) return false;
+          const useIn = iL > 0;
+          const src = useIn ? inC : outC;
+          for (let n = 0; n < src.length; n++) {
+            const c = src[n];
+            if (!okAlly(c)) continue;
+            if (hidden && !hidden(c)) continue;
+            chosen.push(c);
+            if (dfs(useIn ? iL - 1 : iL, useIn ? oL : oL - 1)) return true;
+            chosen.pop();
+            if (performance.now() > hardDeadline) return false;
+            if (visited > LIMIT) return false;
+          }
+          return false;
+        };
+        if (!dfs(kin, kout)) return null;
+      }
+      const ind = chosen.filter(c => c.cat === 'indoor');
+      const outd = chosen.filter(c => c.cat !== 'indoor');
+      const arr = [...ind, ...outd];
+      if (sniperIdx >= 0) {
+        // 狙撃手は高い場所（屋上→2F/3Fの窓際→それ以外の高い場所）に寄せる
+        let bi = -1, bs = -1e9;
+        for (let i = 0; i < arr.length; i++) { const c = arr[i]; const sc = (c.cat === 'roof' ? 100 : 0) + c.y + (c.cat === 'indoor' && c.floor >= 1 ? 20 : 0); if (sc > bs) { bs = sc; bi = i; } }
+        if (bi >= 0 && bi !== sniperIdx) { const tmp = arr[sniperIdx]; arr[sniperIdx] = arr[bi]; arr[bi] = tmp; }
+      }
+      return arr;
+    };
+
+    const makeAttempt = (minDist, strictLOS, hardDeadline, greedy) => {
+      const sel = new Array(nT); const flat = [];
+      const order = shuffle(Array.from({ length: nT }, (_, i) => i));
+      const dMin = minDist + 0.05;
+      for (let oi = 0; oi < nT; oi++) {
+        const t = order[oi]; const size = sizes[t], kin = kIn[t], kout = size - kin;
+        const ax = teamAnchor[t][0], az = teamAnchor[t][1];
+        const inC = [], outC = [];
+        for (const c of indoorAll) {
+          if (c.x * ax < -1 || c.z * az < -1) continue;
+          let ok = true;
+          for (let f = 0; f < flat.length; f++) { const o = flat[f]; if (_spDXZ(c, o) < dMin || _spD3(c, o) < dMin) { ok = false; break; } }
+          if (ok) inC.push(c);
+        }
+        for (const c of outAll) {
+          if (c.x * ax < -1 || c.z * az < -1) continue;
+          let ok = true;
+          for (let f = 0; f < flat.length; f++) { const o = flat[f]; if (_spDXZ(c, o) < dMin || _spD3(c, o) < dMin) { ok = false; break; } }
+          if (ok) outC.push(c);
+        }
+        if (inC.length < kin || outC.length < kout) return null;
+        // 並び順に偏りを持たせる（店内→通路、自分の担当エリアの奥→手前）。先頭の候補から試すので、条件を満たしやすい組に当たりやすい
+        for (const c of inC) c._s1 = (c.kind === 'store' ? 0 : c.kind === 'window' ? 1.1 : 2.2) + Math.random() * 1.4;
+        inC.sort((a, b) => a._s1 - b._s1);
+        for (const c of outC) c._s2 = -(ax * c.x + az * c.z) * 0.05 + (c.cat === 'roof' ? 0.8 : 0) + Math.random() * 2.2;
+        outC.sort((a, b) => a._s2 - b._s2);
+        const hidden = strictLOS && flat.length ? (c) => flat.every(o => hiddenPair(c, o)) : null;
+        const arr = pickTeam(inC, outC, kin, kout, snipers[t], hidden, hardDeadline, greedy);
+        if (!arr) return null;
+        sel[t] = arr; for (const c of arr) flat.push(c);
+      }
+      let visiblePairs = 0;
+      for (let a = 0; a < nT; a++) for (let b = a + 1; b < nT; b++) for (const p of sel[a]) for (const q of sel[b]) {
+        if (!hiddenPair(p, q)) { if (strictLOS) return null; visiblePairs++; }
+      }
+      return { sel, visiblePairs, minDist };
+    };
+
+    // 視線なし必須（30m）→ 30mは守って視線だけ緩和（見える組が最少）→ 距離のみの予備（同じ場所に固まらせない）
+    let res = null, relaxed = 0;
+    for (let a = 0; a < 80; a++) {
+      if (performance.now() > deadline - 5) break;
+      attempts++;
+      const r = makeAttempt(R.enemyMinDist, true, deadline - 2, false);
+      if (r) { res = r; break; }
+    }
+    if (!res) {
+      // 時間切れ間際でも、まずは視線なしのまま「当たりやすい並び」で数回だけ貪欲に試す（遅い端末用。最大＋30ms）
+      const late = deadline + 30;
+      for (let a = 0; a < 16 && !res; a++) {
+        if (performance.now() > late) break;
+        attempts++;
+        const r = makeAttempt(R.enemyMinDist, true, late, true);
+        if (r) { res = r; break; }
+      }
+    }
+    if (!res) {
+      relaxed = 1; let best = null;
+      const late2 = deadline + 30;
+      for (let a = 0; a < 40; a++) {
+        if (performance.now() > late2) break;
+        attempts++;
+        const r = makeAttempt(R.enemyMinDist, false, late2, true);
+        if (r) { if (r.visiblePairs === 0) { res = r; relaxed = 0; break; } if (!best || r.visiblePairs < best.visiblePairs) best = r; }
+      }
+      if (!res && best) res = best;
+    }
+    if (!res) {
+      relaxed = 2;
+      for (let a = 0; a < 40 && !res; a++) { attempts++; const r = makeAttempt(R.enemyMinDist, false, Infinity, true); if (r) res = r; }
+    }
+    if (!res) return null;
+    const members = [];
+    for (let t = 0; t < nT; t++) for (let i = 0; i < sizes[t]; i++) members.push(this._spawnMember(res.sel[t][i], t, i));
+    let minCross = Infinity;
+    for (let a = 0; a < nT; a++) for (let b = a + 1; b < nT; b++) for (const p of res.sel[a]) for (const q of res.sel[b]) minCross = Math.min(minCross, _spDXZ(p, q), _spD3(p, q));
+    const ms = +(performance.now() - t0).toFixed(2);
+    const indoorCount = members.filter(m => m.cat === 'indoor').length;
+    return {
+      flow: 'mall', attempts, relaxed, visiblePairs: res.visiblePairs, minCross: +minCross.toFixed(1), ms,
+      zones: tOrder, kElev: kIn, kIn, indoorCount, quota, members, anchors: teamAnchor,
+      spawn: teams.map((_, t) => members.filter(m => m.team === t).map(m => [m.x, m.z])),
+    };
+  }
+
+  // 抽選がどうしても間に合わなかった時の非常用（固まらせない：4方向・各階に散らす）
+  _mallEmergencySpawn(teams) {
+    const slots = [
+      [0, 0, -21], [0, 0, 21], [34, 0, 0], [-34, 0, 0], [-33, 4, 10], [33, 4, -10], [-33, 8, -10], [33, 8, 10],
+      [-20, 0, 19], [20, 0, -19], [20, 0, 19], [-20, 0, -19], [0, 12, -18], [0, 12, 18], [-30, 12, 0], [30, 12, 0],
+    ];
+    const members = [];
+    let k = 0;
+    teams.forEach((T, t) => {
+      const size = Math.max(MIN_MEMBERS, Math.min(MAX_MEMBERS, T.count || T.members.length));
+      for (let i = 0; i < size; i++) {
+        const [x, y, z] = slots[k % slots.length]; k++;
+        members.push(this._spawnMember({ x, y, z, cat: y > 0 && y < 11 ? 'indoor' : (y >= 11 ? 'roof' : 'road'), floor: Math.round(y / 4), bId: 0, floors: 3, bank: 0 }, t, i));
+      }
+    });
+    return { flow: 'mall', attempts: 0, relaxed: 3, visiblePairs: 0, minCross: 0, ms: 0, zones: [], kElev: teams.map(T => Math.ceil((T.count || 3) / 2)), indoorCount: members.filter(m => m.cat === 'indoor').length, quota: Math.ceil(members.length / 2), members, spawn: teams.map((_, t) => members.filter(m => m.team === t).map(m => [m.x, m.z])), emergency: true };
+  }
+
   // 試合ごとに setup のチーム配列を正規化する（旧 setup.ally/enemy も受け付ける）
   _normalizeTeams(setup) {
     let raw;
@@ -1071,24 +1283,35 @@ export class Game {
     const teamSizes = this.teams.map(T => T.count);
     // ---- 開始位置を選ぶ（設定ONで1人ずつランダム・OFFは従来どおり） ----
     const S0 = this.ui.settings || {};
-    const layoutKey = this.city.layout === 'river' ? 'river' : 'city';
+    const layoutKey = this.city.layout === 'river' ? 'river' : this.city.layout === 'mall' ? 'mall' : 'city';
     let spawn = null, yaw0 = SPAWN_FIXED[1], plan = null;
     this.lastSpawn = null;
     if (S0.randomSpawn !== false) {
-      plan = this._sampleSpawnPlan(layoutKey, this.teams);
+      plan = layoutKey === 'mall' ? this._sampleSpawnPlanMall(this.teams) : this._sampleSpawnPlan(layoutKey, this.teams);
       if (plan) {
         this.lastSpawn = {
           random: true, layout: layoutKey, mode: plan.flow, k: plan.k || 0, attempts: plan.attempts,
           nearAvg: plan.nearAvg || null, nearDiff: plan.nearDiff || null, members: plan.members, spawn: plan.spawn,
           yaw0: plan.members[0].yaw, teamCount: nTeams, teamSizes, relaxed: plan.relaxed || 0,
           visiblePairs: plan.visiblePairs || 0, minCross: plan.minCross, ms: plan.ms, zones: plan.zones, kElev: plan.kElev,
+          indoorCount: plan.indoorCount, quota: plan.quota,
         };
       }
+    }
+    if (!plan && layoutKey === 'mall') {
+      // 非常用：抽選が返らなくても市街地の固定位置（市外の座標）には戻さない
+      plan = this._mallEmergencySpawn(this.teams);
+      this._mallEmergencyUsed = (this._mallEmergencyUsed || 0) + 1;
+      this.lastSpawn = {
+        random: true, layout: layoutKey, mode: 'mall-emergency', k: 0, attempts: 0, members: plan.members, spawn: plan.spawn,
+        yaw0: plan.members[0].yaw, teamCount: nTeams, teamSizes, relaxed: 3, visiblePairs: 0, minCross: plan.minCross, ms: 0,
+        zones: [], kElev: plan.kElev, indoorCount: plan.indoorCount, quota: plan.quota,
+      };
     }
     if (!plan) {
       this.lastSpawn = { random: false, layout: layoutKey, mode: 'legacy', index: -1, total: 0, yaw0, spawn: null, teamCount: nTeams, teamSizes };
     }
-    const legacySpawn = nTeams === 2 && teamSizes[0] === 3 && teamSizes[1] === 3;
+    const legacySpawn = layoutKey !== 'mall' && nTeams === 2 && teamSizes[0] === 3 && teamSizes[1] === 3;
     const flatStart = teamSizes.map((_, t) => teamSizes.slice(0, t).reduce((a, b) => a + b, 0));
     let mi = 0;
     for (let team = 0; team < nTeams; team++) {
@@ -1312,6 +1535,7 @@ export class Game {
 
   // 復活場所：開始位置と同じ候補から、敵と60m以上・敵から見えない・直前の場所から30m以上離す
   _pickRespawnPoint(a) {
+    if (this.city.layout === 'mall') return this._pickRespawnPointMall(a);
     const cand = this._buildSpawnCandidates();
     const list = cand.list;
     if (!list.length) return null;
@@ -1345,6 +1569,49 @@ export class Game {
       this._respawnStats.total++;
       if (relaxed === 1) this._respawnStats.relaxed1++;
       else if (relaxed === 2) this._respawnStats.relaxed2++;
+    }
+    return c;
+  }
+
+  // モールの復活場所：敵から25m以上・敵から見えない・直前の場所から30m以上。距離で絞ってから候補だけ視線を見る
+  _pickRespawnPointMall(a) {
+    const cand = this._buildSpawnCandidates();
+    const list = cand.list;
+    if (!list.length) return null;
+    const R = SPAWN_RULES_MALL;
+    const foes = this.actors.filter(e => !e.dead && e.team !== a.team);
+    const prev = a.lastDeathPos || a.pos;
+    const prevOK = (c) => Math.hypot(c.x - prev.x, c.z - prev.z) >= R.respawnPrevMinDist || Math.abs(c.y - prev.y) > 2.5;
+    const distOK = (c, minD) => foes.every(f => Math.hypot(c.x - f.pos.x, c.y - f.pos.y, c.z - f.pos.z) >= minD);
+    const hiddenOK = (c) => foes.every(f => {
+      _spA.set(f.pos.x, f.pos.y + 1.62, f.pos.z);
+      _spB.set(c.x, c.y + 1.0, c.z);
+      _spC.set(c.x, c.y + 1.62, c.z);
+      return !this.city.lineOfSight(_spA, _spB) && !this.city.lineOfSight(_spA, _spC);
+    });
+    const far = list.filter(c => distOK(c, R.respawnEnemyMinDist));
+    const near = far.filter(prevOK);
+    const shuf = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = arr[i]; arr[i] = arr[j]; arr[j] = t; } return arr; };
+    let pool = []; let relaxed = 0;
+    for (const c of shuf(near.slice())) { if (pool.length >= 10) break; if (hiddenOK(c)) pool.push(c); }
+    if (!pool.length) { relaxed = 1; for (const c of shuf(far.slice())) { if (pool.length >= 10) break; if (hiddenOK(c)) pool.push(c); } }
+    if (!pool.length) { relaxed = 2; pool = near.length ? near : far; }
+    if (!pool.length) {
+      let best = null, bd = -1;
+      for (const c of list) {
+        let m = 1e9;
+        for (const f of foes) m = Math.min(m, Math.hypot(c.x - f.pos.x, c.y - f.pos.y, c.z - f.pos.z));
+        if (!prevOK(c)) m *= 0.5;
+        if (m > bd) { bd = m; best = c; }
+      }
+      pool = best ? [best] : []; relaxed = 3;
+    }
+    const c = pool[(Math.random() * pool.length) | 0] || null;
+    if (c) {
+      this._respawnStats = this._respawnStats || { total: 0, relaxed1: 0, relaxed2: 0 };
+      this._respawnStats.total++;
+      if (relaxed >= 1) this._respawnStats.relaxed1++;
+      if (relaxed >= 2) this._respawnStats.relaxed2++;
     }
     return c;
   }
@@ -1926,6 +2193,15 @@ export class Game {
       const s = this.shakeAmt * 0.32 * shakeMul;
       cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s; cam.position.z += (Math.random() - 0.5) * s;
       this.shakeAmt *= Math.exp(-dt * 7);
+    }
+    // 壁・天井へのめり込み防止（モール。観戦中も同じ）：頭からカメラへの線を遮る壁・床・天井があれば手前へ寄せる
+    if (this.city && this.city.layout === 'mall') {
+      const toC = _v4.subVectors(cam.position, head); const dc = toC.length();
+      if (dc > 0.05) {
+        toC.divideScalar(dc);
+        const hc = this.city.raycast(head, toC, dc + 0.02);
+        if (hc && hc.t < dc) cam.position.copy(head).addScaledVector(toC, Math.max(0.22, hc.t - 0.16));
+      }
     }
     cam.rotation.set(this.camPitch + this.camKickP * 0.6, yaw, 0);
     // 近すぎる場合は自分を隠す（ADSは肩越しで残す）

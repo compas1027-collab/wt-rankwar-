@@ -1214,6 +1214,38 @@ export class UI {
     }
     g.strokeStyle = '#3b4658'; g.lineWidth = 2;
     g.strokeRect(P(-WH), P(-WH), WH * 2 / W * S, WH * 2 / W * S);
+    if (city.layout === 'mall') {
+      // 市街地D（モール）：リング道路・モール外形・吹き抜け・外の低いビル
+      g.fillStyle = '#262b32';
+      g.fillRect(P(-70), P(29), 140 / W * S, 8 / W * S); g.fillRect(P(-70), P(-37), 140 / W * S, 8 / W * S);
+      g.fillRect(P(44), P(-70), 8 / W * S, 140 / W * S); g.fillRect(P(-52), P(-70), 8 / W * S, 140 / W * S);
+      for (const b of city.buildings) {
+        if (b.mall) continue;
+        g.fillStyle = '#3a4456'; g.fillRect(P(b.x0), P(b.z0), b.w / W * S, b.d / W * S);
+        g.strokeStyle = '#6d7f9c'; g.lineWidth = 1.5; g.strokeRect(P(b.x0), P(b.z0), b.w / W * S, b.d / W * S);
+      }
+      // モール本体（店ブロック）
+      g.fillStyle = '#3d4a5e'; g.fillRect(P(-40), P(-25), 80 / W * S, 50 / W * S);
+      g.fillStyle = '#556277';
+      for (const r of [[18, -24.4, 39.4, 24.4], [-39.4, -24.4, -18, 24.4], [-18, 15, 18, 24.4], [-18, -24.4, 18, -15]]) {
+        g.fillRect(P(r[0]), P(r[1]), (r[2] - r[0]) / W * S, (r[3] - r[1]) / W * S);
+      }
+      g.strokeStyle = '#9fb3d4'; g.lineWidth = 2.5; g.strokeRect(P(-40), P(-25), 80 / W * S, 50 / W * S);
+      // 吹き抜け
+      g.fillStyle = '#16202c'; g.fillRect(P(-10), P(-7), 20 / W * S, 14 / W * S);
+      g.strokeStyle = '#5c718f'; g.lineWidth = 1.5; g.strokeRect(P(-10), P(-7), 20 / W * S, 14 / W * S);
+      g.fillStyle = '#c8d4ea'; g.font = 'bold 20px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('MALL', P(0), P(0));
+      // 出入口（4方向）
+      g.fillStyle = '#7dffb0';
+      for (const [ex, ez, ew, eh] of [[-3.2, 24.4, 6.4, 1.4], [-3.2, -25.8, 6.4, 1.4], [39.4, -3.2, 1.4, 6.4], [-40.8, -3.2, 1.4, 6.4]]) g.fillRect(P(ex), P(ez), ew / W * S, eh / W * S);
+      this.mmBase = c; this.mmScale = S / W;
+      const mm = $('minimap');
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      mm.width = mm.clientWidth * dpr || 300; mm.height = mm.clientHeight * dpr || 300;
+      this.mmCtx = mm.getContext('2d');
+      return;
+    }
     for (const b of city.buildings) {
       g.fillStyle = '#3a4456'; g.fillRect(P(b.x0), P(b.z0), b.w / W * S, b.d / W * S);
       g.fillStyle = '#4b5870'; g.fillRect(P(b.x0) + 3, P(b.z0) + 3, b.w / W * S - 6, b.d / W * S - 6);
@@ -1315,7 +1347,20 @@ export class UI {
         ctx.strokeStyle = '#ffd36a'; ctx.lineWidth = 1.2 * u; ctx.beginPath(); ctx.arc(x, z, 6.5 * u, 0, 7); ctx.stroke();
         const bb = game.city.buildingAt(a.pos.x, a.pos.y, a.pos.z);
         const fl = Math.floor((a.pos.y + 0.5) / FLOOR_H);
-        ctx.fillStyle = '#ffd36a'; ctx.font = `bold ${8 * u}px sans-serif`; ctx.fillText(fl >= bb.floors ? 'R' : (fl + 1) + 'F', x + 6 * u, z - 5 * u);
+        ctx.fillStyle = '#ffd36a'; ctx.font = `bold ${8 * u}px sans-serif`; ctx.fillText(bb.mall ? (fl >= 3 ? 'R' : (fl + 1) + 'F') : (fl >= bb.floors ? 'R' : (fl + 1) + 'F'), x + 6 * u, z - 5 * u);
+      }
+      // モール：自分と階が違う相手にはレーダーで上▲・下▼を出す
+      if (game.city.layout === 'mall' && !a.isPlayer) {
+        const dy = a.pos.y - p.pos.y;
+        if (dy > 1.6 || dy < -1.6) {
+          const up = dy > 0; const ty = z + (up ? -11 : 11) * u;
+          ctx.fillStyle = a.team === 0 ? teamCol(0) : teamCol(a.team);
+          ctx.strokeStyle = '#0b0e14'; ctx.lineWidth = 1.4 * u;
+          ctx.beginPath();
+          if (up) { ctx.moveTo(x, ty - 4.5 * u); ctx.lineTo(x + 4.5 * u, ty + 3.5 * u); ctx.lineTo(x - 4.5 * u, ty + 3.5 * u); }
+          else { ctx.moveTo(x, ty + 4.5 * u); ctx.lineTo(x + 4.5 * u, ty - 3.5 * u); ctx.lineTo(x - 4.5 * u, ty - 3.5 * u); }
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
       }
       if (game.player && game.player.lockTarget === a) { ctx.strokeStyle = '#ffdd33'; ctx.lineWidth = 2 * u; ctx.strokeRect(x - 7 * u, z - 7 * u, 14 * u, 14 * u); }
       ctx.globalAlpha = 1;

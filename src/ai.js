@@ -238,6 +238,8 @@ export class AIController {
         } else if (w.kind === 'sniper') {
           if (dist < 18) { mx = -to.x + side.x * 0.5; mz = -to.z + side.z * 0.5; }
           else { mx = side.x * 0.4; mz = side.z * 0.4; }
+          // 終盤の広域レーダー中、見えていない相手には階をまたいで寄る（高所に居続けて見つけ合えないのを防ぐ）
+          if (!this.targetVisible && g.matchTime <= (g.radarEndTime || 90)) moveTo = this._navTarget(t.pos);
         } else {
           const want = (w.aiRange[0] + w.aiRange[1]) * 0.45;
           const k = dist > want + 6 ? 0.8 : dist < want - 6 ? -0.8 : 0;
@@ -280,8 +282,9 @@ export class AIController {
           // 敵を見失ったら「最後に見た場所」へ。着いた／見失い続けている時はその周辺を探し直す（非狙撃手は立ち止まらない）
           const lk = this.lastKnown || a.pos;
           this._huntT -= dt;
-          const farLk = Math.hypot(a.pos.x - lk.x, a.pos.z - lk.z) > 5;
-          const dToNode = this._huntDest ? Math.hypot(a.pos.x - this._huntDest.x, a.pos.z - this._huntDest.z) : 1e9;
+          // 階が違う相手（モール等の多層ステージ）は真上・真下でも「遠い」とみなす
+          const farLk = Math.hypot(a.pos.x - lk.x, a.pos.z - lk.z) > 5 || Math.abs((lk.y || 0) - a.pos.y) > 2.5;
+          const dToNode = this._huntDest ? Math.hypot(a.pos.x - this._huntDest.x, a.pos.y - this._huntDest.y, a.pos.z - this._huntDest.z) : 1e9;
           if (farLk && (dToNode > 1.0 || Math.abs(lk.y - a.pos.y) < 2.5)) {
             // 追跡先は0.7秒ごとに更新（敵が動くたびに経路が反転してすれ違い続けるのを防ぐ）
             if (dToNode <= 1.0) {
@@ -303,15 +306,18 @@ export class AIController {
                 const sc = Math.abs(d - want) + Math.random() * 10;
                 if (d > 6 && sc < bs) { bs = sc; best = n; }
               }
-              if (best) this.searchGoal = new THREE.Vector3(best.x, 0, best.z);
+              if (best) this.searchGoal = new THREE.Vector3(best.x, best.y || 0, best.z);
             }
             moveTo = this.searchGoal;
           }
           // 狙撃手は高所を確保。残り90秒の広域レーダー中は中央寄りの高所を選び直して合流を狙う
           if (this.isSniper && w.kind === 'sniper') {
-            this.perchT -= dt;
-            const eg = g.matchTime <= (g.radarEndTime || 90); if (!this.perch || this.perchT <= 0) { this.perch = eg ? this.pickPerch(_v2.set(0, 0, 0), true) : this.pickPerch(t.pos); this.perchT = 12; }
-            if (this.perch) moveTo = _v2.set(this.perch.x, this.perch.y, this.perch.z);
+            const endChase = g.matchTime <= (g.radarEndTime || 90) && !this.targetVisible;
+            if (!endChase) {
+              this.perchT -= dt;
+              const eg = g.matchTime <= (g.radarEndTime || 90); if (!this.perch || this.perchT <= 0) { this.perch = eg ? this.pickPerch(_v2.set(0, 0, 0), true) : this.pickPerch(t.pos); this.perchT = 12; }
+              if (this.perch) moveTo = _v2.set(this.perch.x, this.perch.y, this.perch.z);
+            }
           }
         }
       }
@@ -338,7 +344,7 @@ export class AIController {
               // 河川敷：岸辺の最前線（橋のたもと付近）へ寄って索敵する
               const front = nodes.filter(n => Math.abs(n.z) <= 64);
               const n = (front.length ? front : nodes)[(Math.random() * (front.length || nodes.length)) | 0];
-              this.goal = new THREE.Vector3(n.x, 0, n.z);
+              this.goal = new THREE.Vector3(n.x, n.y || 0, n.z);
             } else {
               // 標的不明：最後に見た場所（新しければ）か、中央寄りのノードへ寄って探す
               const seenFresh = this.lastKnownT && (g.time - this.lastKnownT < 25);
@@ -346,14 +352,14 @@ export class AIController {
                 // 最後に見た場所の最寄り道路上ノードへ向かう（生の座標へ直進して壁に詰まらない）
                 let bn = null, bd = 1e9;
                 for (const n of nodes) { const d = Math.hypot(n.x - this.lastKnown.x, n.z - this.lastKnown.z); if (d < bd) { bd = d; bn = n; } }
-                this.goal = new THREE.Vector3(bn.x, 0, bn.z);
+                this.goal = new THREE.Vector3(bn.x, bn.y || 0, bn.z);
               } else {
                 // 中央寄りの道路上ノードを75%、それ以外の道路上ノードを25%で選ぶ
                 // （座標を縮めて建物の中へ向かわせない＝壁に詰まってのスタックを防ぐ）
                 const centerPool = nodes.filter(n => Math.abs(n.x) <= 80 && Math.abs(n.z) <= 80);
                 const pool = centerPool.length && Math.random() < 0.75 ? centerPool : nodes;
                 const n = pool[(Math.random() * pool.length) | 0];
-                this.goal = new THREE.Vector3(n.x, 0, n.z);
+                this.goal = new THREE.Vector3(n.x, n.y || 0, n.z);
               }
             }
           }
@@ -368,7 +374,7 @@ export class AIController {
     // 広域レーダーに映る相手として遭遇しやすくする（交戦・待ち伏せ中は従来どおり着たまま）
     {
       const endg = g.matchTime <= (g.radarEndTime || 90);
-      const searching = endg && this.mode === 'roam';
+      const searching = endg && (this.mode === 'roam' || g.matchTime <= 25);
       if (!engage && a.optCd <= 0 && a.trion > ((OPTIONS[a.loadout.opt] && OPTIONS[a.loadout.opt].cost) || 0) + 8) {
         if (a.loadout.opt === 'bagworm' && a.bagworm && searching) inp.opt = true;
         if (a.loadout.opt === 'bagworm' && !a.bagworm && !searching && Math.random() < dt * 0.8 * P.bagMul) inp.opt = true;

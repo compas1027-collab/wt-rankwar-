@@ -231,8 +231,12 @@ export const STAGES = {
     key: 'city_fog', name: '市街地（霧・雪）', layout: 'city', env: 'fog', short: '市街地・霧雪',
     desc: '霧と雪で視界制限。接近戦とレーダーが効く。',
   },
+  mall: {
+    key: 'mall', name: '市街地D（ショッピングモール）', layout: 'mall', env: 'day', short: 'モール',
+    desc: '3階建ての大型モール（吹き抜け・渡り廊下2本・屋上・4方向の出入口）。階段4・エスカレーター2・屋上階段2。店の壁とガラスは壊せる。',
+  },
 };
-export const STAGE_ORDER = ['city_day', 'city_night', 'riverbed', 'city_fog'];
+export const STAGE_ORDER = ['city_day', 'city_night', 'riverbed', 'city_fog', 'mall'];
 
 // ===== チーム（最大4チーム） =====
 // チームの色は4色。自軍（チーム0）は青で固定。名前・レーダー・撃破通知・結果表・隊服の印で同じ色を使う。
