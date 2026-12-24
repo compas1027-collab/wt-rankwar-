@@ -133,13 +133,13 @@ export function getSpawnSets(layout) {
 // ===== 1人ずつランダムな開始位置（city.nodes から候補を作る） =====
 // 候補：市街地＝道路（street / plaza）・室内の各階（center / window）・屋上（roof / roofEdge）。
 // 階段・ドア・外階段は使わない。河川敷＝両岸の陸地（bank）。
-// 条件：6人は別々／敵とは45m以上かつ開始時に視線が通らない／味方同士は20〜70m／
+// 条件：6人は別々／敵とは70m以上かつ開始時に視線が通らない／味方同士は45〜130m／
 // 1チームにつき室内か屋上から始まるのは1〜2人／狙撃手は屋上か上の階を優先／
 // 両チームの室内人数と敵までの平均距離の差を小さくする。
 export const SPAWN_RULES = {
-  enemyMinDist: 45, allyMinDist: 20, allyMaxDist: 70,
+  enemyMinDist: 70, allyMinDist: 45, allyMaxDist: 130,
   elevatedMin: 1, elevatedMax: 2, balanceMaxDiff: 0.15,
-  respawnEnemyMinDist: 35, respawnPrevMinDist: 8, invulnTime: 2.0,
+  respawnEnemyMinDist: 60, respawnPrevMinDist: 30, invulnTime: 2.0,
 };
 const SPAWN_CAT = { road: ['street', 'plaza'], indoor: ['center', 'window'], roof: ['roof', 'roofEdge'], river: ['bank'] };
 const _spA = new THREE.Vector3(), _spB = new THREE.Vector3(), _spC = new THREE.Vector3(), _spD = new THREE.Vector3();
@@ -724,7 +724,7 @@ export class Game {
       }
       if (roads.length < 3 - k) continue;
       const all = elev.concat(roads);
-      // 味方同士は20〜70m（水平20m以上・3Dで70m以内）
+      // 味方同士は45〜130m（水平45m以上・3Dで130m以内）
       let ok = true;
       for (let i = 0; i < 3 && ok; i++) for (let j = i + 1; j < 3; j++) {
         if (_spDXZ(all[i], all[j]) < R.allyMinDist || _spD3(all[i], all[j]) > R.allyMaxDist) { ok = false; break; }
@@ -761,7 +761,7 @@ export class Game {
     for (let attempt = 0; attempt < 800; attempt++) {
       const t0 = this._pickCityTeam(road, elev, k, s0);
       if (!t0) continue;
-      // 敵チームは全員が45m以上・視線なしの候補だけから選ぶ
+      // 敵チームは全員が70m以上・視線なしの候補だけから選ぶ
       const foeOK = (c) => t0.every(f => _spDXZ(c, f) >= R.enemyMinDist && _spD3(c, f) >= R.enemyMinDist && this._spawnNoSight(c, f));
       const road1 = road.filter(foeOK), elev1 = elev.filter(foeOK);
       if (road1.length < 3 - k || elev1.length < k) continue;
@@ -1065,7 +1065,7 @@ export class Game {
     this._checkWipe(voluntary);
   }
 
-  // 復活場所：開始位置と同じ候補から、敵と35m以上・敵から見えない・直前と同じ場所は避ける
+  // 復活場所：開始位置と同じ候補から、敵と60m以上・敵から見えない・直前の場所から30m以上離す
   _pickRespawnPoint(a) {
     const cand = this._buildSpawnCandidates();
     const list = cand.list;
