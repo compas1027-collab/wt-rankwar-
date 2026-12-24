@@ -63,6 +63,7 @@ function exposeTestAPI(game, ui) {
     pos: v(a.pos), weapon: a.weaponKey, slot: a.slot, loadout: { ...a.loadout }, ammo: a.mag[a.weaponKey], reloadT: +a.reloadT.toFixed(2),
     bagworm: a.bagworm, chameleon: !!a.chameleon, shield: a.shieldOn, ads: !!a.ads, crouch: !!a.crouch, lod: a.human ? a.human.lod : -1,
     slowT: +Math.max(0, a.slowT).toFixed(2), weightT: +Math.max(0, a.weightT).toFixed(2), stats: { ...a.stats },
+    invulnT: +(a.invulnT || 0).toFixed(2), respawnT: +(a.respawnT || 0).toFixed(2), spawnCat: a.spawnCat || null,
   });
   window.__wt = {
     get game() { return game; },
@@ -86,6 +87,8 @@ function exposeTestAPI(game, ui) {
         fog: +game.scene.fog.density.toFixed(4), snow: !!game.snow, allyCommand: game.allyCommand,
         radarRange: game.radarRange,
         viewMode: game.viewMode, difficulty: game.difficulty,
+        respawn: !!game.ruleOptions.respawn, matchDuration: game.matchDuration || null,
+        respawnStats: game._respawnStats || null,
         escudos: game.city.escudoPool ? game.city.escudoPool.filter(t => t.alive).length : 0,
         vmVisible: !!(game.vmRoot && game.vmRoot.visible),
         camFov: +game.camera.fov.toFixed(1),
@@ -150,7 +153,9 @@ function exposeTestAPI(game, ui) {
     toggleView() { return game.toggleView(); },
     setDifficulty(key) { ui.setDifficulty(key); return game.difficulty; },
     enemiesAI() { return game.ais.filter(ai => ai.a.team === 1).map(ai => ({ name: ai.a.name, skill: +ai.skill.toFixed(2), thinkMul: ai.prof.thinkMul, reactMul: ai.prof.reactMul, aimErrMul: ai.prof.aimErrMul, dodgeMul: ai.prof.dodgeMul, coordMul: ai.prof.coordMul, profile: ai.prof.key || null })); },
-    setSetting(k, val) { ui.settings[k] = val; if (k === 'quality') game.applyQuality(val); if (k === 'renderScale' || k === 'exposure') game.applyQuality(ui.settings.quality); if (k === 'volume') audio.setVolume(val); if (k === 'respawn') game.ruleOptions.respawn = val; if (k === 'touchScale') ui._applyTouchScale(); return ui.settings[k]; },
+    setSetting(k, val) { ui.settings[k] = val; if (k === 'quality') game.applyQuality(val); if (k === 'renderScale' || k === 'exposure') game.applyQuality(ui.settings.quality); if (k === 'volume') audio.setVolume(val); if (k === 'respawn') { ui.setup.rule = val ? 'respawn' : 'none'; game.ruleOptions.respawn = !!val; } if (k === 'touchScale') ui._applyTouchScale(); return ui.settings[k]; },
+    setRule(rule) { const r = rule === 'respawn' ? 'respawn' : 'none'; ui.setup.rule = r; game.ruleOptions.respawn = r === 'respawn'; return r; },
+    setMatchTime(sec) { const n = [180, 300, 480].includes(+sec) ? +sec : 300; ui.setup.matchTime = n; game.matchDuration = n; return n; },
     lastSpawn() { return game.lastSpawn; },
     spawnSets(layout) { return getSpawnSets(layout || (game.city && game.city.layout === 'river' ? 'river' : 'city')); },
     get settings() { return { ...ui.settings }; },

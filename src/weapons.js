@@ -196,7 +196,10 @@ export class WeaponSystem {
     if (a.bagworm && w.kind !== 'sniper') { this.game.toggleBagworm(a, false); }
     if (a.chameleon) { this.game.toggleChameleon(a, false); }
     if (w.kind !== 'melee' && a.reloadT > 0) return false;
-    return w.kind === 'melee' ? this.melee(a, w, force) : this.shoot(a, w, force);
+    const ok = w.kind === 'melee' ? this.melee(a, w, force) : this.shoot(a, w, force);
+    // 復活直後の無敵は自分が攻撃したら解除
+    if (ok && a.invulnT > 0) a.invulnT = 0;
+    return ok;
   }
 
   shoot(a, w, force = false) {
@@ -463,6 +466,11 @@ export class WeaponSystem {
     const game = this.game;
     let blocked = false;
     const point = opts.point || t.center(new THREE.Vector3());
+    // 復活直後の無敵時間中はダメージを受けない（自分が攻撃すると解除される）
+    if (t.invulnT > 0) {
+      this.particles.burst(point, 4, _c.setRGB(0.6, 1.4, 2.0), 2.4, 0.2, 0.18);
+      return;
+    }
     if (!opts.ignoreShield && t.shieldOn && dir) {
       const f = t.aimForward(_v3);
       const facing = -(f.x * dir.x + f.z * dir.z) / Math.max(1e-6, Math.hypot(dir.x, dir.z));

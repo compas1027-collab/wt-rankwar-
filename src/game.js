@@ -1,6 +1,6 @@
 // ===== 試合進行・ルール・スコア・カメラ・プレイヤー操作 =====
 import * as THREE from 'three';
-import { RULES, BODY, WEAPONS, WEAPON_ORDER, OPTIONS, PRESETS, clonePreset, STAGES, COMMANDS, DIFFICULTY, ALLY_AI, VIEW_MODES } from './config.js';
+import { RULES, BODY, WEAPONS, OPTIONS, PRESETS, clonePreset, STAGES, COMMANDS, DIFFICULTY, ALLY_AI, VIEW_MODES } from './config.js';
 import { audio } from './audio.js';
 import { City, FLOOR_H, WORLD_HALF } from './city.js';
 import { Actor, makeWeaponModel } from './actor.js';
@@ -907,6 +907,7 @@ export class Game {
       });
     }
     this.score = [0, 0];
+    this._respawnStats = { total: 0, relaxed1: 0, relaxed2: 0 };
     this.matchTime = this.matchDuration || RULES.matchTime;
     // 解像度の自動段下げ状態は試合ごとにリセット（試合中ロックも解除して新しい試合で測り直す）
     this._prStep = 0; this._prHist.length = 0; this._prCool = 0; this._prTest = null; this._prLocked = false;
@@ -1026,6 +1027,8 @@ export class Game {
     const before = [this.score[0], this.score[1]];
     if (victim.isPlayer) this.clearAimToggle();
     victim.dead = true; victim.stats.deaths++;
+    victim.lastDeathPos = victim.pos.clone();
+    victim.invulnT = 0;
     victim.shieldOn = false; victim.bagworm = false; victim.ads = false;
     if (victim.chameleon) { victim.chameleon = false; victim.setChameleonVisual(false); }
     if (!killer && victim.lastAttacker && this.time - victim.lastHitT < 8) killer = victim.lastAttacker;
@@ -1049,22 +1052,73 @@ export class Game {
     this._checkWipe();
   }
 
+  // 復活場所：開始位置と同じ候補から、敵と35m以上・敵から見えない・直前と同じ場所は避ける
+  _pickRespawnPoint(a) {
+    const cand = this._buildSpawnCandidates();
+    const list = cand.list;
+    if (!list.length) return null;
+    const R = SPAWN_RULES;
+    const foes = this.actors.filter(e => !e.dead && e.team !== a.team);
+    const prev = a.lastDeathPos || a.pos;
+    const prevOK = (c) => Math.hypot(c.x - prev.x, c.z - prev.z) >= R.respawnPrevMinDist || Math.abs(c.y - prev.y) > 2.5;
+    const distOK = (c, minD) => foes.every(f => Math.hypot(c.x - f.pos.x, c.y - f.pos.y, c.z - f.pos.z) >= minD);
+    const hiddenOK = (c) => foes.every(f => {
+      _spA.set(f.pos.x, f.pos.y + 1.62, f.pos.z);
+      _spB.set(c.x, c.y + 1.0, c.z);
+      _spC.set(c.x, c.y + 1.62, c.z);
+      return !this.city.lineOfSight(_spA, _spB) && !this.city.lineOfSight(_spA, _spC);
+    });
+    let pool = list.filter(c => prevOK(c) && distOK(c, R.respawnEnemyMinDist) && hiddenOK(c));
+    let relaxed = 0;
+    if (!pool.length) { pool = list.filter(c => prevOK(c) && distOK(c, R.respawnEnemyMinDist)); relaxed = 1; }
+    if (!pool.length) {
+      let best = null, bd = -1;
+      for (const c of list) {
+        let m = 1e9;
+        for (const f of foes) m = Math.min(m, Math.hypot(c.x - f.pos.x, c.y - f.pos.y, c.z - f.pos.z));
+        if (!prevOK(c)) m *= 0.5;
+        if (m > bd) { bd = m; best = c; }
+      }
+      pool = best ? [best] : []; relaxed = 2;
+    }
+    const c = pool[(Math.random() * pool.length) | 0] || null;
+    if (c) {
+      this._respawnStats = this._respawnStats || { total: 0, relaxed1: 0, relaxed2: 0 };
+      this._respawnStats.total++;
+      if (relaxed === 1) this._respawnStats.relaxed1++;
+      else if (relaxed === 2) this._respawnStats.relaxed2++;
+    }
+    return c;
+  }
+
   revive(a) {
     a.dead = false; a.hp = BODY.hp; a.trion = BODY.trion; a.shieldHP = BODY.shieldHP;
     a.respawnT = 0; a.vel.set(0, 0, 0);
-    const sp = a.spawnPoint ? a.spawnPoint.clone() : new THREE.Vector3(0, 0, 0);
-    sp.x += (Math.random() - 0.5) * 3; sp.z += (Math.random() - 0.5) * 3;
-    a.pos.copy(sp); a.prevPos.copy(sp);
+    const c = this._pickRespawnPoint(a);
+    let sp;
+    if (c) { sp = new THREE.Vector3(c.x, c.y, c.z); a.spawnCat = c.cat; }
+    else {
+      sp = a.spawnPoint ? a.spawnPoint.clone() : new THREE.Vector3(0, 0, 0);
+      sp.x += (Math.random() - 0.5) * 3; sp.z += (Math.random() - 0.5) * 3;
+    }
+    a.pos.copy(sp); a.prevPos.copy(sp); a.onGround = true;
+    const yaw = c ? this._openYawAt(sp.x, sp.y, sp.z) : a.yaw;
+    a.yaw = a.aimYaw = yaw; a.prevYaw = yaw;
+    a.aimPoint.set(sp.x - Math.sin(yaw) * 20, sp.y + 1.4, sp.z - Math.cos(yaw) * 20);
+    a.spawnPoint.copy(sp);
+    a.invulnT = SPAWN_RULES.invulnTime;
     a.slot = 'main';
     a.chameleon = false; a.setChameleonVisual(false);
+    a.shieldOn = false; a.bagworm = false; a.ads = false; a.crouch = false;
     a.mag[a.loadout.main] = WEAPONS[a.loadout.main].mag || 0;
     a.mag[a.loadout.sub] = WEAPONS[a.loadout.sub].mag || 0;
     a.reloadT = 0;
     a.bailT = 0;
     a.model.visible = true;
+    if (a.ai) a.ai.reset();
     const hs = a.human.heightScale || 1; a.model.scale.set(hs, hs, hs); a.J.weapon.visible = true;
     this.weapons.particles.burst(a.center(_v), 24, new THREE.Color(0.7, 1.5, 2.2), 4, 0.6, 0.3);
-    if (a.isPlayer) { this.camYaw = a.yaw; this.ui.bigMessage('再出撃', '', 1.2); }
+    if (a.isPlayer) { this.camYaw = yaw; this.camPitch = -0.08; this.spectate = null; this.ui.bigMessage('再出撃', '2秒間 無敵（攻撃で解除）', 1.6); }
   }
 
   // 難易度の切り替え（ポーズ中でも即反映）
@@ -1176,7 +1230,7 @@ export class Game {
   }
 
   _checkWipe() {
-    // 練習モード（復帰あり）では全滅終了・生存点を無効にする
+    // 復活ありでは全滅終了・生存点を無効にする
     if (this.ruleOptions.respawn) return;
     const alive = [0, 0];
     for (const a of this.actors) if (!a.dead) alive[a.team]++;
@@ -1351,9 +1405,9 @@ export class Game {
     const p = this.player;
     if (!p || !WEAPONS[key]) return;
     const owned = p.loadout.main === key || p.loadout.sub === key;
-    // 通常の試合は編成したMAIN/SUBのみ。全13種の切替は練習モード限定
-    if (!owned && !this.ruleOptions.respawn) {
-      this.ui.flash('編成したMAIN/SUBのみ切替可能（全武器は練習モード）', 1.4);
+    // 編成したMAIN/SUBのみ切替可能（全武器切替は廃止）
+    if (!owned) {
+      this.ui.flash('編成したMAIN/SUBのみ切替可能', 1.3);
       return;
     }
     if (p.loadout.main === key) p.slot = 'main';
@@ -1366,32 +1420,19 @@ export class Game {
     this.ui.flash(`${WEAPONS[key].name}${p.slot === 'main' ? '（MAIN）' : '（SUB）'}`);
   }
 
-  // [ / ] キー：今のスロットの武器を全13種から前後に切替（練習モード限定）
+  // [ / ] キー：全武器切替は廃止（復活ありの試合にも付けない）
   cycleWeapon(dir) {
     const p = this.player;
     if (!p || p.dead) return;
-    if (!this.ruleOptions.respawn) {
-      this.ui.flash('全武器の切替は練習モード限定（通常は Q で MAIN/SUB）', 1.4);
-      return;
-    }
-    const slot = p.slot;
-    const cur = p.loadout[slot];
-    const i = WEAPON_ORDER.indexOf(cur);
-    const key = WEAPON_ORDER[(i + (dir >= 0 ? 1 : -1) + WEAPON_ORDER.length) % WEAPON_ORDER.length];
-    const other = slot === 'main' ? 'sub' : 'main';
-    if (p.loadout[other] === key) p.loadout[other] = cur;   // 同じ武器が両枠に残らないよう入れ替え
-    p.loadout[slot] = key;
-    this._takeWeaponAmmo(p, key);
-    this.clearAimToggle();
-    p.reloadT = 0; p._shownWeapon = null; p._equipVisual();
-    audio.play('swap');
-    this.ui.flash(`${WEAPONS[key].name}（${slot === 'main' ? 'MAIN' : 'SUB'}）`);
+    this.ui.flash('全武器の切替は廃止（Q で MAIN/SUB）', 1.3);
+    void dir;
   }
 
   // ---------- キャラ共通の更新 ----------
   updateActor(a, dt) {
     if (a.dead) return;
     const inp = a.input;
+    if (a.invulnT > 0) a.invulnT = Math.max(0, a.invulnT - dt);
     a.cooldown -= dt; a.meleeCd -= dt; a.dashCd -= dt; a.optCd -= dt;
     a.slowT -= dt; a.weightT -= dt; a.ghT -= dt; a.lungeT -= dt; a.dashT -= dt;
     if (a.reloadT > 0) {
@@ -1788,20 +1829,15 @@ export class Game {
   prewarm() {
     const p = this.player;
     if (p) {
-      // プレイヤは全武器を切り替えられるので、モデルを先に作っておく
-      if (p.preloadWeapons) {
-        const keys = [];
-        for (const k in WEAPONS) if (k !== p.loadout.main && k !== p.loadout.sub) keys.push(k);
-        p.preloadWeapons(keys);
-      }
+      // プレイヤは編成した MAIN/SUB のみ使う
       const keepSlot = p.slot;
       p.slot = 'sub'; p._shownWeapon = null; p._equipVisual();
       p.slot = 'main'; p._shownWeapon = null; p._equipVisual();
       p.slot = keepSlot || 'main'; p._shownWeapon = null; p._equipVisual();
     }
     this.weapons.prewarm();
-    // FPSビューモデル：全武器モデルを先に作ってコンパイルしておく（切替時の引っかかり対策）
-    if (this.vmRoot) { for (const k in WEAPONS) this._ensureVMWeapon(k); this._vmShown = null; }
+    // FPSビューモデル：MAIN/SUB のモデルを先に作ってコンパイルしておく（切替時の引っかかり対策）
+    if (this.vmRoot && p) { this._ensureVMWeapon(p.loadout.main); this._ensureVMWeapon(p.loadout.sub); this._vmShown = null; }
     // 全マテリアルのプログラムを先にコンパイル（初回描画のカクつき対策）
     try { this.renderer.compile(this.scene, this.camera); } catch (e) { console.warn('prewarm compile skipped', e); }
   }

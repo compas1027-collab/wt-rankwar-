@@ -141,6 +141,7 @@
     <h2>部隊編成</h2>
     <div id="formDiff" class="form-row"></div>
     <div id="formStage" class="form-row"></div>
+    <div id="formRule" class="form-row"></div>
     <div id="myLoadout" class="form-row"></div>
     <div class="form-cols">
       <div id="formAlly" class="form-col ally"></div>
@@ -191,9 +192,7 @@
         <tr><th>C</th><td>しゃがみ（押すたびに切替。タッチのCROUCHは押している間）</td></tr>
         <tr><th>T</th><td>視点切替（TPS三人称 ⇄ FPS一人称）</td></tr>
         <tr><th>R</th><td>リロード</td></tr>
-        <tr><th>1 〜 0</th><td>練習モード：全武器から選択（一覧の先頭10種）</td></tr>
-        <tr><th>[ / ]</th><td>練習モード：メイン武器を前後に切替（全13種を順送り）</td></tr>
-        <tr><th>Q</th><td>MAIN / SUB 切替（通常の試合はこの2つのみ）</td></tr>
+        <tr><th>Q</th><td>MAIN / SUB 切替（編成した2つのみ）</td></tr>
         <tr><th>E</th><td>オプション（グラスホッパー等）</td></tr>
         <tr><th>Tab / マウス中ボタン</th><td>ロックオン</td></tr>
         <tr><th>Z / X / V</th><td>味方AIへの指示（集合／突撃／援護）</td></tr>
@@ -235,10 +234,9 @@
       <label class="srow">難易度 <select id="sDifficulty"><option value="beginner">初級</option><option value="normal">標準</option><option value="hard">上級</option></select></label>
       <label class="srow">音量 <input id="sVol" type="range" min="0" max="1" step="0.05" value="0.7"><span id="sVolVal">0.70</span></label>
       <label class="srow">画面の明るさ <input id="sExp" type="range" min="0.6" max="1.6" step="0.05" value="1"><span id="sExpVal">1.00</span></label>
-      <label class="srow">練習モード（撃破後6秒で復帰） <input id="sRespawn" type="checkbox"></label>
       <label class="srow">実況テキストを表示 <input id="sCommentary" type="checkbox" checked></label>
       <label class="srow">開始位置をランダムにする <input id="sRandomSpawn" type="checkbox" checked></label>
-      <p class="hintline">ランク戦ルールでは撃破されたら試合終了まで復帰しません。練習モードは設定したときだけ有効です。</p>
+      <p class="hintline">復活ルールは編成画面で選べます（初期値は復活なし＝原作ルール）。倒されたら試合終了まで復帰しません。</p>
       <div class="menu-btns row">
         <button id="btnQuit" class="mbtn">タイトルへ</button>
       </div>
@@ -265,7 +263,7 @@
       <div>
         <h3>武器</h3>
         <p><b>Q</b> MAIN/SUB 切替　<b>E</b> オプション</p>
-        <p class="small">全13種の切替（<b>1〜0</b>・<b>[ ]</b>）は練習モード限定。通常の試合は編成した MAIN/SUB のみ切替できます。</p>
+        <p class="small">武器は編成した MAIN/SUB のみ切替できます（全武器切替は廃止）。復活ありの試合でも同じです。</p>
         <p class="small">新トリガー：旋空弧月・トマホーク・サラマンダー／エスクード・テレポーター・カメレオン</p>
         <h3>その他</h3>
         <p><b>Esc</b> ポーズ／設定　<b>M</b> ミュート</p>

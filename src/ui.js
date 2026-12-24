@@ -15,7 +15,7 @@ const DEFAULTS = {
   sensitivity: 1.0, adsSensitivity: 0.6, invertY: false, fov: 66, cameraShake: 1.0, lockAssist: true,
   // 画質は勝手に下げない。下げるのは設定で本人が選んだときだけ
   quality: 'high', renderScale: 1.0, autoQuality: false, showFps: false,
-  volume: 0.7, exposure: 1.0, respawn: false, muted: false, touchScale: 1.0,
+  volume: 0.7, exposure: 1.0, muted: false, touchScale: 1.0,
   view: 'tps', difficulty: 'normal',
   commentary: true,
   randomSpawn: true,
@@ -55,6 +55,7 @@ export class UI {
     this.game = game;
     this.setup = game.defaultSetup('hakuyo');
     this.setup.stage = 'city_day';
+    this.setup.rule = 'none';   // 復活ルールの初期値は復活なし（原作ルール）
     this.commentary.bind($('commentary'), $('commentaryText'));
     this._bindScreens();
     this._bindSettings();
@@ -181,7 +182,7 @@ export class UI {
   _bindScreens() {
     const click = (id, fn) => $(id).addEventListener('click', (e) => { e.preventDefault(); audio.unlock(); audio.play('ui'); fn(); });
     click('btnToFormation', () => { this._requestFullscreen(); this.buildFormation(); this.showScreen('formation'); });
-    click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this.setup.stage = this.setup.stage || 'city_day'; this._startOrGuide(); });
+    click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this.setup.stage = this.setup.stage || 'city_day'; this.setup.rule = 'none'; this._startOrGuide(); });
     click('bView', () => { if (this.game) this.game.toggleView(); });
     click('btnBackTitle', () => this.showScreen('title'));
     click('btnStart', () => { this._requestFullscreen(); this._startOrGuide(); });    click('btnAgain', () => this.startGame());
@@ -224,7 +225,6 @@ export class UI {
       $('sFps').checked = S.showFps;
       $('sVol').value = S.volume; $('sVolVal').textContent = (+S.volume).toFixed(2);
       $('sExp').value = S.exposure; $('sExpVal').textContent = (+S.exposure).toFixed(2);
-      $('sRespawn').checked = S.respawn;
       if ($('sCommentary')) $('sCommentary').checked = S.commentary !== false;
       if ($('sRandomSpawn')) $('sRandomSpawn').checked = S.randomSpawn !== false;
       if ($('sView')) $('sView').value = this.game ? this.game.viewMode : (S.view || 'tps');
@@ -255,7 +255,6 @@ export class UI {
     on('sFps', 'showFps', e => e.checked);
     on('sVol', 'volume', e => +e.value, () => audio.setVolume(this.settings.volume));
     on('sExp', 'exposure', e => +e.value, () => this.game.applyQuality(this.settings.quality));
-    on('sRespawn', 'respawn', e => e.checked, () => { this.game.ruleOptions.respawn = this.settings.respawn; });
     on('sCommentary', 'commentary', e => e.checked, () => { if (!this.settings.commentary) this.commentary.reset(); });
     on('sRandomSpawn', 'randomSpawn', e => e.checked);
     on('sTouch', 'touchScale', e => +e.value, () => this._applyTouchScale());
@@ -273,7 +272,6 @@ export class UI {
     $('pause').classList.remove('show');
     this.pausedByUser = false;
     this.game.paused = false;
-    this.game.ruleOptions.respawn = this.settings.respawn;
     this.checkOrientation();
     if (this.game.phase === 'playing' || this.game.phase === 'countdown') this._requestLock();
   }
@@ -299,7 +297,7 @@ export class UI {
   _syncMute() { $('bMute').textContent = this.settings.muted ? '🔇' : '🔊'; $('bMute').classList.toggle('off', this.settings.muted); }
 
   startGame() {
-    this.game.ruleOptions.respawn = this.settings.respawn;
+    this.game.ruleOptions.respawn = this.setup.rule === 'respawn';
     this.game.startMatch(this.setup, { stage: this.setup.stage || 'city_day' });
     this.showScreen(null);
     this._requestLock();
@@ -400,6 +398,7 @@ export class UI {
     if (!this.setup.stage) this.setup.stage = 'city_day';
     this._buildDiffRow();
     this._buildStageRow();
+    this._buildRuleRow();
     this._buildLoadoutRow();
     const mk = (side, team, isAlly) => {
       const root = $(side); root.innerHTML = '';
@@ -483,6 +482,29 @@ export class UI {
   _syncStageDesc() {
     const d = $('stageDesc');
     if (d) d.textContent = STAGES[this.setup.stage || 'city_day'].desc;
+  }
+
+  // 復活ルール（編成画面）：初期値は復活なし（原作ルール）
+  _buildRuleRow() {
+    const row = $('formRule');
+    if (!row) return;
+    if (!this.setup.rule) this.setup.rule = 'none';
+    row.innerHTML = '';
+    const label = document.createElement('span'); label.className = 'form-label'; label.textContent = '復活ルール';
+    row.appendChild(label);
+    const sel = document.createElement('select'); sel.id = 'ruleSel'; sel.className = 'preset-sel';
+    sel.add(new Option('復活なし（原作ルール）', 'none'));
+    sel.add(new Option('復活あり（倒されて6秒後に復活）', 'respawn'));
+    sel.value = this.setup.rule;
+    const desc = document.createElement('span'); desc.id = 'ruleDesc'; desc.className = 'stage-desc';
+    const syncDesc = () => {
+      desc.textContent = sel.value === 'respawn'
+        ? '倒されても6秒後に復活（復活後2秒は無敵）。全滅終了・生存点はなく、時間切れの得点で決めます。'
+        : '倒されたら試合終了まで復帰しません。全滅させると生存点+2。';
+    };
+    sel.addEventListener('change', () => { this.setup.rule = sel.value; audio.play('ui'); syncDesc(); });
+    syncDesc();
+    row.appendChild(sel); row.appendChild(desc);
   }
 
   // 自分のトリガー構成（おすすめプリセット＋自由編成）
@@ -1075,6 +1097,7 @@ export class UI {
         rb.firstElementChild.style.width = ((1 - p.reloadT / p.reloadDur) * 100).toFixed(0) + '%';
       } else rb.classList.remove('on');
       const status = [];
+      if (p.invulnT > 0) status.push(`無敵 ${p.invulnT.toFixed(1)}s`);
       if (p.slowT > 0) status.push('ワイヤー減速');
       if (p.weightT > 0) status.push('鉛弾 重量');
       if (p.bagworm) status.push('バッグワーム');

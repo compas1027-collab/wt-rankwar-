@@ -210,6 +210,8 @@ export class Actor {
     this.slowT = 0; this.weightT = 0; this.ghT = 0;
     this.shieldOn = false; this.shieldOffT = 9;
     this.dead = false; this.bailT = 0; this.bailDur = 0.55; this.respawnT = 0;
+    this.invulnT = 0;            // 復活直後の無敵時間（自分が攻撃すると解除）
+    this.lastDeathPos = null;    // 直前のベイルアウト位置（復活場所が同じにならないよう避ける）
     this.chameleon = false;
     this.lockTarget = null;
     this.lastHitT = -9; this.lastHitDir = new THREE.Vector3();
