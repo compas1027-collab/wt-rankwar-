@@ -1,6 +1,6 @@
 // ===== HUD・操作（キーボード/マウス/タッチ）・画面遷移・設定 =====
 import * as THREE from 'three';
-import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset, STAGES, STAGE_ORDER, COMMANDS, COMMAND_ORDER, LOADOUT_PRESETS, DIFFICULTY, DIFFICULTY_ORDER } from './config.js';
+import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset, STAGES, STAGE_ORDER, COMMANDS, COMMAND_ORDER, LOADOUT_PRESETS, DIFFICULTY, DIFFICULTY_ORDER, TEAM_COLORS, MIN_TEAMS, MAX_TEAMS, MIN_MEMBERS, MAX_MEMBERS } from './config.js';
 import { audio } from './audio.js';
 import { WORLD_HALF, FLOOR_H, ROADS, MIDS } from './city.js';
 import { Commentary } from './commentary.js';
@@ -430,38 +430,141 @@ export class UI {
   }
 
   // ---------- 編成画面 ----------
-  buildFormation() {
+  _normalizeSetupTeams() {
+    if (!Array.isArray(this.setup.teams)) {
+      const arr = [this.setup.ally, this.setup.enemy].filter(Boolean)
+        .map(T => ({ ...T, members: (T.members || []).map(m => ({ ...m, look: m.look ? { ...m.look } : m.look })), count: T.count || 3 }));
+      this.setup.teams = arr.length ? arr : this.game.defaultSetup('hakuyo').teams;
+      delete this.setup.ally; delete this.setup.enemy;
+    }
+    this.setup.teams = this.setup.teams.slice(0, MAX_TEAMS);
+    while (this.setup.teams.length < MIN_TEAMS) {
+      const used = new Set(this.setup.teams.map(T => T.key));
+      const key = PRESET_ORDER.find(k => !used.has(k)) || 'ninomiya';
+      const T = clonePreset(key); T.count = 3; this.setup.teams.push(T);
+    }
+    this.setup.teams.forEach((T, i) => {
+      T.color = TEAM_COLORS[i % TEAM_COLORS.length];
+      T.count = Math.max(MIN_MEMBERS, Math.min(MAX_MEMBERS, T.count || 3));
+      if (!T.members || !T.members.length) T.members = clonePreset(T.key || 'hakuyo').members;
+      if (!T.short) T.short = T.name ? T.name.replace(/隊$/, '') : '';
+    });
+  }
+
+  buildFormation(keepScroll = true) {
     if (!this.setup.stage) this.setup.stage = 'city_day';
+    this._normalizeSetupTeams();
+    const sc = keepScroll && $('formScroll') ? $('formScroll').scrollTop : 0;
     this._buildDiffRow();
     this._buildStageRow();
     this._buildRuleRow();
     this._buildTimeRow();
+    this._buildTeamCountRow();
+    this._buildAutoRow();
     this._buildLoadoutRow();
-    const mk = (side, team, isAlly) => {
-      const root = $(side); root.innerHTML = '';
-      const head = document.createElement('div'); head.className = 'form-head';
-      head.innerHTML = `<span class="form-label">${isAlly ? '自軍' : '対戦相手'}</span>`;
+    this._buildTeamsList();
+    if ($('formScroll')) $('formScroll').scrollTop = sc;
+  }
+
+  _buildTeamCountRow() {
+    const row = $('formTeamCount');
+    if (!row) return;
+    row.innerHTML = '';
+    const label = document.createElement('span'); label.className = 'form-label'; label.textContent = 'チーム数';
+    row.appendChild(label);
+    const wrap = document.createElement('div'); wrap.className = 'seg-btns';
+    for (let n = MIN_TEAMS; n <= MAX_TEAMS; n++) {
+      const b = document.createElement('button'); b.type = 'button'; b.dataset.count = String(n);
+      b.className = 'seg' + (this.setup.teams.length === n ? ' on' : '');
+      b.textContent = `${n}チーム`;
+      b.addEventListener('click', () => { audio.play('ui'); this._setTeamCount(n); });
+      wrap.appendChild(b);
+    }
+    row.appendChild(wrap);
+    const desc = document.createElement('span'); desc.id = 'teamCountDesc'; desc.className = 'stage-desc';
+    const total = this.setup.teams.reduce((a, T) => a + T.count, 0);
+    desc.textContent = `いま ${this.setup.teams.length}チーム・合計${total}人（最大4チーム・1チーム1〜4人）`;
+    row.appendChild(desc);
+  }
+
+  _setTeamCount(n) {
+    n = Math.max(MIN_TEAMS, Math.min(MAX_TEAMS, n | 0));
+    const teams = this.setup.teams;
+    if (n < teams.length) teams.length = n;
+    while (teams.length < n) {
+      const used = new Set(teams.map(T => T.key));
+      const key = PRESET_ORDER.find(k => !used.has(k)) || PRESET_ORDER[teams.length % PRESET_ORDER.length];
+      const T = clonePreset(key); T.count = 3; T.custom = false;
+      teams.push(T);
+    }
+    this.buildFormation();
+  }
+
+  _buildAutoRow() {
+    const row = $('formAuto');
+    if (!row) return;
+    row.innerHTML = '';
+    const label = document.createElement('span'); label.className = 'form-label'; label.textContent = 'おまかせ';
+    row.appendChild(label);
+    const b = document.createElement('button'); b.type = 'button'; b.id = 'btnAuto4'; b.className = 'mbtn auto4'; b.textContent = 'おまかせ4チーム戦';
+    b.addEventListener('click', () => { audio.play('ui'); this._setAuto4(); });
+    row.appendChild(b);
+    const desc = document.createElement('span'); desc.className = 'stage-desc'; desc.textContent = '4部隊を4チーム×4人（最大16人）で自動設定します。';
+    row.appendChild(desc);
+  }
+
+  _setAuto4() {
+    this.setup.teams = PRESET_ORDER.map((k, i) => {
+      const T = clonePreset(k); T.count = MAX_MEMBERS; T.custom = false; T.color = TEAM_COLORS[i]; return T;
+    });
+    this.buildFormation(false);
+    this.toast('おまかせ4チーム戦（4チーム×4人）をセットしました', 2.0);
+  }
+
+  _buildTeamsList() {
+    const root = $('formTeamsList');
+    if (!root) return;
+    root.innerHTML = '';
+    const teams = this.setup.teams;
+    teams.forEach((team, ti) => {
+      const card = document.createElement('div');
+      card.className = 'team-card' + (ti === 0 ? ' ally' : ' enemy');
+      card.dataset.team = String(ti);
+      card.style.borderTopColor = team.color;
+      const head = document.createElement('div'); head.className = 'team-head';
+      const role = document.createElement('span'); role.className = 'team-role'; role.textContent = ti === 0 ? '自軍' : `敵${ti}`; role.style.color = team.color;
+      head.appendChild(role);
       const sel = document.createElement('select'); sel.className = 'preset-sel';
-      for (const k of PRESET_ORDER) sel.add(new Option(PRESETS[k].name, k));
-      sel.add(new Option('カスタム', 'custom'));
-      sel.value = team.custom ? 'custom' : team.key;
+      const usedByOther = new Set(teams.filter((_, i) => i !== ti).map(T => T.key));
+      for (const k of PRESET_ORDER) {
+        const o = new Option(PRESETS[k].name, k);
+        if (usedByOther.has(k)) o.disabled = true;
+        sel.add(o);
+      }
+      if (team.custom) sel.add(new Option('カスタム', 'custom'));
+      sel.value = team.custom ? 'custom' : (PRESETS[team.key] ? team.key : 'custom');
       sel.addEventListener('change', () => {
         audio.play('ui');
         if (sel.value === 'custom') { team.custom = true; return; }
-        const np = clonePreset(sel.value);
-        np.count = team.count || 3;
-        const idx = isAlly ? 0 : 1;
-        this.setup.teams[idx] = np;
+        const np = clonePreset(sel.value); np.count = team.count; np.color = TEAM_COLORS[ti]; np.custom = false;
+        teams[ti] = np;
         this.buildFormation();
       });
       head.appendChild(sel);
-      const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = `linear-gradient(90deg, ${team.primary} 50%, ${team.secondary} 50%)`;
+      const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = `linear-gradient(90deg, ${team.primary} 50%, ${team.color} 50%)`; sw.style.borderColor = team.color;
       head.appendChild(sw);
-      root.appendChild(head);
-      team.members.slice(0, team.count || team.members.length).forEach((m, i) => {
-        const row = document.createElement('div'); row.className = 'member' + (isAlly && i === 0 ? ' me' : '');
+      const cntWrap = document.createElement('label'); cntWrap.className = 'tcount';
+      const cntLabel = document.createElement('span'); cntLabel.textContent = '人数'; cntWrap.appendChild(cntLabel);
+      const cs = document.createElement('select'); cs.className = 'count-sel';
+      for (let n = MIN_MEMBERS; n <= MAX_MEMBERS; n++) cs.add(new Option(`${n}人`, String(n)));
+      cs.value = String(team.count);
+      cs.addEventListener('change', () => { audio.play('ui'); team.count = +cs.value; this.buildFormation(); });
+      cntWrap.appendChild(cs); head.appendChild(cntWrap);
+      card.appendChild(head);
+      team.members.slice(0, team.count).forEach((m, i) => {
+        const row = document.createElement('div'); row.className = 'member' + (ti === 0 && i === 0 ? ' me' : '');
         const nm = document.createElement('div'); nm.className = 'mname';
-        nm.innerHTML = `<b>${m.name}</b><small>${isAlly && i === 0 ? 'あなた' : 'CPU'}・${m.role || ''}</small>`;
+        nm.innerHTML = `<b>${m.name}</b><small>${ti === 0 && i === 0 ? 'あなた' : 'CPU'}・${m.role || ''}</small>`;
         row.appendChild(nm);
         const mkSel = (label, list, dict, key) => {
           const wrap = document.createElement('label'); wrap.className = 'msel';
@@ -469,7 +572,12 @@ export class UI {
           const s = document.createElement('select');
           for (const k of list) s.add(new Option(dict[k].name, k));
           s.value = m[key];
-          s.addEventListener('change', () => { m[key] = s.value; team.custom = true; sel.value = 'custom'; audio.play('ui'); desc.textContent = this._memberDesc(m); });
+          s.addEventListener('change', () => {
+            m[key] = s.value; team.custom = true; audio.play('ui');
+            if (!sel.querySelector('option[value="custom"]')) sel.add(new Option('カスタム', 'custom'));
+            sel.value = 'custom';
+            desc.textContent = this._memberDesc(m);
+          });
           wrap.appendChild(s); row.appendChild(wrap);
         };
         mkSel('メイン', WEAPON_ORDER, WEAPONS, 'main');
@@ -477,11 +585,10 @@ export class UI {
         mkSel('OPT', OPTION_ORDER, OPTIONS, 'opt');
         const desc = document.createElement('div'); desc.className = 'mdesc'; desc.textContent = this._memberDesc(m);
         row.appendChild(desc);
-        root.appendChild(row);
+        card.appendChild(row);
       });
-    };
-    mk('formAlly', this.setup.teams[0], true);
-    mk('formEnemy', this.setup.teams[1], false);
+      root.appendChild(card);
+    });
   }
 
   _buildDiffRow() {
@@ -580,6 +687,7 @@ export class UI {
       const p = LOADOUT_PRESETS.find(x => x.key === sel.value);
       if (!p) return;
       me.main = p.main; me.sub = p.sub; me.opt = p.opt;
+      this.setup.teams[0].custom = true;
       audio.play('ui');
       this.buildFormation();
     });

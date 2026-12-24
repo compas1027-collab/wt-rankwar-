@@ -433,3 +433,33 @@ body.touch #killfeed .kf:nth-child(n+2) { display: none; }
 @media (max-height: 400px) and (orientation: landscape) {
   body.touch #cmdState { display: none; }
 }
+
+/* ---------- 編成画面（マルチチーム：2〜4チーム・1〜4人） ---------- */
+#formation .form-wrap { display: flex; flex-direction: column; max-height: 100%; overflow: hidden; }
+#formation .form-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding-right: 4px; }
+#formation .form-foot { flex: 0 0 auto; margin-top: 0; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.08); background: rgba(8, 12, 24, 0.92); }
+.seg-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.seg { padding: 6px 12px; border-radius: 7px; border: 1px solid rgba(140, 200, 255, 0.4); background: rgba(20, 32, 58, 0.8); color: #cfe2fa; font-weight: 700; font-size: 13px; cursor: pointer; }
+.seg.on { border-color: #8fe0ff; background: rgba(50, 120, 220, 0.45); color: #fff; box-shadow: 0 0 10px rgba(140, 224, 255, 0.4); }
+.mbtn.auto4 { min-width: 170px; padding: 8px 14px; font-size: 14px; }
+.teams-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.team-card { background: rgba(255, 255, 255, 0.03); border-radius: 8px; padding: 6px 8px 4px; border-top: 3px solid var(--ally); border-left: 1px solid rgba(255, 255, 255, 0.06); border-right: 1px solid rgba(255, 255, 255, 0.06); border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.team-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
+.team-role { font-weight: 900; font-size: 14px; min-width: 34px; white-space: nowrap; }
+.tcount { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #8fa6c8; margin-left: auto; white-space: nowrap; }
+.count-sel { font-size: 12px; padding: 3px 4px; }
+.team-card .member { grid-template-columns: 1.05fr 1fr 1fr 1fr; }
+.team-card .mname b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-height: 460px) {
+  #formation .form-wrap { padding: 6px 10px 8px; }
+  #formation .form-wrap h2 { font-size: 16px; margin-bottom: 2px; }
+  #formation .form-row { padding: 3px 2px; margin-bottom: 3px; gap: 6px; }
+  #formation .form-foot { padding-top: 5px; }
+  #formation .form-foot .mbtn { padding: 8px 16px; font-size: 13px; min-width: 140px; }
+  .team-card .member { grid-template-columns: 0.9fr 1fr 1fr 1fr; }
+  .team-card .mname b { font-size: 11.5px; }
+  #btnAuto4 { padding: 6px 10px; font-size: 12px; min-width: 140px; }
+}
+@media (max-width: 700px) and (orientation: landscape) {
+  .teams-list { grid-template-columns: 1fr; }
+}
