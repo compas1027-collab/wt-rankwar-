@@ -325,7 +325,7 @@ body.touch #bView { display: none; }
 body.touch #bailoutFeed { display: none; }
 body.touch #killfeed { top: auto; bottom: calc(130px + var(--sb)); left: auto; right: calc(282px + var(--sr)); align-items: flex-end; }
 body.touch #killfeed .kf { font-size: 10px; padding: 2px 6px; }
-body.touch #killfeed .kf:nth-child(n+3) { display: none; }
+body.touch #killfeed .kf:nth-child(n+2) { display: none; }
 
 /* ---------- 縦持ち ---------- */
 #rotate { position: fixed; inset: 0; z-index: 90; display: none; flex-direction: column; align-items: center; justify-content: center; background: #070a12; color: #cfe6ff; text-align: center; padding: var(--st) var(--sr) var(--sb) var(--sl); }
