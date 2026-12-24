@@ -15,6 +15,16 @@ export const COMMENTARY_SCENES = {
       'さあ、試合開始！注目の一戦です',
     ],
   },
+  // 3〜4チーム戦用の開始・接敵（{n} はチーム数。25文字以内）
+  match_start_multi: {
+    priority: 20, label: '試合開始（多チーム）',
+    lines: [
+      '{n}チームが位置につきました。試合開始！',
+      'B級ランク戦、{n}チームで開幕！',
+      '{n}チームによる乱戦が始まります！',
+      'さあ、{n}チームでの試合開始！',
+    ],
+  },
   first_contact: {
     priority: 40, label: '最初の接敵',
     lines: [
@@ -22,6 +32,15 @@ export const COMMENTARY_SCENES = {
       '敵影を確認！ここからが勝負です',
       '接触！緊張の立ち上がりです',
       '先手を取るのはどちらか！',
+    ],
+  },
+  first_contact_multi: {
+    priority: 40, label: '最初の接敵（多チーム）',
+    lines: [
+      '最初の接敵！各チームが動きました',
+      '敵影を確認！乱戦の幕開けです',
+      '接触！{n}チームが入り乱れます',
+      '先手を取るのはどのチームか！',
     ],
   },
   first_kill: {

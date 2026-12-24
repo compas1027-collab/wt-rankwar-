@@ -447,14 +447,16 @@ export class UI {
         audio.play('ui');
         if (sel.value === 'custom') { team.custom = true; return; }
         const np = clonePreset(sel.value);
-        if (isAlly) this.setup.ally = np; else this.setup.enemy = np;
+        np.count = team.count || 3;
+        const idx = isAlly ? 0 : 1;
+        this.setup.teams[idx] = np;
         this.buildFormation();
       });
       head.appendChild(sel);
       const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = `linear-gradient(90deg, ${team.primary} 50%, ${team.secondary} 50%)`;
       head.appendChild(sw);
       root.appendChild(head);
-      team.members.forEach((m, i) => {
+      team.members.slice(0, team.count || team.members.length).forEach((m, i) => {
         const row = document.createElement('div'); row.className = 'member' + (isAlly && i === 0 ? ' me' : '');
         const nm = document.createElement('div'); nm.className = 'mname';
         nm.innerHTML = `<b>${m.name}</b><small>${isAlly && i === 0 ? 'あなた' : 'CPU'}・${m.role || ''}</small>`;
@@ -476,8 +478,8 @@ export class UI {
         root.appendChild(row);
       });
     };
-    mk('formAlly', this.setup.ally, true);
-    mk('formEnemy', this.setup.enemy, false);
+    mk('formAlly', this.setup.teams[0], true);
+    mk('formEnemy', this.setup.teams[1], false);
   }
 
   _buildDiffRow() {
@@ -566,7 +568,7 @@ export class UI {
     const row = $('myLoadout');
     if (!row) return;
     row.innerHTML = '';
-    const me = this.setup.ally.members[0];
+    const me = this.setup.teams[0].members[0];
     const label = document.createElement('span'); label.className = 'form-label'; label.textContent = '自分のトリガー';
     row.appendChild(label);
     const sel = document.createElement('select'); sel.id = 'loadoutPreset'; sel.className = 'preset-sel';

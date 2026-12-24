@@ -72,11 +72,14 @@ function exposeTestAPI(game, ui) {
       const p = game.player;
       return {
         phase: game.phase, time: +game.matchTime.toFixed(2), score: [...game.score],
+        survivalPoints: game.survivalPoints ? [...game.survivalPoints] : [],
         teams: game.teams ? game.teams.map(t => t.name) : [],
+        teamInfo: game.teams ? game.teams.map(t => ({ name: t.name, short: t.short, color: t.color, count: t.count, key: t.key })) : [],
+        wipeMenuOpen: !!game.wipeMenuOpen, fastForward: !!game.fastForward, playerWiped: !!game.playerWiped,
         player: p ? actorInfo(p, 0) : null,
         camYaw: +game.camYaw.toFixed(3), camPitch: +game.camPitch.toFixed(3), lock: p && p.lockTarget ? p.lockTarget.name : null,
         actors: game.actors.map(actorInfo),
-        enemies: game.actors.filter(a => a.team === 1).map(actorInfo),
+        enemies: game.actors.filter(a => a.team !== 0).map(actorInfo),
         projectiles: game.weapons.projs.length,
         brokenTiles: game.city.stats.broken,
         tiles: game.city.tiles.length, buildings: game.city.buildings.length,
@@ -125,17 +128,29 @@ function exposeTestAPI(game, ui) {
       };
     },
     prewarm() { game.prewarm(); return true; },
-    startMatch(preset = 'hakuyo', stage = 'city_day', enemy = null) {
+    startMatch(preset = 'hakuyo', stage = 'city_day', enemy = null, opts = {}) {
       const key = PRESETS[preset] ? preset : (Object.keys(PRESETS).find(k => PRESETS[k].name === preset) || 'hakuyo');
-      ui.setup = game.defaultSetup(key);
+      const tc = Math.max(2, Math.min(4, (opts && opts.teamCount) || 2));
+      const mc = Math.max(1, Math.min(4, (opts && opts.memberCount) || 3));
+      ui.setup = game.defaultSetup(key, tc, mc);
       ui.setup.stage = stage;
       if (enemy) {
         const ek = PRESETS[enemy] ? enemy : Object.keys(PRESETS).find(k => PRESETS[k].name === enemy);
-        if (ek && ek !== key) ui.setup.enemy = clonePreset(ek);
+        if (ek && ek !== key) { ui.setup.teams[1] = clonePreset(ek); ui.setup.teams[1].count = mc; }
       }
+      if (opts && Array.isArray(opts.counts)) ui.setup.teams.forEach((T, i) => { if (opts.counts[i]) T.count = Math.max(1, Math.min(4, +opts.counts[i])); });
+      if (opts && opts.rule) ui.setup.rule = opts.rule;
+      if (opts && opts.matchTime) ui.setup.matchTime = +opts.matchTime;
+      game.ruleOptions.respawn = (ui.setup.rule || 'none') === 'respawn';
+      if (opts && opts.matchTime) game.matchDuration = +opts.matchTime;
       game.startMatch(ui.setup, { skipCountdown: true, stage });
       ui.showScreen(null);
       return this.state;
+    },
+    teamPreview(teamCount = 2, memberCount = 3, preset = 'hakuyo') {
+      ui.setup = game.defaultSetup(preset, teamCount, memberCount);
+      ui.setup.stage = ui.setup.stage || 'city_day';
+      return ui.setup.teams.map(t => ({ key: t.key, name: t.name, count: t.count, color: t.color, members: t.members.slice(0, t.count).map(m => m.name) }));
     },
     escapes() {
       return game.city.buildings.filter(b => b.fireEscape).map(b => ({
@@ -156,7 +171,7 @@ function exposeTestAPI(game, ui) {
     setView(mode) { const m = game.setViewMode(mode); ui.settings.view = m; ui.saveSettings(); return m; },
     toggleView() { return game.toggleView(); },
     setDifficulty(key) { ui.setDifficulty(key); return game.difficulty; },
-    enemiesAI() { return game.ais.filter(ai => ai.a.team === 1).map(ai => ({ name: ai.a.name, skill: +ai.skill.toFixed(2), thinkMul: ai.prof.thinkMul, reactMul: ai.prof.reactMul, aimErrMul: ai.prof.aimErrMul, dodgeMul: ai.prof.dodgeMul, coordMul: ai.prof.coordMul, profile: ai.prof.key || null })); },
+    enemiesAI() { return game.ais.filter(ai => ai.a.team !== 0).map(ai => ({ name: ai.a.name, team: ai.a.team, skill: +ai.skill.toFixed(2), thinkMul: ai.prof.thinkMul, reactMul: ai.prof.reactMul, aimErrMul: ai.prof.aimErrMul, dodgeMul: ai.prof.dodgeMul, coordMul: ai.prof.coordMul, profile: ai.prof.key || null })); },
     setSetting(k, val) { ui.settings[k] = val; if (k === 'quality') game.applyQuality(val); if (k === 'renderScale' || k === 'exposure') game.applyQuality(ui.settings.quality); if (k === 'volume') audio.setVolume(val); if (k === 'respawn') { ui.setup.rule = val ? 'respawn' : 'none'; game.ruleOptions.respawn = !!val; } if (k === 'touchScale') ui._applyTouchScale(); return ui.settings[k]; },
     setRule(rule) { const r = rule === 'respawn' ? 'respawn' : 'none'; ui.setup.rule = r; game.ruleOptions.respawn = r === 'respawn'; return r; },
     setMatchTime(sec) { const n = [180, 300, 480].includes(+sec) ? +sec : 300; ui.setup.matchTime = n; game.matchDuration = n; return n; },
@@ -215,7 +230,7 @@ function exposeTestAPI(game, ui) {
       return { id: t.id, type: t.type, center: v(c), passable };
     },
     damageEnemy(i, n) {
-      const e = game.actors.filter(a => a.team === 1)[i];
+      const e = game.actors.filter(a => a.team !== 0)[i];
       if (!e) return null;
       game.weapons.hitActor(e, n, game.player, null, { ignoreShield: true });
       return { name: e.name, hp: e.hp, dead: e.dead, score: [...game.score] };

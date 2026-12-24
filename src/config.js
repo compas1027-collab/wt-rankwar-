@@ -234,39 +234,54 @@ export const STAGES = {
 };
 export const STAGE_ORDER = ['city_day', 'city_night', 'riverbed', 'city_fog'];
 
+// ===== チーム（最大4チーム） =====
+// チームの色は4色。自軍（チーム0）は青で固定。名前・レーダー・撃破通知・結果表・隊服の印で同じ色を使う。
+export const TEAM_COLORS = ['#4fb0ff', '#ff5a5a', '#ffb13d', '#b27cff'];
+export const TEAM_COLOR_NAMES = ['青', '赤', '橙', '紫'];
+export const MIN_TEAMS = 2, MAX_TEAMS = 4, MIN_MEMBERS = 1, MAX_MEMBERS = 4, DEFAULT_MEMBERS = 3;
+export function teamColorAt(i) { return TEAM_COLORS[((i % TEAM_COLORS.length) + TEAM_COLORS.length) % TEAM_COLORS.length]; }
+
 export const PRESETS = {
   hakuyo: {
-    key: 'hakuyo', name: '白鷹隊', primary: '#eef2f8', secondary: '#2f6dff', emblem: 'hawk',
+    key: 'hakuyo', name: '白鷹隊', short: '白鷹', primary: '#eef2f8', secondary: '#2f6dff', emblem: 'hawk',
     members: [
       { name: '白鷹 隼人', role: '攻撃手', main: 'kogetsu', sub: 'asteroid', opt: 'grasshopper', look: { skin: 0xdcb18f, hair: 0x2a2521, hairStyle: 1, height: 1.02, build: 1.06, gender: 'm' } },
       { name: '青羽 澪', role: '射手', main: 'hound', sub: 'tomahawk', opt: 'spider', look: { skin: 0xf0cfb2, hair: 0x2f5fa8, hairStyle: 2, height: 0.985, build: 0.96, gender: 'f' } },
       { name: '雪村 迅', role: '狙撃手', main: 'eaglet', sub: 'ibis', opt: 'teleporter', look: { skin: 0xe6c0a1, hair: 0xb9c4d2, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
+      // 4人目（オリジナル）：既存の攻撃手・射手・狙撃手と役割がかぶらない重砲手
+      { name: '白瀬 凪', role: '重砲手', main: 'salamander', sub: 'viper', opt: 'escudo', look: { skin: 0xe8c6a4, hair: 0x3a4a6a, hairStyle: 1, height: 1.03, build: 1.05, gender: 'm' } },
     ],
   },
   ninomiya: {
-    key: 'ninomiya', name: '二宮隊', primary: '#17171d', secondary: '#9a4dff', emblem: 'star',
+    key: 'ninomiya', name: '二宮隊', short: '二宮', primary: '#17171d', secondary: '#9a4dff', emblem: 'star',
     members: [
       { name: '黒崎 透真', role: '射手', main: 'asteroid', sub: 'hound', opt: 'bagworm', look: { skin: 0xd9ab86, hair: 0x241f2e, hairStyle: 1, height: 1.015, build: 1.02, gender: 'm' } },
       { name: '紫藤 環', role: '攻撃手', main: 'scorpion', sub: 'viper', opt: 'chameleon', look: { skin: 0xeec9ab, hair: 0x6a3a86, hairStyle: 2, height: 0.97, build: 0.93, gender: 'f' } },
       { name: '夜見 蒼', role: '銃手', main: 'lightning', sub: 'raygust', opt: 'escudo', look: { skin: 0xe2b795, hair: 0x34557a, hairStyle: 0, height: 1.03, build: 1.04, gender: 'm' } },
+      // 4人目（オリジナル）：爆破・重火力の爆破手
+      { name: '久遠 灯', role: '爆破手', main: 'meteora', sub: 'kogetsu', opt: 'grasshopper', look: { skin: 0xf1d0b4, hair: 0x1d1b26, hairStyle: 2, height: 0.97, build: 0.95, gender: 'f' } },
     ],
   },
   // 近接・旋空弧月＋狙撃軸。接敵したら一気に詰めてくる
   ikoma: {
-    key: 'ikoma', name: '生駒隊', primary: '#f5f3ea', secondary: '#e0642a', emblem: 'star',
+    key: 'ikoma', name: '生駒隊', short: '生駒', primary: '#f5f3ea', secondary: '#e0642a', emblem: 'star',
     members: [
       { name: '生駒 達人', role: '攻撃手（旋空）', main: 'senku', sub: 'scorpion', opt: 'grasshopper', look: { skin: 0xd8a982, hair: 0x9a5a26, hairStyle: 1, height: 1.04, build: 1.05, gender: 'm' } },
       { name: '隠岐 孝二', role: '狙撃手', main: 'eaglet', sub: 'lightning', opt: 'bagworm', look: { skin: 0xe7c4a3, hair: 0x2e7358, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
       { name: '水上 敏志', role: '射手', main: 'asteroid', sub: 'hound', opt: 'escudo', look: { skin: 0xe9c6a9, hair: 0xc8a869, hairStyle: 2, height: 0.98, build: 0.94, gender: 'm' } },
+      // 4人目（オリジナル）：曲射＋炸裂の迫撃手
+      { name: '鷹宮 颯', role: '迫撃手', main: 'tomahawk', sub: 'kogetsu', opt: 'spider', look: { skin: 0xdcae87, hair: 0x6b4a2c, hairStyle: 0, height: 1.01, build: 1.02, gender: 'm' } },
     ],
   },
   // 機動力・新トリガー軸。テレポーターに加え、千佳のアイビスが遠距離から撃ち抜く
   tamakoma2: {
-    key: 'tamakoma2', name: '玉狛第2', primary: '#f7f9ff', secondary: '#25c46a', emblem: 'hawk',
+    key: 'tamakoma2', name: '玉狛第2', short: '玉狛2', primary: '#f7f9ff', secondary: '#25c46a', emblem: 'hawk',
     members: [
       { name: '空閑 遊真', role: '攻撃手', main: 'kogetsu', sub: 'scorpion', opt: 'teleporter', look: { skin: 0xf3d7bb, hair: 0xe8eef5, hairStyle: 0, height: 0.96, build: 0.92, gender: 'm' } },
       { name: '三雲 修', role: '射手（戦術）', main: 'asteroid', sub: 'tomahawk', opt: 'spider', look: { skin: 0xe8c3a2, hair: 0x3d4c66, hairStyle: 1, height: 1.0, build: 0.98, gender: 'm' } },
       { name: '雨取 千佳', role: '狙撃手', main: 'ibis', sub: 'meteora', opt: 'bagworm', look: { skin: 0xf6dcc4, hair: 0x8a4e2e, hairStyle: 2, height: 0.94, build: 0.9, gender: 'f' } },
+      // 4人目（オリジナル）：盾剣で前線を支える重装手
+      { name: '小鳥遊 蓮', role: '重装手', main: 'raygust', sub: 'hound', opt: 'grasshopper', look: { skin: 0xf3d5b8, hair: 0x4a3c5a, hairStyle: 1, height: 1.0, build: 1.08, gender: 'f' } },
     ],
   },
 };
@@ -274,6 +289,6 @@ export const PRESET_ORDER = ['hakuyo', 'ninomiya', 'ikoma', 'tamakoma2'];
 
 export function clonePreset(key) {
   const p = PRESETS[key];
-  return { key: p.key, name: p.name, primary: p.primary, secondary: p.secondary, emblem: p.emblem,
-    members: p.members.map(m => ({ ...m })) };
+  return { key: p.key, name: p.name, short: p.short || p.name.replace(/隊$/, ''), primary: p.primary, secondary: p.secondary, emblem: p.emblem,
+    members: p.members.map(m => ({ ...m, look: m.look ? { ...m.look } : m.look })) };
 }

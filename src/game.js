@@ -1,6 +1,7 @@
 // ===== 試合進行・ルール・スコア・カメラ・プレイヤー操作 =====
 import * as THREE from 'three';
-import { RULES, BODY, WEAPONS, OPTIONS, PRESETS, clonePreset, STAGES, COMMANDS, DIFFICULTY, ALLY_AI, VIEW_MODES } from './config.js';
+import { RULES, BODY, WEAPONS, OPTIONS, PRESETS, PRESET_ORDER, clonePreset, STAGES, COMMANDS, DIFFICULTY, ALLY_AI, VIEW_MODES,
+  TEAM_COLORS, teamColorAt, MIN_TEAMS, MAX_TEAMS, MIN_MEMBERS, MAX_MEMBERS, DEFAULT_MEMBERS } from './config.js';
 import { audio } from './audio.js';
 import { City, FLOOR_H, WORLD_HALF } from './city.js';
 import { Actor, makeWeaponModel } from './actor.js';
@@ -205,7 +206,10 @@ export class Game {
     this.radarEndTime = RADAR_END_TIME;
     this.time = 0; this.matchTime = RULES.matchTime; this.matchDuration = RULES.matchTime;
     this._matchStartTime = 0; this._transferDoneTime = -99;
+    this.teams = null;
     this.score = [0, 0];
+    this.survivalPoints = [0, 0];
+    this.wipeMenuOpen = false; this.fastForward = false; this.playerWiped = false;
     this.camYaw = Math.PI; this.camPitch = -0.08; this.camDist = 3.4; this.camDistCur = 3.4;
     this.camKick = 0; this.camKickP = 0;
     this.shakeAmt = 0;
@@ -700,140 +704,112 @@ export class Game {
   }
 
   _spawnSniperOf(team) {
-    return team.members.findIndex(m => (m.role || '').includes('狙撃') || WEAPONS[m.main].kind === 'sniper');
+    const ms = team.members.slice(0, Math.max(1, Math.min(MAX_MEMBERS, team.count || team.members.length)));
+    return ms.findIndex(m => (m.role || '').includes('狙撃') || WEAPONS[m.main].kind === 'sniper');
   }
 
-  _pickCityTeam(poolRoad, poolElev, k, sniperIdx) {
+  // チーム1つぶん（size人）の開始候補を選ぶ。高い場所（屋内・屋上）を1〜2人（人数が1なら1人）。
+  // 自チーム同士は 水平45m以上・3Dで130m以内。他チームの既選択ノードとは minEnemyDist 以上離す。
+  _pickTeamNodes(roadPool, elevPool, size, sniperIdx, minEnemyDist, chosenAll) {
     const R = SPAWN_RULES;
-    const poolRoof = poolElev.filter(c => c.cat === 'roof');
-    const poolUp = poolElev.filter(c => c.cat === 'indoor' && c.floor >= 1);
-    for (let t = 0; t < 500; t++) {
-      const elev = []; const used = new Set();
-      const add = (c) => { if (!c || used.has(c.id)) return false; used.add(c.id); elev.push(c); return true; };
-      if (sniperIdx >= 0) {
-        // 狙撃手：屋上を優先、次に上の階（2F以上）
-        let c = null;
-        if (poolRoof.length && (Math.random() < 0.65 || !poolUp.length)) c = poolRoof[(Math.random() * poolRoof.length) | 0];
-        else if (poolUp.length) c = poolUp[(Math.random() * poolUp.length) | 0];
-        else c = poolElev[(Math.random() * poolElev.length) | 0];
-        add(c);
+    const hasElev = !!(elevPool && elevPool.length);
+    const k = hasElev ? Math.min(size, R.elevatedMin + ((Math.random() * (R.elevatedMax - R.elevatedMin + 1)) | 0)) : 0;
+    const okWith = (c, arr) => {
+      if (!c) return false;
+      for (const o of arr) {
+        if (o.id === c.id) return false;
+        if (_spDXZ(c, o) < R.allyMinDist || _spD3(c, o) > R.allyMaxDist) return false;
+      }
+      if (chosenAll) for (const e of chosenAll) {
+        if (_spDXZ(c, e) < minEnemyDist || _spD3(c, e) < minEnemyDist) return false;
+      }
+      return true;
+    };
+    const chosen = [];
+    if (hasElev) {
+      // 狙撃手：屋上を優先、次に上の階（2F以上）
+      if (sniperIdx >= 0 && k > 0) {
+        const roof = elevPool.filter(c => c.cat === 'roof'), up = elevPool.filter(c => c.cat === 'indoor' && c.floor >= 1);
+        let got = null, guard = 0;
+        while (guard++ < 80 && !got) {
+          const pf = (roof.length && (Math.random() < 0.65 || !up.length)) ? roof : (up.length ? up : elevPool);
+          const c = pf[(Math.random() * pf.length) | 0];
+          if (okWith(c, chosen)) got = c;
+        }
+        if (!got) return null;
+        chosen.push(got);
       }
       let guard = 0;
-      while (elev.length < k && guard++ < 100) add(poolElev[(Math.random() * poolElev.length) | 0]);
-      if (elev.length < k) continue;
-      const elevIds = new Set(elev.map(c => c.id));
-      const roadPool = poolRoad.filter(c => !elevIds.has(c.id));
-      if (roadPool.length < 3 - k) continue;
-      const roads = []; guard = 0;
-      while (roads.length < 3 - k && guard++ < 200) {
-        const c = roadPool[(Math.random() * roadPool.length) | 0];
-        if (!roads.some(r => r.id === c.id)) roads.push(c);
+      while (chosen.length < k && guard++ < 300) {
+        const c = elevPool[(Math.random() * elevPool.length) | 0];
+        if (okWith(c, chosen)) chosen.push(c);
       }
-      if (roads.length < 3 - k) continue;
-      const all = elev.concat(roads);
-      // 味方同士は45〜130m（水平45m以上・3Dで130m以内）
+      if (chosen.length < k) return null;
+    }
+    let guard = 0;
+    while (chosen.length < size && guard++ < 600) {
+      const c = roadPool[(Math.random() * roadPool.length) | 0];
+      if (okWith(c, chosen)) chosen.push(c);
+    }
+    if (chosen.length < size) return null;
+    if (hasElev && sniperIdx >= 0 && k > 0) {
+      const s = chosen[0];
+      const rest = _spShuffle(chosen.slice(1));
+      const out = new Array(size);
+      out[sniperIdx] = s;
+      let j = 0;
+      for (let i = 0; i < size; i++) if (i !== sniperIdx) out[i] = rest[j++];
+      return out.some(c => !c) ? null : out;
+    }
+    return _spShuffle(chosen);
+  }
+
+  _sampleSpawnPlan(layout, teams) {
+    const cand = this._buildSpawnCandidates();
+    if (!cand.list.length) return null;
+    const R = SPAWN_RULES;
+    const list = cand.list;
+    const sizes = teams.map(T => Math.max(MIN_MEMBERS, Math.min(MAX_MEMBERS, T.count || T.members.length)));
+    const total = sizes.reduce((a, b) => a + b, 0);
+    if (list.length < total) return null;
+    const roadPool = list.filter(c => c.cat === 'road');
+    const elevPool = layout === 'river' ? [] : list.filter(c => c.cat === 'indoor' || c.cat === 'roof');
+    const snipers = teams.map(T => this._spawnSniperOf(T));
+    for (let attempt = 0; attempt < 400; attempt++) {
+      const picked = [];
       let ok = true;
-      for (let i = 0; i < 3 && ok; i++) for (let j = i + 1; j < 3; j++) {
-        if (_spDXZ(all[i], all[j]) < R.allyMinDist || _spD3(all[i], all[j]) > R.allyMaxDist) { ok = false; break; }
+      for (let t = 0; t < teams.length && ok; t++) {
+        const arr = this._pickTeamNodes(roadPool, elevPool, sizes[t], snipers[t] >= 0 && snipers[t] < sizes[t] ? snipers[t] : -1, t === 0 ? 0 : R.enemyMinDist, picked);
+        if (!arr) { ok = false; break; }
+        picked.push(...arr);
       }
       if (!ok) continue;
-      const out = new Array(3);
-      if (sniperIdx >= 0) {
-        out[sniperIdx] = elev[0];
-        const rest = _spShuffle(elev.slice(1).concat(roads));
-        const idxs = [0, 1, 2].filter(i => i !== sniperIdx);
-        idxs.forEach((mi, j) => { out[mi] = rest[j]; });
-      } else {
-        const rest = _spShuffle(all.slice());
-        out[0] = rest[0]; out[1] = rest[1]; out[2] = rest[2];
-      }
-      return out;
-    }
-    return null;
-  }
-
-  _spawnNearAvg(A, B) {
-    let s = 0;
-    for (const a of A) { let m = 1e9; for (const b of B) m = Math.min(m, _spD3(a, b)); s += m; }
-    return s / A.length;
-  }
-
-  _sampleCityPlan(list, teams) {
-    const R = SPAWN_RULES;
-    const road = list.filter(c => c.cat === 'road');
-    const elev = list.filter(c => c.cat === 'indoor' || c.cat === 'roof');
-    if (road.length < 2 || elev.length < 2) return null;
-    const k = R.elevatedMin + ((Math.random() * (R.elevatedMax - R.elevatedMin + 1)) | 0);
-    const s0 = this._spawnSniperOf(teams[0]), s1 = this._spawnSniperOf(teams[1]);
-    for (let attempt = 0; attempt < 800; attempt++) {
-      const t0 = this._pickCityTeam(road, elev, k, s0);
-      if (!t0) continue;
-      // 先に距離だけで絞り、重い視線判定は選んだ3人ぶん（9組）だけ行う（全候補を調べると開始時に数秒固まる）
-      const farOK = (c) => {
-        let m = 1e9;
-        for (const f of t0) { if (_spDXZ(c, f) < R.enemyMinDist) return false; m = Math.min(m, _spD3(c, f)); }
-        return m >= R.enemyMinDist && m <= R.enemyMaxDist;
+      const members = [];
+      let idx = 0;
+      for (let t = 0; t < teams.length; t++) for (let i = 0; i < sizes[t]; i++) members.push(this._spawnMember(picked[idx++], t, i));
+      return {
+        flow: layout === 'river' ? 'river' : 'city', attempts: attempt + 1, members,
+        spawn: teams.map((_, t) => members.filter(m => m.team === t).map(m => [m.x, m.z])),
       };
-      const road1 = road.filter(farOK), elev1 = elev.filter(farOK);
-      if (road1.length < 3 - k || elev1.length < k) continue;
-      let t1 = null, n0 = 0, n1 = 0, avg = 0, diff = 0;
-      for (let q = 0; q < 10 && !t1; q++) {
-        const c1 = this._pickCityTeam(road1, elev1, k, s1);
-        if (!c1) break;
-        // 自軍側から見ても、一番近い敵は130m以内
-        if (!t0.every(a => c1.some(b => _spD3(a, b) <= R.enemyMaxDist))) continue;
-        n0 = this._spawnNearAvg(t0, c1); n1 = this._spawnNearAvg(c1, t0);
-        avg = (n0 + n1) / 2; diff = Math.abs(n0 - n1) / Math.max(1, avg);
-        if (diff > R.balanceMaxDiff) continue;
-        if (!t0.every(a => c1.every(b => this._spawnNoSight(a, b)))) continue;
-        t1 = c1;
-      }
-      if (!t1) continue;
-      const m0 = t0.map((c, i) => this._spawnMember(c, 0, i));
-      const m1 = t1.map((c, i) => this._spawnMember(c, 1, i));
-      return { k, attempts: attempt + 1, flow: 'city', members: m0.concat(m1), nearAvg: [+n0.toFixed(1), +n1.toFixed(1)], nearDiff: +diff.toFixed(3) };
     }
     return null;
   }
 
-  _pickBankTeam(pool) {
-    const R = SPAWN_RULES;
-    for (let t = 0; t < 500; t++) {
-      const a = pool[(Math.random() * pool.length) | 0], b = pool[(Math.random() * pool.length) | 0], c = pool[(Math.random() * pool.length) | 0];
-      if (a.id === b.id || b.id === c.id || a.id === c.id) continue;
-      const arr = [a, b, c];
-      let ok = true;
-      for (let i = 0; i < 3 && ok; i++) for (let j = i + 1; j < 3; j++) {
-        if (_spDXZ(arr[i], arr[j]) < R.allyMinDist || _spD3(arr[i], arr[j]) > R.allyMaxDist) { ok = false; break; }
-      }
-      if (ok) return _spShuffle(arr);
-    }
-    return null;
-  }
-
-  _sampleRiverPlan(list, teams) {
-    const R = SPAWN_RULES;
-    const banks = list.filter(c => c.cat === 'road');
-    const side = Math.random() < 0.5 ? 1 : -1;
-    const b0 = banks.filter(c => c.bank === side), b1 = banks.filter(c => c.bank === -side);
-    if (b0.length < 3 || b1.length < 3) return null;
-    for (let attempt = 0; attempt < 800; attempt++) {
-      const t0 = this._pickBankTeam(b0); if (!t0) continue;
-      const t1 = this._pickBankTeam(b1); if (!t1) continue;
-      let ok = true;
-      for (const a of t0) for (const b of t1) {
-        if (_spDXZ(a, b) < R.enemyMinDist || _spD3(a, b) < R.enemyMinDist) { ok = false; break; }
-      }
-      if (!ok) continue;
-      const n0 = this._spawnNearAvg(t0, t1), n1 = this._spawnNearAvg(t1, t0);
-      const avg = (n0 + n1) / 2;
-      const diff = Math.abs(n0 - n1) / Math.max(1, avg);
-      if (diff > R.balanceMaxDiff) continue;
-      const m0 = t0.map((c, i) => this._spawnMember(c, 0, i));
-      const m1 = t1.map((c, i) => this._spawnMember(c, 1, i));
-      return { k: 0, attempts: attempt + 1, flow: 'river', side, members: m0.concat(m1), nearAvg: [+n0.toFixed(1), +n1.toFixed(1)], nearDiff: +diff.toFixed(3) };
-    }
-    return null;
+  // 試合ごとに setup のチーム配列を正規化する（旧 setup.ally/enemy も受け付ける）
+  _normalizeTeams(setup) {
+    let raw;
+    if (setup && Array.isArray(setup.teams) && setup.teams.length) raw = setup.teams;
+    else if (setup && (setup.ally || setup.enemy)) raw = [setup.ally, setup.enemy].filter(Boolean);
+    else raw = [clonePreset('hakuyo'), clonePreset('ninomiya')];
+    raw = raw.slice(0, MAX_TEAMS);
+    while (raw.length < MIN_TEAMS) raw.push(clonePreset(PRESET_ORDER[raw.length % PRESET_ORDER.length]));
+    return raw.map((T, i) => {
+      const src = Array.isArray(T.members) && T.members.length ? T.members.slice(0, MAX_MEMBERS) : clonePreset(T.key || 'hakuyo').members;
+      const members = src.length ? src : clonePreset('hakuyo').members.slice(0, 1);
+      const count = Math.max(MIN_MEMBERS, Math.min(members.length, T.count || members.length || DEFAULT_MEMBERS));
+      const color = teamColorAt(i);
+      return { ...T, members, count, color, colorHex: parseInt(color.replace('#', ''), 16), short: T.short || String(T.name || '').replace(/隊$/, '') };
+    });
   }
 
   _spawnMember(c, team, i) {
@@ -846,19 +822,15 @@ export class Game {
     };
   }
 
-  _sampleSpawnPlan(layout, teams) {
-    const cand = this._buildSpawnCandidates();
-    if (!cand.list.length) return null;
-    const plan = layout === 'river' ? this._sampleRiverPlan(cand.list, teams) : this._sampleCityPlan(cand.list, teams);
-    if (!plan) return null;
-    plan.spawn = [0, 1].map(t => plan.members.filter(m => m.team === t).map(m => [m.x, m.z]));
-    return plan;
-  }
-
   // ---------- 試合開始 ----------
-  defaultSetup(allyKey = 'hakuyo') {
-    const enemyKey = allyKey === 'hakuyo' ? 'ninomiya' : 'hakuyo';
-    return { ally: clonePreset(allyKey), enemy: clonePreset(enemyKey) };
+  defaultSetup(allyKey = 'hakuyo', teamCount = MIN_TEAMS, memberCount = DEFAULT_MEMBERS) {
+    const order = [allyKey, ...PRESET_ORDER.filter(k => k !== allyKey)];
+    const n = Math.max(MIN_TEAMS, Math.min(MAX_TEAMS, teamCount | 0));
+    const mc = Math.max(MIN_MEMBERS, Math.min(MAX_MEMBERS, memberCount | 0));
+    const teams = order.slice(0, n).map((k, i) => {
+      const T = clonePreset(k); T.count = mc; T.color = teamColorAt(i); return T;
+    });
+    return { teams };
   }
 
   startMatch(setup, { skipCountdown = false, stage = null } = {}) {
@@ -870,34 +842,46 @@ export class Game {
     this.weapons.reset();
     this.setup = setup;
     this.allyCommand = null; this.commandTime = 0;
-    this.teams = [setup.ally, setup.enemy];
+    this.teams = this._normalizeTeams(setup);
+    const nTeams = this.teams.length;
+    const teamSizes = this.teams.map(T => T.count);
     // ---- 開始位置を選ぶ（設定ONで1人ずつランダム・OFFは従来どおり） ----
     const S0 = this.ui.settings || {};
     const layoutKey = this.city.layout === 'river' ? 'river' : 'city';
-    let spawn = null, yaw0 = Math.PI, plan = null;
+    let spawn = null, yaw0 = SPAWN_FIXED[1], plan = null;
+    this.lastSpawn = null;
     if (S0.randomSpawn !== false) {
       plan = this._sampleSpawnPlan(layoutKey, this.teams);
       if (plan) {
         this.lastSpawn = {
-          random: true, layout: layoutKey, mode: plan.flow, k: plan.k, attempts: plan.attempts,
-          nearAvg: plan.nearAvg, nearDiff: plan.nearDiff, members: plan.members, spawn: plan.spawn,
-          yaw0: plan.members[0].yaw,
+          random: true, layout: layoutKey, mode: plan.flow, k: plan.k || 0, attempts: plan.attempts,
+          nearAvg: plan.nearAvg || null, nearDiff: plan.nearDiff || null, members: plan.members, spawn: plan.spawn,
+          yaw0: plan.members[0].yaw, teamCount: nTeams, teamSizes, relaxed: plan.relaxed || 0,
         };
       }
     }
     if (!plan) {
-      spawn = SPAWN_FIXED[0]; yaw0 = SPAWN_FIXED[1];
-      this.lastSpawn = { random: false, layout: layoutKey, mode: 'legacy', index: -1, total: 0, yaw0, spawn };
+      this.lastSpawn = { random: false, layout: layoutKey, mode: 'legacy', index: -1, total: 0, yaw0, spawn: null, teamCount: nTeams, teamSizes };
     }
-    for (let team = 0; team < 2; team++) {
+    const legacySpawn = nTeams === 2 && teamSizes[0] === 3 && teamSizes[1] === 3;
+    const flatStart = teamSizes.map((_, t) => teamSizes.slice(0, t).reduce((a, b) => a + b, 0));
+    let mi = 0;
+    for (let team = 0; team < nTeams; team++) {
       const T = this.teams[team];
-      T.members.forEach((m, i) => {
+      T.members.slice(0, T.count).forEach((m, i) => {
         const a = new Actor(this, { ...m, team, teamInfo: T, isPlayer: team === 0 && i === 0 });
         if (a.human) a.human.setOutlineEnabled(!!this.qcfg.outline);
-        const pm = plan ? plan.members[team * 3 + i] : null;
+        const pm = plan ? plan.members[mi] : null;
         let x, y = 0, z, yawT;
         if (pm) { x = pm.x; y = pm.y; z = pm.z; yawT = pm.yaw; }
-        else { [x, z] = spawn[team][i]; yawT = team === 0 ? yaw0 : yaw0 + Math.PI; }
+        else if (legacySpawn) {
+          [x, z] = SPAWN_FIXED[0][team][i]; yawT = team === 0 ? yaw0 : yaw0 + Math.PI;
+        } else {
+          // 固定位置OFF・抽選失敗時の予備：チームごとに離れた4地点へ
+          const A = [[-20, -99], [99, -20], [20, 99], [-99, 20]][team % 4];
+          const off = [[0, 0], [2.4, -3], [-2.4, -3], [0, -6.4]][i % 4];
+          x = A[0] + off[0]; z = A[1] + off[1]; yawT = Math.atan2(x, z);
+        }
         a.spawnPoint = new THREE.Vector3(x, y, z);
         a.pos.set(x, y, z);
         a.prevPos = a.pos.clone();
@@ -915,23 +899,28 @@ export class Game {
           if (this.vmRingMat && T.secondary) this.vmRingMat.color.set(T.secondary).multiplyScalar(2.2);
         }
         else {
-          // 敵は選択中の難易度プロファイル、味方は固定の支援AI
-          const prof = team === 1 ? DIFFICULTY[this.difficulty] : ALLY_AI;
+          // 自軍以外は選択中の難易度プロファイル、自軍AIは固定の支援AI
+          const prof = team !== 0 ? DIFFICULTY[this.difficulty] : ALLY_AI;
           a.ai = new AIController(this, a, prof);
           this.ais.push(a.ai);
         }
-        a.marker.material.color.set(team === 0 ? 0x4fa8ff : 0xff4a4a);
+        a.marker.material.color.set(T.colorHex);
         a.marker.visible = !a.isPlayer;
+        mi++;
       });
     }
-    this.score = [0, 0];
+    void flatStart;
+    this.score = new Array(nTeams).fill(0);
+    this.survivalPoints = new Array(nTeams).fill(0);
+    this.wipeMenuOpen = false; this.fastForward = false; this.playerWiped = false;
+    if (this.ui && this.ui.hideWipeChoice) this.ui.hideWipeChoice();
     this._respawnStats = { total: 0, relaxed1: 0, relaxed2: 0 };
     this._matchStartTime = this.time; this._transferDoneTime = -99;
     this.matchTime = this.matchDuration || RULES.matchTime;
     // 解像度の自動段下げ状態は試合ごとにリセット（試合中ロックも解除して新しい試合で測り直す）
     this._prStep = 0; this._prHist.length = 0; this._prCool = 0; this._prTest = null; this._prLocked = false;
     if (this.quality === 'mobile') this.applyQuality(this.quality, true);
-    this.camYaw = plan ? plan.members[0].yaw : yaw0; this.camPitch = -0.08;
+    this.camYaw = plan ? plan.members[0].yaw : (legacySpawn ? yaw0 : this.actors[0].yaw); this.camPitch = -0.08;
     this.camDist = 3.4; this.camDistCur = 3.4;
     this._vmAds = 0;
     this.spectate = null;
@@ -956,14 +945,16 @@ export class Game {
 
   // ---------- 実況テキスト ----------
   _resetCommentary() {
+    const n = this.teams ? this.teams.length : 2;
+    const sizes = this.teams ? this.teams.map(T => T.count) : [3, 3];
     this.commentaryState = {
-      firstContact: false, thirty: false, kills: 0, prevAlive: [3, 3],
-      lastOne: [false, false], lastLeader: -1, trailed: [false, false],
+      firstContact: false, thirty: false, kills: 0, prevAlive: sizes.slice(),
+      lastOne: new Array(n).fill(false), lastLeader: -1, trailed: new Array(n).fill(false),
     };
     this._contactT = 0.5;
     if (this.ui && this.ui.commentary) {
       this.ui.commentary.reset();
-      this._say('match_start');
+      if (n >= 3) this._say('match_start_multi', { n }); else this._say('match_start');
     }
   }
 
@@ -983,16 +974,19 @@ export class Game {
     this._contactT = 0.2;
     let seen = false;
     for (const a of this.actors) {
-      if (a.dead || a.team !== 0) continue;
+      if (a.dead) continue;
       const eye = a.eye(_ccA);
       for (const b of this.actors) {
-        if (b.dead || b.team !== 1) continue;
+        if (b.dead || b.team === a.team) continue;
         if (Math.abs(a.pos.x - b.pos.x) > 60 || Math.abs(a.pos.z - b.pos.z) > 60) continue;
         if (this.city.lineOfSight(eye, b.center(_ccB))) { seen = true; break; }
       }
       if (seen) break;
     }
-    if (seen) { st.firstContact = true; this._say('first_contact'); }
+    if (seen) {
+      st.firstContact = true;
+      if (this.teams.length >= 3) this._say('first_contact_multi', { n: this.teams.length }); else this._say('first_contact');
+    }
   }
 
   // 場面：撃破まわり（最初の撃破・同じ人の2人目の撃破・残り1人・逆転）。重要度の高いものから順に出す
@@ -1001,33 +995,39 @@ export class Game {
     if (!st) return;
     st.kills++;
     const name = killer ? String(killer.name).split(' ')[0] : String(victim.name).split(' ')[0];
+    const nT = this.teams.length;
     // 逆転：先にリードを許したチームがリードを奪い返した（同点を挟んでの勝ち越しも含む）
-    const now = this.score[0] > this.score[1] ? 0 : this.score[1] > this.score[0] ? 1 : -1;
-    if (now >= 0) {
-      st.trailed[1 - now] = true;
+    let top = -1, topTeam = -1, topCount = 0;
+    for (let t = 0; t < nT; t++) {
+      const s = this.score[t];
+      if (s > top) { top = s; topTeam = t; topCount = 1; }
+      else if (s === top) topCount++;
+    }
+    if (topCount === 1) {
+      const now = topTeam;
+      for (let t = 0; t < nT; t++) if (t !== now) st.trailed[t] = true;
       if (st.lastLeader !== now && st.trailed[now]) {
         st.trailed[now] = false;
         this._say('comeback', { team: this.teams[now].name });
       }
-    }
-    st.lastLeader = now;
+      st.lastLeader = now;
+    } else st.lastLeader = -1;
     // 残り1人（練習モードでは出さない）
     if (!this.ruleOptions.respawn) {
-      const alive = [0, 0];
+      const alive = new Array(nT).fill(0);
       for (const a of this.actors) if (!a.dead) alive[a.team]++;
-      for (let t = 0; t < 2; t++) {
+      for (let t = 0; t < nT; t++) {
         if (alive[t] === 1 && st.prevAlive[t] > 1 && !st.lastOne[t]) {
           st.lastOne[t] = true;
           this._say('last_one', { team: this.teams[t].name });
         }
       }
+      st.prevAlive = alive;
     }
     // 同じ人の2人目の撃破
     if (killer && killer.stats.kills === 2) this._say('second_kill', { name });
     // 最初の撃破
     if (st.kills === 1) this._say('first_kill', { name });
-    st.prevAlive = [0, 0];
-    for (const a of this.actors) if (!a.dead) st.prevAlive[a.team]++;
   }
 
   // ---------- 判定コールバック ----------
@@ -1174,7 +1174,7 @@ export class Game {
     if (!DIFFICULTY[key]) return this.difficulty;
     this.difficulty = key;
     const prof = DIFFICULTY[key];
-    for (const ai of this.ais) if (ai.a.team === 1) ai.setProfile(prof);
+    for (const ai of this.ais) if (ai.a.team !== 0) ai.setProfile(prof);
     return key;
   }
 
