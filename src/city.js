@@ -3863,6 +3863,145 @@ export class City {
     this._addCollider(E, 0, -E, E + 2, 60, E, null, 'bound');
   }
 
+  // 市街地D（モール）の遠景：市街地・昼と同じように、遠くのビル群・スカイライン・ランドマーク・山並み・高架環状線を見せる
+  // （mobile の 40万三角形以下に収めるため、市街地より本数を絞り、低い建物を近めに置く）
+  _buildMallFarScenery() {
+    const r = this.rnd;
+    const { map, emissive } = skylineTextures();
+    const emiI = this.env === 'night' ? 1.35 : this.env === 'fog' ? 0.5 : this.env === 'dusk' ? 0.42 : 0.0;
+    const mat = new THREE.MeshLambertMaterial({ map, emissive: new THREE.Color(1, 1, 1), emissiveMap: emissive, emissiveIntensity: emiI });
+    this.skylineMat = mat; this.skylineEmiBase = emiI; this.skylineEmiMap = emissive;
+    const roofBatch = new BoxBatch(), antBatch = new BoxBatch(true);
+    const roofCol = new THREE.Color(0.42, 0.48, 0.58);
+    const addRoofStuff = (x, z, w, d, h) => {
+      roofBatch.boxC(x - w / 2 - 0.2, h, z - d / 2 - 0.2, x + w / 2 + 0.2, h + 0.5, z + d / 2 + 0.2, roofCol, 1 / 8);
+      if (r() < 0.4) {
+        const pw = w * (0.25 + r() * 0.25), pd = d * (0.2 + r() * 0.25), ph = 2 + r() * 3.0;
+        const ox = (r() - 0.5) * (w - pw) * 0.6, oz = (r() - 0.5) * (d - pd) * 0.6;
+        roofBatch.boxC(x + ox - pw / 2, h + 0.5, z + oz - pd / 2, x + ox + pw / 2, h + 0.5 + ph, z + oz + pd / 2, new THREE.Color(0.5, 0.55, 0.63), 1 / 8);
+      }
+      if (r() < 0.32) {
+        const ax = x + (r() - 0.5) * w * 0.5, az = z + (r() - 0.5) * d * 0.5, ah = 4 + r() * 6;
+        antBatch.boxC(ax - 0.12, h + 0.5, az - 0.12, ax + 0.12, h + 0.5 + ah, az + 0.12, new THREE.Color(0.36, 0.4, 0.47), 1 / 8);
+      }
+    };
+    // 近景リング：モール（±70）の外、112〜156m に低〜中層ビル
+    const bbA = new BoxBatch();
+    for (let i = 0; i < 76; i++) {
+      const a = (i / 76) * Math.PI * 2 + (r() - 0.5) * 0.045;
+      const dist = 112 + r() * 44;
+      const x = Math.cos(a) * dist, z = Math.sin(a) * dist;
+      const w = 10 + r() * 15, d = 10 + r() * 15, h = 11 + r() * 24;
+      bbA.box(x - w / 2, 0, z - d / 2, x + w / 2, h, z + d / 2, 1 / 16);
+      addRoofStuff(x, z, w, d, h);
+    }
+    const meshA = new THREE.Mesh(bbA.build(), mat); this.scene.add(meshA);
+    // 中景リング：168〜248m に背の高いビル群
+    const bbB = new BoxBatch();
+    for (let i = 0; i < 84; i++) {
+      const a = (i / 84) * Math.PI * 2 + (r() - 0.5) * 0.045;
+      const dist = 168 + r() * 80;
+      const x = Math.cos(a) * dist, z = Math.sin(a) * dist;
+      const w = 14 + r() * 22, d = 14 + r() * 22, h = 20 + r() * 50;
+      bbB.box(x - w / 2, 0, z - d / 2, x + w / 2, h, z + d / 2, 1 / 18);
+      addRoofStuff(x, z, w, d, h);
+    }
+    const meshB = new THREE.Mesh(bbB.build(), mat); this.scene.add(meshB);
+    const meshRoof = new THREE.Mesh(roofBatch.build(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: true }));
+    this.scene.add(meshRoof);
+    const meshAnt = new THREE.Mesh(antBatch.build(), new THREE.MeshBasicMaterial({ vertexColors: true, fog: true }));
+    this.scene.add(meshAnt);
+    // 超遠景リング：300〜405m の高層シルエット
+    const bbC = new BoxBatch();
+    for (let i = 0; i < 60; i++) {
+      const a = (i / 60) * Math.PI * 2 + (r() - 0.5) * 0.05;
+      const dist = 300 + r() * 105;
+      const x = Math.cos(a) * dist, z = Math.sin(a) * dist;
+      const w = 18 + r() * 32, d = 18 + r() * 32, h = 26 + r() * 54;
+      bbC.box(x - w / 2, 0, z - d / 2, x + w / 2, h, z + d / 2, 1 / 6);
+    }
+    const meshC = new THREE.Mesh(bbC.build(), new THREE.MeshBasicMaterial({ color: 0x8da3bf, fog: true }));
+    this.scene.add(meshC);
+    // ランドマークタワー（市街地・昼と同じ三門市の象徴。北の遠景）
+    const bbT = new BoxBatch();
+    const tx = -60, tz = 396;
+    bbT.box(tx - 9, 0, tz - 9, tx + 9, 148, tz + 9, 1 / 20);
+    bbT.box(tx - 14, 118, tz - 14, tx + 14, 127, tz + 14, 1 / 20);
+    bbT.box(tx - 12, 148, tz - 12, tx + 12, 160, tz + 12, 1 / 20);
+    bbT.box(tx - 3.2, 160, tz - 3.2, tx + 3.2, 205, tz + 3.2, 1 / 20);
+    bbT.box(tx - 0.5, 205, tz - 0.5, tx + 0.5, 230, tz + 0.5, 1 / 20);
+    const meshT = new THREE.Mesh(bbT.build(), new THREE.MeshBasicMaterial({ color: 0x8299b8, fog: true }));
+    this.scene.add(meshT);
+    const beacon = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.7, 1.7), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.32, 0.22), toneMapped: false }));
+    beacon.position.set(tx, 232, tz); this.scene.add(beacon);
+    this.skylineMeshes = [meshA, meshB, meshRoof, meshAnt, meshC, meshT, beacon];
+
+    // 山並み（2層のシルエット）：市街地・昼と同じ色
+    const ridgePal = [[0.36, 0.48, 0.66], [0.22, 0.32, 0.48], [0.58, 0.69, 0.84], [0.40, 0.52, 0.68]];
+    const ridge = (radius, hBase, hVar, seed, colTop, colBot) => {
+      const rnd = mulberry32(seed);
+      const seg = 96, pos = [], col = [], idx = [];
+      const top = new THREE.Color(colTop), bot = new THREE.Color(colBot);
+      for (let i = 0; i <= seg; i++) {
+        const a = i / seg * Math.PI * 2;
+        const h = hBase + Math.sin(a * 3.0 + seed) * hVar * 0.5 + Math.sin(a * 7.0 + seed * 2) * hVar * 0.28 + (rnd() - 0.5) * hVar * 0.22;
+        const x = Math.cos(a) * radius, z = Math.sin(a) * radius;
+        pos.push(x, -3, z); col.push(bot.r, bot.g, bot.b);
+        pos.push(x, Math.max(7, h), z); col.push(top.r, top.g, top.b);
+        if (i < seg) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setIndex(idx); g.computeBoundingSphere();
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
+      this.scene.add(m);
+    };
+    ridge(560, 140, 120, 3.1, new THREE.Color(...ridgePal[2]), new THREE.Color(...ridgePal[3]));
+    ridge(480, 92, 96, 7.7, new THREE.Color(...ridgePal[0]), new THREE.Color(...ridgePal[1]));
+
+    // 高架環状線（市街地の昼と同じ見た目。モールの周りを半径120mで囲う）
+    const R = 120, deckY = 9.4, deckH = 1.1, W = 3.4;
+    const conc = new THREE.Color(0.66, 0.70, 0.77), concD = new THREE.Color(0.46, 0.50, 0.58);
+    const sideCol = new THREE.Color(0.10, 0.42, 0.88), railD = new THREE.Color(0.16, 0.18, 0.22);
+    const pb = new BoxBatch(true);
+    const addB = (x0, y0, z0, x1, y1, z1, col) => { if (x0 > x1) [x0, x1] = [x1, x0]; if (y0 > y1) [y0, y1] = [y1, y0]; if (z0 > z1) [z0, z1] = [z1, z0]; pb.boxC(x0, y0, z0, x1, y1, z1, col, 0.5); };
+    for (const alongX of [true, false]) {
+      for (const c of [-R, R]) {
+        for (let a = -R; a < R; a += 5) {
+          const a1 = Math.min(a + 5, R);
+          if (alongX) {
+            addB(a, deckY, c - W / 2, a1, deckY + deckH, c + W / 2, conc);
+            addB(a, deckY + 0.84, c - W / 2 - 0.03, a1, deckY + 0.98, c - W / 2 + 0.03, sideCol);
+            addB(a, deckY + 0.84, c + W / 2 - 0.03, a1, deckY + 0.98, c + W / 2 + 0.03, sideCol);
+            addB(a, deckY + deckH, c - 1.12, a1, deckY + deckH + 0.09, c - 0.98, railD);
+            addB(a, deckY + deckH, c + 0.98, a1, deckY + deckH + 0.09, c + 1.12, railD);
+          } else {
+            addB(c - W / 2, deckY, a, c + W / 2, deckY + deckH, a1, conc);
+            addB(c - W / 2 - 0.03, deckY + 0.84, a, c - W / 2 + 0.03, deckY + 0.98, a1, sideCol);
+            addB(c + W / 2 - 0.03, deckY + 0.84, a, c + W / 2 + 0.03, deckY + 0.98, a1, sideCol);
+            addB(c - 1.12, deckY + deckH, a, c - 0.98, deckY + deckH + 0.09, a1, railD);
+            addB(c + 0.98, deckY + deckH, a, c + 1.12, deckY + deckH + 0.09, a1, railD);
+          }
+        }
+        // 橋脚（24mごと）
+        for (let a = -R; a <= R; a += 24) {
+          if (alongX) {
+            addB(a - 0.7, 0, c - 0.7, a + 0.7, deckY - 0.5, c + 0.7, concD);
+            addB(a - 1.3, deckY - 0.55, c - 1.3, a + 1.3, deckY, c + 1.3, conc);
+          } else {
+            addB(c - 0.7, 0, a - 0.7, c + 0.7, deckY - 0.5, a + 0.7, concD);
+            addB(c - 1.3, deckY - 0.55, a - 1.3, c + 1.3, deckY, a + 1.3, conc);
+          }
+        }
+      }
+    }
+    const loopMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.28, envMapIntensity: 0.7 });
+    const loop = new THREE.Mesh(pb.build(), loopMat);
+    loop.castShadow = false; loop.receiveShadow = true; this.scene.add(loop);
+    this.loopMesh = loop; this._loopOp = 1;
+  }
+
   // 遠景の空気感：山並み・高架環状線（モノレール風）
   _buildDistantScenery() {
     // ---- 山並み（2層のシルエット。アニメの背景美術のように空気遠近の色を直接塗る） ----
