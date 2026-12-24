@@ -353,6 +353,14 @@ export class AIController {
     if (!engage && (inp.mx || inp.mz)) { a.aimYaw = Math.atan2(-inp.mx, -inp.mz); a.aimPitch *= 0.9; a.aimPoint.set(a.pos.x - Math.sin(a.aimYaw) * 20, a.pos.y + 1.4, a.pos.z - Math.cos(a.aimYaw) * 20); }
     // テレポーター：非交戦中は移動方向へワープして距離を詰める
     if (!engage && a.loadout.opt === 'teleporter' && a.optCd <= 0 && a.trion > 15 && (inp.mx || inp.mz) && Math.random() < dt * 0.35 * P.optMul) inp.opt = true;
+    if (this.detourT > 0) {
+      this.detourT -= dt;
+      const l = Math.hypot(inp.mx, inp.mz);
+      if (l > 0.01) {
+        const c = -0.35, n = 0.94 * this.detourS, mx = inp.mx, mz = inp.mz;   // 進みたい向きから約110度横へ
+        inp.mx = mx * c - mz * n; inp.mz = mx * n + mz * c;
+      }
+    }
     // スタック検出
     this.checkT -= dt;
     if (this.checkT <= 0) {
@@ -361,8 +369,15 @@ export class AIController {
       if ((inp.mx || inp.mz) && moved < 0.5) {
         this.stuckT += 0.8;
         if (a.onGround) inp.jump = true;
-        if (this.stuckT > 2.4) { this.repathT = 0; this.stuckT = 0; this.strafe = -this.strafe; this.path = []; }
-      } else this.stuckT = 0;
+        if (this.stuckT > 2.0) {
+          // 同じ経路を引き直すだけでは障害物の前で止まり続けるため、横へ回り込む（だめなら逆側へ・だんだん長く）
+          this.repathT = 0; this.stuckT = 0; this.strafe = -this.strafe; this.path = [];
+          this.stuckN = Math.min(5, (this.stuckN || 0) + 1);
+          this.detourS = this.stuckN % 2 ? 1 : -1;
+          this.detourT = 0.5 + this.stuckN * 0.35;
+          if (this.stuckN >= 3) this.goal = null;
+        }
+      } else { this.stuckT = 0; if (moved > 4) this.stuckN = Math.max(0, (this.stuckN || 0) - 0.5) | 0; }
       this.lastPos.copy(a.pos);
     }
     // 味方との距離

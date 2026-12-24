@@ -1056,7 +1056,7 @@ export class Game {
     // ベイルアウト演出：体がトリオン光へ崩壊して立ち昇る（actor.animate）
     victim.bailT = victim.bailDur || 0.55;
     victim.model.visible = true;
-    if (voluntary) this.ui.bigMessage('自発的ベイルアウト', '相手に得点は入りません', 2.2);
+    if (voluntary) this.ui.bigMessage('自発的ベイルアウト', '相手に撃破点は入りません', 2.2);
     else if (victim.isPlayer) this.ui.bigMessage('ベイルアウト', '緊急脱出', 2.5);
     else if (killer && killer.isPlayer) this.ui.bigMessage('撃破', `${victim.name}隊員 ベイルアウト！`, 1.8);
     else this.ui.bigMessage('ベイルアウト', `${victim.name}隊員`, 1.2);
@@ -1138,6 +1138,7 @@ export class Game {
   canSelfBailout() {
     const p = this.player;
     if (!p || p.dead || this.phase !== 'playing') return false;
+    if (this.ruleOptions.respawn) return false;   // 復活ありでは失点なしの全回復になってしまうため使えない
     for (const a of this.actors) {
       if (a.dead || a.team === p.team) continue;
       if (a.pos.distanceTo(p.pos) <= 60) return false;
@@ -1266,8 +1267,8 @@ export class Game {
     if (this.phase !== 'playing') return;
     if (alive[0] === 0 || alive[1] === 0) {
       const survivor = alive[0] > 0 ? 0 : alive[1] > 0 ? 1 : -1;
-      // 自発的ベイルアウトで全滅した場合は相手に生存点を入れない
-      const bonus = (survivor >= 0 && !voluntary) ? RULES.survivalBonus : 0;
+      // 自発的ベイルアウトは撃破点だけなし。生存点は最後まで残った側に入る（負けそうな時に逃げて2点を消せないように）
+      const bonus = survivor >= 0 ? RULES.survivalBonus : 0;
       if (bonus) this.score[survivor] += bonus;
       this.endMatch(survivor >= 0 ? '全滅' : '相打ち', survivor, bonus);
     }

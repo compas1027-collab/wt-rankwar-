@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 const SETTINGS_KEY = 'wt3on3_settings_v2';
 const GUIDE_KEY = 'wt3on3_guide_seen_v1';
 // 保存形式の版。v3 で「重いとき自動で画質を下げる」を初期OFFにした
-const SETTINGS_VERSION = 3;
+const SETTINGS_VERSION = 4;
 
 const DEFAULTS = {
   sensitivity: 1.0, adsSensitivity: 0.6, invertY: false, fov: 66, cameraShake: 1.0, lockAssist: true,
@@ -27,9 +27,13 @@ export class UI {
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {}; } catch { saved = {}; }
     // 旧版の保存値で意図せず画質が落ちないよう、移行時に自動画質低下を切る
-    if ((+saved._v || 0) < SETTINGS_VERSION) { saved.autoQuality = false; saved._v = SETTINGS_VERSION; }
-    this.settings = { ...DEFAULTS, ...saved, _v: SETTINGS_VERSION };
+    const savedV = +saved._v || 0;
+    let migrated = false;
+    if (savedV < SETTINGS_VERSION) { saved.autoQuality = false; saved._v = SETTINGS_VERSION; }
     this.isTouch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
+    // スマホに残っている古い「高」を一度だけモバイル軽量へ（その後に本人が選び直したものは維持）
+    if (savedV < 4 && this.isTouch && saved.quality === 'high') { saved.quality = 'mobile'; migrated = true; }
+    this.settings = { ...DEFAULTS, ...saved, _v: SETTINGS_VERSION };
     // タッチ端末は初回からモバイル軽量を既定に（60fps維持を優先）
     if (this.isTouch && !saved.quality) this.settings.quality = 'mobile';
     this.input = {
@@ -47,6 +51,7 @@ export class UI {
     this.setup = null;
     this.pausedByUser = false;
     this.commentary = new Commentary();
+    if (migrated) this.saveSettings();
   }
 
   saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch { /* ignore */ } }
@@ -287,7 +292,8 @@ export class UI {
     let ok = false, text = '';
     if (p.dead) text = 'ベイルアウト中のため使えません';
     else if (g.phase !== 'playing') text = '試合開始後に使えます';
-    else if (g.canSelfBailout()) { ok = true; text = '敵が60m以内にいません（押すと自分がベイルアウト。相手に得点は入りません）'; }
+    else if (g.ruleOptions.respawn) text = '復活ありの試合では使えません';
+    else if (g.canSelfBailout()) { ok = true; text = '敵が60m以内にいません（押すと自分がベイルアウト。相手に撃破点は入りません）'; }
     else text = '敵が60m以内にいるため使えません';
     btn.disabled = !ok;
     note.textContent = text;

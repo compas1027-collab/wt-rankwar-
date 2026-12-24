@@ -2045,6 +2045,8 @@ export class City {
     const a = es.start + es.len + 3.4;
     const wallLen = alongX ? b.x1 - b.x0 : b.z1 - b.z0;
     if ((a - (alongX ? b.x0 : b.z0)) > wallLen - 1.6) return;
+    // 入口の前には置かない（9棟で入口がふさがり、人もAIも中に入れなかった）
+    if (b.door && b.door.side === es.side && Math.abs(a - b.door.a) < 3.2) return;
     const tiers = [1.35, 2.7, 4.05];
     tiers.forEach((h, i) => {
       const t = this._newTile('cover', b);
