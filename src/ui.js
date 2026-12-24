@@ -359,8 +359,28 @@ export class UI {
 
   onMatchStart(game) {
     this.resetInput();
-    $('teamNameA').textContent = game.teams[0].name; $('teamNameB').textContent = game.teams[1].name;
-    $('teamNameA').style.color = game.teams[0].secondary; $('teamNameB').style.color = game.teams[1].secondary;
+    const nT = game.teams.length;
+    const topbar = $('topbar');
+    if (topbar) topbar.classList.toggle('multi', nT >= 3);
+    const tc = (t) => (game.teams[t] && (game.teams[t].color || game.teams[t].secondary)) || '#fff';
+    $('teamNameA').textContent = game.teams[0].name; $('teamNameB').textContent = game.teams[1] ? game.teams[1].name : '';
+    $('teamNameA').style.color = tc(0); $('teamNameB').style.color = tc(1);
+    // 3〜4チーム戦：短い名前と得点を横に並べたチップ
+    const ms = $('scoreMulti');
+    this._scoreChips = [];
+    if (ms) {
+      ms.innerHTML = '';
+      if (nT >= 3) {
+        game.teams.forEach((T, t) => {
+          const el = document.createElement('div');
+          el.className = 'sc' + (t === 0 ? ' me' : '');
+          el.style.setProperty('--tc', T.color);
+          el.innerHTML = `<em>${T.short || T.name}</em><b>0</b>`;
+          ms.appendChild(el);
+          this._scoreChips.push(el.querySelector('b'));
+        });
+      }
+    }
     $('killfeed').innerHTML = '';
     if ($('bailoutFeed')) $('bailoutFeed').innerHTML = '';
     $('bigMsg').classList.remove('show'); this._msgT = 0;
@@ -406,9 +426,13 @@ export class UI {
     if (!feed) return;
     const el = document.createElement('div');
     el.className = 'bnote ' + (victim.team === 0 ? 'ally' : 'enemy');
+    const teams = this.game && this.game.teams;
+    const vc = teams && teams[victim.team] ? teams[victim.team].color : null;
+    const kc = killer && teams && teams[killer.team] ? teams[killer.team].color : null;
+    if (vc) el.style.borderLeftColor = vc;
     const who = victim.isPlayer ? 'あなた' : `${victim.name}隊員`;
     el.innerHTML = voluntary ? `<b>${who}</b> 自発的ベイルアウト！<small>／ 得点なし</small>`
-      : `<b>${who}</b> ベイルアウト！${killer ? `<small>／ ${killer.name} の攻撃</small>` : ''}`;
+      : `<b>${who}</b> ベイルアウト！${killer ? `<small>／ <span style="color:${kc || '#9fc0e0'}">${killer.name}</span> の攻撃</small>` : ''}`;
     feed.prepend(el);
     while (feed.children.length > 4) feed.lastChild.remove();
     setTimeout(() => el.classList.add('out'), 4200);
@@ -1119,23 +1143,42 @@ export class UI {
   killFeed(killer, victim, kTeam, vTeam, note = '緊急脱出') {
     const el = document.createElement('div');
     el.className = 'kf';
-    const tc = (t) => t === 0 ? 'ally' : t < 0 ? 'neutral' : 'enemy';
-    el.innerHTML = `<span class="${tc(kTeam)}">${killer}</span> <i>▶</i> <span class="${tc(vTeam)}">${victim}</span> <small>${note}</small>`;
+    const teams = this.game && this.game.teams;
+    const col = (t) => (t >= 0 && teams && teams[t] ? teams[t].color : '#cfd8e6');
+    el.innerHTML = `<span style="color:${col(kTeam)}">${killer}</span> <i>▶</i> <span style="color:${col(vTeam)}">${victim}</span> <small>${note}</small>`;
     const kf = $('killfeed'); kf.prepend(el);
     while (kf.children.length > 5) kf.lastChild.remove();
     setTimeout(() => el.classList.add('fade'), 5000);
     setTimeout(() => el.remove(), 6000);
   }
 
+  // 左の一覧：自軍は1人ずつHP、敵はチームごとに1行にまとめ残り人数を点で出す
   _buildTeamList(game) {
     const tl = $('teamList'); tl.innerHTML = '';
-    this._teamRows = game.actors.map(a => {
+    this._allyRows = []; this._enemyRows = [];
+    const allyColor = game.teams[0] ? game.teams[0].color : '#4fb0ff';
+    for (const a of game.actors) {
+      if (a.team !== 0) continue;
       const row = document.createElement('div');
-      row.className = 'tl ' + (a.team === 0 ? 'ally' : 'enemy') + (a.isPlayer ? ' me' : '');
-      row.innerHTML = `<span class="tn">${a.name}</span><span class="tw">${WEAPONS[a.loadout.main].short}</span><span class="tb"><i></i></span>`;
+      row.className = 'tl ally' + (a.isPlayer ? ' me' : '');
+      row.style.borderLeftColor = allyColor;
+      row.innerHTML = `<span class="tn">${a.isPlayer ? 'あなた' : a.name}</span><span class="tw">${WEAPONS[a.loadout.main].short}</span><span class="tb"><i></i></span>`;
+      const bar = row.querySelector('.tb i');
+      if (bar) bar.style.background = allyColor;
       tl.appendChild(row);
-      return { a, row, bar: row.querySelector('i'), last: -1 };
-    });
+      this._allyRows.push({ a, row, bar: row.querySelector('.tb i'), last: -1 });
+    }
+    for (let t = 1; t < game.teams.length; t++) {
+      const T = game.teams[t];
+      const mem = game.actors.filter(a => a.team === t);
+      const row = document.createElement('div');
+      row.className = 'tl enemy team';
+      row.dataset.team = String(t);
+      row.style.borderLeftColor = T.color;
+      row.innerHTML = `<span class="tn" style="color:${T.color}">${T.short || T.name}</span><span class="tdots">${mem.map(() => '<i class="dot"></i>').join('')}</span>`;
+      tl.appendChild(row);
+      this._enemyRows.push({ team: t, row, dots: [...row.querySelectorAll('.dot')], actors: mem, last: '' });
+    }
   }
 
   // ---------- ミニマップ ----------
@@ -1221,6 +1264,7 @@ export class UI {
     // 味方を先に把握できるよう、敵→味方の順に描く（味方が埋もれない）
     const order = game.actors.slice().sort((a, b) => (a.team === 0 ? 1 : 0) - (b.team === 0 ? 1 : 0));
     const sinceTransfer = game.time - (game._transferDoneTime === undefined ? -99 : game._transferDoneTime);
+    const teamCol = (t) => (game.teams && game.teams[t] && game.teams[t].color) || (t === 0 ? '#4fb0ff' : '#ff5a5a');
     for (const a of order) {
       if (a.dead) continue;
       const enemy = a.team !== 0;
@@ -1236,19 +1280,20 @@ export class UI {
         ctx.fillStyle = '#ffffff';
         ctx.beginPath(); ctx.moveTo(x, z - 7 * u); ctx.lineTo(x + 5 * u, z + 5 * u); ctx.lineTo(x, z + 2.5 * u); ctx.lineTo(x - 5 * u, z + 5 * u); ctx.closePath(); ctx.fill();
       } else if (enemy) {
-        ctx.fillStyle = '#ff4d4d';
-        ctx.beginPath(); ctx.arc(x, z, 4 * u, 0, 7); ctx.fill();
+        // 敵チームはチーム色で描く（4色で見分け）
+        ctx.fillStyle = teamCol(a.team);
+        ctx.beginPath(); ctx.arc(x, z, 4.2 * u, 0, 7); ctx.fill();
         const fx = -Math.sin(a.yaw), fz = -Math.cos(a.yaw);
         const [x2, z2] = toMM(a.pos.x + fx * 6, a.pos.z + fz * 6);
         ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1.5 * u; ctx.beginPath(); ctx.moveTo(x, z); ctx.lineTo(x2, z2); ctx.stroke();
       } else {
-        // 味方：明るい水色＋白縁取り＋大きめで一目で分かる。転送完了直後は波紋を出す
-        ctx.fillStyle = '#6fe0ff';
+        // 味方（自軍＝青）：チーム色＋白縁取り＋大きめで一目で分かる。転送完了直後は波紋を出す
+        ctx.fillStyle = teamCol(0);
         ctx.beginPath(); ctx.arc(x, z, 5.2 * u, 0, 7); ctx.fill();
         ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6 * u; ctx.stroke();
         const fx = -Math.sin(a.yaw), fz = -Math.cos(a.yaw);
         const [x2, z2] = toMM(a.pos.x + fx * 7, a.pos.z + fz * 7);
-        ctx.strokeStyle = '#6fe0ff'; ctx.lineWidth = 1.8 * u; ctx.beginPath(); ctx.moveTo(x, z); ctx.lineTo(x2, z2); ctx.stroke();
+        ctx.strokeStyle = teamCol(0); ctx.lineWidth = 1.8 * u; ctx.beginPath(); ctx.moveTo(x, z); ctx.lineTo(x2, z2); ctx.stroke();
         if (sinceTransfer >= 0 && sinceTransfer < 5) {
           const kk = (sinceTransfer % 1.2) / 1.2;
           ctx.strokeStyle = `rgba(120,220,255,${((1 - kk) * 0.9).toFixed(3)})`;
@@ -1293,6 +1338,10 @@ export class UI {
     this._set('timer', 'text', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
     this._set('timer', 'class', t <= 30 ? 'warn' : '');
     this._set('scoreA', 'text', String(game.score[0])); this._set('scoreB', 'text', String(game.score[1]));
+    if (this._scoreChips) for (let t = 0; t < this._scoreChips.length; t++) {
+      const v = String(game.score[t] != null ? game.score[t] : 0);
+      if (this._scoreChips[t].textContent !== v) this._scoreChips[t].textContent = v;
+    }
     if (p) {
       this._set('hpBar', 'width', Math.max(0, p.hp / BODY.hp * 100).toFixed(1) + '%');
       this._set('hpText', 'text', String(Math.ceil(p.hp)));
@@ -1351,13 +1400,31 @@ export class UI {
       if (b) { const fl = Math.floor((p.pos.y + 0.5) / FLOOR_H); status.push(fl >= b.floors ? '屋上' : `屋内 ${fl + 1}F`); }
       this._set('statusTags', 'text', status.join('　'));
     }
-    if (this._teamRows) for (const r of this._teamRows) {
+    if (this._allyRows) for (const r of this._allyRows) {
       // HPバーは最大HPに対する割合（HPの上限が変わっても崩れない）
       const hp = r.a.dead ? 0 : Math.max(0, Math.min(100, Math.ceil(r.a.hp / BODY.hp * 100)));
       if (hp !== r.last) {
         r.last = hp;
         r.bar.style.width = hp + '%';
         r.row.classList.toggle('dead', r.a.dead);
+      }
+    }
+    // 敵チーム行：生存メンバーを点で表示（倒されたら消灯）
+    if (this._enemyRows) for (const r of this._enemyRows) {
+      let sig = '';
+      for (const a of r.actors) sig += a.dead ? '0' : '1';
+      if (sig !== r.last) {
+        r.last = sig;
+        const col = (game.teams[r.team] && game.teams[r.team].color) || '#ff5a5a';
+        r.dots.forEach((d, i) => {
+          const on = !r.actors[i].dead;
+          d.classList.toggle('on', on);
+          d.style.background = on ? col : 'transparent';
+          d.style.borderColor = col;
+          d.style.color = col;
+          d.style.opacity = on ? '1' : '0.45';
+        });
+        r.row.classList.toggle('all-dead', r.actors.every(a => a.dead));
       }
     }
     const lb = $('lockBox');

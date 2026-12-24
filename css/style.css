@@ -37,6 +37,14 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 }
 .tscore { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .tscore b { font-size: 24px; min-width: 26px; text-align: center; color: #fff; text-shadow: 0 0 8px rgba(120, 200, 255, 0.6); }
+/* 3〜4チーム戦：短い名前と得点を横に並べるチップ */
+#scoreMulti { display: none; align-items: center; gap: 5px; }
+#topbar.multi #scoreMulti { display: flex; }
+#topbar.multi .tscore { display: none; }
+#scoreMulti .sc { display: flex; align-items: center; gap: 4px; padding: 1px 6px 1px 7px; border-radius: 7px; background: rgba(255, 255, 255, 0.07); border: 1px solid var(--tc, #fff); border-left-width: 4px; font-size: 11px; line-height: 1.2; white-space: nowrap; }
+#scoreMulti .sc em { font-style: normal; color: var(--tc, #fff); font-weight: 800; font-size: 11px; letter-spacing: .5px; }
+#scoreMulti .sc b { font-size: 18px; color: #fff; min-width: 14px; text-align: center; text-shadow: 0 0 6px rgba(120, 200, 255, 0.5); }
+#scoreMulti .sc.me { background: rgba(79, 176, 255, 0.18); box-shadow: 0 0 8px rgba(79, 176, 255, 0.45); }
 #timer { font-size: 22px; font-variant-numeric: tabular-nums; padding: 0 10px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); letter-spacing: 1px; }
 #timer.warn { color: #ffcc44; animation: pulse 1s infinite; }
 @keyframes pulse { 50% { opacity: 0.55; } }
@@ -71,6 +79,12 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 .tl.enemy .tb i { background: var(--enemy); }
 .tl.dead { opacity: 0.4; text-decoration: line-through; }
 .tl.enemy:nth-of-type(4) { margin-top: 4px; }
+/* 敵チームのまとめ行（残り人数を点で表示） */
+.tl.team { grid-template-rows: auto; align-items: center; padding: 3px 6px; }
+.tl.team .tn { font-weight: 800; font-size: 11px; letter-spacing: .5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl .tdots { display: flex; gap: 3px; align-items: center; justify-content: flex-end; }
+.tl .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.45); background: transparent; box-sizing: border-box; }
+.tl .dot.on { box-shadow: 0 0 4px currentColor; }
 
 #killfeed { position: absolute; top: calc(160px + var(--st)); right: calc(10px + var(--sr)); display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 
@@ -220,9 +234,9 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 #bAttack { right: calc(22px + var(--sr)); bottom: calc(24px + var(--sb)); }
 #bJump { right: calc(134px + var(--sr)); bottom: calc(18px + var(--sb)); }
 #bShield { right: calc(28px + var(--sr)); bottom: calc(136px + var(--sb)); border-color: rgba(120, 220, 255, 0.85); }
-#bOpt { right: calc(118px + var(--sr)); bottom: calc(102px + var(--sb)); width: 58px; height: 58px; border-color: rgba(100, 255, 150, 0.7); }
+#bOpt { right: calc(124px + var(--sr)); bottom: calc(102px + var(--sb)); width: 58px; height: 58px; border-color: rgba(100, 255, 150, 0.7); }
 #bSwap { right: calc(212px + var(--sr)); bottom: calc(22px + var(--sb)); width: 58px; height: 58px; }
-#bLock { right: calc(104px + var(--sr)); bottom: calc(176px + var(--sb)); width: 54px; height: 54px; border-color: rgba(255, 221, 51, 0.7); }
+#bLock { right: calc(104px + var(--sr)); bottom: calc(168px + var(--sb)); width: 54px; height: 54px; border-color: rgba(255, 221, 51, 0.7); }
 #bDash { z-index: 5; left: calc(22px + var(--sl)); bottom: calc(170px + var(--sb)); width: 62px; height: 62px; border-color: rgba(255, 200, 100, 0.7); }
 #keyHelp { display: none; position: absolute; left: 50%; bottom: calc(118px + var(--sb)); transform: translateX(-50%); font-size: 10.5px; color: rgba(220, 235, 255, 0.55); white-space: normal; text-align: center; line-height: 1.5; max-width: 76vw; text-shadow: 0 1px 2px #000; }
 body:not(.touch) #controls, body:not(.touch) #bDash, body:not(.touch) #stickZone .hint, body:not(.touch) #cmdPad { display: none; }
@@ -347,7 +361,7 @@ body:not(.touch) #bViewTouch { display: none; }
 body.touch #bView { display: none; }
 /* タッチ操作の撃破通知：左のベイルアウト通知は隠し、キルフィードは最新2件だけを下部ステータスの真上（右端をそろえる）に出す */
 body.touch #bailoutFeed { display: none; }
-body.touch #killfeed { top: auto; bottom: calc(130px + var(--sb)); left: auto; right: calc(282px + var(--sr)); align-items: flex-end; }
+body.touch #killfeed { top: auto; bottom: calc(142px + var(--sb)); left: auto; right: calc(282px + var(--sr)); align-items: flex-end; }
 body.touch #killfeed .kf { font-size: 10px; padding: 2px 6px; }
 body.touch #killfeed .kf:nth-child(n+2) { display: none; }
 
@@ -377,8 +391,8 @@ body.touch #killfeed .kf:nth-child(n+2) { display: none; }
   .title-wrap .mbtn { padding: 7px 16px; font-size: 13px; min-width: 210px; }
   .title-wrap .note { display: none; }
   #killfeed { top: calc(132px + var(--st)); }
-  #bViewTouch { right: calc(212px + var(--sr)); bottom: calc(204px + var(--sb)); width: 50px; height: 50px; }
-  #bAim { right: calc(212px + var(--sr)); bottom: calc(146px + var(--sb)); width: 54px; height: 54px; }
+  #bViewTouch { right: calc(212px + var(--sr)); bottom: calc(208px + var(--sb)); width: 50px; height: 50px; }
+  #bAim { right: calc(212px + var(--sr)); bottom: calc(148px + var(--sb)); width: 54px; height: 54px; }
   #bCrouch { bottom: calc(88px + var(--sb)); }
   /* リロードはミニマップの下に固定（高さ375でも重ならない） */
   #bReload { top: calc(130px + var(--st)); bottom: auto; }
@@ -388,8 +402,8 @@ body.touch #killfeed .kf:nth-child(n+2) { display: none; }
   #cmdPad { bottom: calc(180px + var(--sb)); }
   .cbtn { width: 44px; height: 34px; }
   .btn.big { width: 84px; height: 84px; }
-  #bShield { bottom: calc(122px + var(--sb)); }
-  #bLock { bottom: calc(160px + var(--sb)); }
+  #bShield { bottom: calc(116px + var(--sb)); }
+  #bLock { bottom: calc(168px + var(--sb)); }
   #bDash { bottom: calc(118px + var(--sb)); width: 56px; height: 56px; }
   .msel select { font-size: 11px; padding: 3px 2px; }
   .member { grid-template-columns: 0.8fr 1fr 1fr 1fr; }
@@ -462,4 +476,26 @@ body.touch #killfeed .kf:nth-child(n+2) { display: none; }
 }
 @media (max-width: 700px) and (orientation: landscape) {
   .teams-list { grid-template-columns: 1fr; }
+}
+
+/* ---------- マルチチームHUD微調整（低い横画面・セーフエリア対応） ---------- */
+@media (max-height: 460px) and (orientation: landscape) {
+  /* 3〜4チームの上の得点バーをコンパクトにして右のボタン群（とセーフエリア）に重ならないようにする */
+  #topbar.multi { gap: 5px; padding: 2px 7px; }
+  #topbar.multi #scoreMulti { gap: 3px; }
+  #topbar.multi #scoreMulti .sc { padding: 0 4px 0 4px; gap: 2px; border-left-width: 3px; }
+  #topbar.multi #scoreMulti .sc em { font-size: 10px; letter-spacing: 0; }
+  #topbar.multi #scoreMulti .sc b { font-size: 15px; min-width: 11px; }
+  #topbar.multi #timer { font-size: 17px; padding: 0 5px; letter-spacing: 0; }
+}
+@media (max-height: 365px) and (orientation: landscape) {
+  /* 7行（自軍4＋敵3）でも左一覧が指示パッドと重ならないよう詰める */
+  body.touch #teamList { gap: 1px; }
+  body.touch .tl { padding: 0 4px; line-height: 1.12; }
+  body.touch .tl .tb { height: 2px; }
+  body.touch .tl.team { padding: 1px 4px; }
+  body.touch .tl .dot { width: 6px; height: 6px; }
+  body.touch .tl .tn { font-size: 8.5px; }
+  body.touch .tl .tw { font-size: 8px; }
+  body.touch .tl.team .tn { font-size: 9px; }
 }

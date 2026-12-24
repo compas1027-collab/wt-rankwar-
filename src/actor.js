@@ -252,9 +252,9 @@ export class Actor {
     const J = this.J = this.human.J;
     const sec = new THREE.Color(ti.secondary);
 
-    // 隊章（背中）
+    // 隊章（背中）：チームの色（自軍は青）で塗り分ける（名前・レーダー・撃破通知・結果表と同じ色）
     const em = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.17),
-      new THREE.MeshBasicMaterial({ map: emblemTexture(ti.primary, ti.secondary, ti.emblem), transparent: true, toneMapped: false }));
+      new THREE.MeshBasicMaterial({ map: emblemTexture(ti.primary, ti.color || ti.secondary, ti.emblem), transparent: true, toneMapped: false }));
     em.position.set(0, 0.2, -0.126); em.rotation.y = Math.PI;
     J.chest.add(em);
 

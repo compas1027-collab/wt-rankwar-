@@ -894,9 +894,10 @@ export class Game {
         this.actors.push(a);
         if (a.isPlayer) {
           this.player = a;
+          const teamCol = T.color || T.secondary;
           if (this.vmSuitMat && T.primary) this.vmSuitMat.color.set(T.primary).lerp(new THREE.Color(0xffffff), 0.08);
-          if (this.vmAccentMat && T.secondary) this.vmAccentMat.color.set(T.secondary);
-          if (this.vmRingMat && T.secondary) this.vmRingMat.color.set(T.secondary).multiplyScalar(2.2);
+          if (this.vmAccentMat && teamCol) this.vmAccentMat.color.set(teamCol);
+          if (this.vmRingMat && teamCol) this.vmRingMat.color.set(teamCol).multiplyScalar(2.2);
         }
         else {
           // 自軍以外は選択中の難易度プロファイル、自軍AIは固定の支援AI
@@ -1765,13 +1766,14 @@ export class Game {
         a.marker.scale.set(s, s, 1);
       }
       if (a.isPlayer) { a.marker.visible = false; continue; }
-      if (a.team === 0) { a.marker.visible = true; continue; }
+      const tcol = (this.teams[a.team] && this.teams[a.team].colorHex) || 0xffffff;
+      if (a.team === 0) { a.marker.visible = true; a.marker.material.color.set(tcol); continue; }
       a._losT = (a._losT || 0) - 1;
       if (a._losT <= 0) { a._losT = 12; a._camLos = this.city.lineOfSight(cam, a.eye(_v)); }
       // カメレオン中は近距離に近づくまでマーカーも消える（ロックオン中は除く）
       const chamHide = a.chameleon && d > 14;
       a.marker.visible = (a._camLos && d < 130 && !a.bagworm && !chamHide) || (p && p.lockTarget === a);
-      a.marker.material.color.set(p && p.lockTarget === a ? 0xffdd33 : 0xff4a4a);
+      a.marker.material.color.set(p && p.lockTarget === a ? 0xffdd33 : tcol);
     }
   }
 
