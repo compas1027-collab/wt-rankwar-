@@ -2465,18 +2465,41 @@ export class City {
     }
   }
 
-  // 最低画質(off)では細かい装飾を省いて三角形数を抑える
+  // 最低画質(off)では細かい装飾を省いて三角形数を抑える。mobile でも細かい装飾（給水塔・街灯アーム・灯器・庇・信号板）は省く
   setQualityLook(Q) {
     this.qLook = Q;
     const off = !!(Q && Q.treeFar);
     const show = !off;
+    const mobile = !!(Q && Q.maxDetailActors);
     const setVis = (pool, v) => { if (pool && pool.meshes) pool.meshes.forEach(m => { m.visible = v; }); };
-    setVis(this.pVisor, show); setVis(this.pLampArm, show); setVis(this.pSignalPlate, show); setVis(this.pCarGlass, show);
+    const baseHide = mobile || this._crowd;
+    setVis(this.pMetalCyl, show && !baseHide);
+    setVis(this.pLampArm, show && !baseHide);
+    setVis(this.pLampDisc, show && !baseHide);
+    setVis(this.pVisor, show && !baseHide);
+    setVis(this.pSignalPlate, show && !baseHide);
+    setVis(this.pCarGlass, show);
     this._applyTreeShadow(Q);
     // mobile 等では細いポールや車の影を落とさない（影パスの負荷を抑える）
     const propCast = !(Q && Q.propShadow === false);
     if (this.pPole) for (const m of this.pPole.meshes) m.castShadow = propCast;
     if (this.pCar) for (const m of this.pCar.meshes) m.castShadow = propCast;
+    // 混雑時の軽量化状態を再適用する（品質切替で表示に戻らないように）
+    this.setCrowdMode(!!this._crowd);
+  }
+
+  // 近くに人が多い時（mobile）に街の遠くの部分も軽くする：中景の装飾インスタンス（ガードレール等）を隠す
+  // mobile 基本でも給水塔・街灯アームなどは省く（setQualityLook と同じ規則）
+  setCrowdMode(on) {
+    this._crowd = !!on;
+    const Q = this.qLook || {};
+    const off = !!(Q && Q.treeFar);
+    const show = !off;
+    const mobile = !!(Q && Q.maxDetailActors);
+    const baseHide = mobile || this._crowd;
+    const setVis = (k, v) => { const p = this[k]; if (p && p.meshes) for (const m of p.meshes) m.visible = v; };
+    for (const k of ['pMetalCyl', 'pLampArm', 'pLampDisc', 'pVisor', 'pSignalPlate']) setVis(k, show && !baseHide);
+    for (const k of ['pRailPost', 'pRailBeam']) setVis(k, show && !this._crowd);
   }
 
   // 環境（昼・夜・夕方・霧雪）ごとの素材の見え方

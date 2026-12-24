@@ -230,6 +230,12 @@ const GEO = {
   cyl: new THREE.CylinderGeometry(1, 1, 1, 14, 1),
   cone4: new THREE.ConeGeometry(1, 1, 4),
 };
+// 遠景（LOD2）の簡略ボディ専用の低ポリ形状（16人固まっても軽いよう、詳細モデルとは別に持つ）
+const GEO_FAR = {
+  sph: new THREE.SphereGeometry(1, 8, 6),
+  sphLo: new THREE.SphereGeometry(1, 6, 4),
+  cyl: new THREE.CylinderGeometry(1, 1, 1, 6, 1),
+};
 
 function cylGeo(rTop, rBot, h, seg = 14, folds = 0) {
   const g = new THREE.CylinderGeometry(rTop, rBot, h, seg, 1);
@@ -917,15 +923,15 @@ export class Human {
     const skin = new THREE.Color().setHex(L.skin);
     const hairC = new THREE.Color().setHex(L.hair);
     const gb = new GeoBuilder();
-    gb.add(GEO.cyl, M(0, 0.94, 0, 0.17, 0.5, 0.13), prim);
-    gb.add(GEO.sph, M(0, 1.19, 0, 0.19, 0.22, 0.14), prim);
-    gb.add(GEO.sph, M(0, 1.66, 0, 0.1, 0.115, 0.105), skin);
+    gb.add(GEO_FAR.cyl, M(0, 0.94, 0, 0.17, 0.5, 0.13), prim);
+    gb.add(GEO_FAR.sph, M(0, 1.19, 0, 0.19, 0.22, 0.14), prim);
+    gb.add(GEO_FAR.sph, M(0, 1.66, 0, 0.1, 0.115, 0.105), skin);
     // 遠景（LOD2）も頭頂〜後頭部の下（襟足）まで髪で覆う（後ろから地肌が見えないように）
-    gb.add(GEO.sph, M(0, 1.705, -0.006, 0.108, 0.108, 0.115), hairC);
-    gb.add(GEO.sphLo, M(0, 1.64, -0.036, 0.104, 0.098, 0.083), hairC);
+    gb.add(GEO_FAR.sph, M(0, 1.705, -0.006, 0.108, 0.108, 0.115), hairC);
+    gb.add(GEO_FAR.sphLo, M(0, 1.64, -0.036, 0.104, 0.098, 0.083), hairC);
     for (const s of [-1, 1]) {
-      gb.add(GEO.cyl, M(s * 0.19, 1.3, 0, 0.05, 0.56, 0.045), prim);
-      gb.add(GEO.cyl, M(s * 0.09, 0.48, 0, 0.07, 0.94, 0.07), pants);
+      gb.add(GEO_FAR.cyl, M(s * 0.19, 1.3, 0, 0.05, 0.56, 0.045), prim);
+      gb.add(GEO_FAR.cyl, M(s * 0.09, 0.48, 0, 0.07, 0.94, 0.07), pants);
     }
     const m = new THREE.Mesh(gb.build(), MAT.cloth);
     m.castShadow = true; m.receiveShadow = true;

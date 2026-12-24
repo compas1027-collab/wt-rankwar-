@@ -76,7 +76,8 @@ export const QUALITY = {
   // renderScale は 1.0 基準（0.7 は粗く見えるため 2026-12 に 1.0 へ変更）
   // treeMidDist/treeFarDist: 木のLOD切替距離（省略時は lodMid/lodFar）。mobile は40万三角形以下に抑えるため近めに切り替える
   // actorShadowLod: 影を落とす最大LOD（0=近距離LOD0のみ、省略時は1）。treeShadow: 'all' | 'near' | 'none'（省略時 all）
-  mobile: { prCap: 2.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 2, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 34, lodMid: 8, pLight: 0, outline: false, ao: 0, actorFarDist: 14, actorShadowProxy: true, treeMidDist: 5, treeFarDist: 22, treeShadow: 'near', propShadow: false, sectorNear: 72, sectorFar: 88 },
+  mobile: { prCap: 2.0, renderScale: 1.0, shadow: 512, shadowFov: 34, samples: 2, post: true, bloom: 0.26, bloomThreshold: 0.7, bloomKnee: 0.28, sat: 1.11, contrast: 1.05, vignette: 0.22, grain: 0.0, shadowEvery: 4, lodFar: 34, lodMid: 8, pLight: 0, outline: false, ao: 0, actorFarDist: 14, actorShadowProxy: true, maxDetailActors: 5, treeMidDist: 5, treeFarDist: 22, treeShadow: 'near', propShadow: false, sectorNear: 72, sectorFar: 88 },
+  // maxDetailActors: 詳細モデル（LOD0/1）で描く最大人数（近い順）。残りは簡略モデル（LOD2）。影もこの人数だけ。
   off: { prCap: 1.0, renderScale: 0.6, shadow: 0, shadowFov: 36, samples: 0, post: false, bloom: 0.0, bloomThreshold: 0.7, bloomKnee: 0.3, sat: 1.08, contrast: 1.04, vignette: 0.0, grain: 0.0, shadowEvery: 0, lodFar: 30, lodMid: 0, pLight: 0, outline: false, ao: 0, treeFar: true, sectorNear: 60, sectorFar: 75 },
 };
 export const QUALITY_ORDER = ['high', 'mid', 'low', 'mobile', 'off'];
@@ -137,16 +138,22 @@ export function getSpawnSets(layout) {
 // ===== 1人ずつランダムな開始位置（city.nodes から候補を作る） =====
 // 候補：市街地＝道路（street / plaza）・室内の各階（center / window）・屋上（roof / roofEdge）。
 // 階段・ドア・外階段は使わない。河川敷＝両岸の陸地（bank）。
-// 条件：6人は別々／一番近い敵とは70〜130m（全ペア70m以上）かつ開始時に視線が通らない／味方同士は45〜130m／
-// 1チームにつき室内か屋上から始まるのは1〜2人／狙撃手は屋上か上の階を優先／
-// 両チームの室内人数と敵までの平均距離の差を小さくする。
+// チーム数2〜4・1チーム1〜4人（最大16人）に共通の条件：
+// ・違うチームの人とは 70m以上（水平・3Dとも）かつ開始時に視線が通らない。置けない時だけ55mまで下げ、回数を記録する。
+// ・チームごとに街の外側4方向（四角形の頂点：N/E/S/W）へ分散し（Voronoi担当区域）、1チームだけが囲まれないようにする。
+// ・河川敷は両岸を左右2つずつ計4区域に分け、敵が見えない場所を優先（見える組が最も少ない組を選ぶ）。
+// ・自チーム同士は 45〜130m（水平45m以上・3Dで130m以内）。高い場所（室内・屋上）はチームごとに1〜2人（人数1なら1人）。
+// ・狙撃手は屋上か上の階を優先。
+// ・開始位置は先に距離で絞り、視線の計算は選んだ人だけに行う（16人でも1回 50ms 以下）。
 export const SPAWN_RULES = {
-  // 開始位置：一番近い敵とは 70〜130m（平均接敵40秒超なら上限を縮めて再調整）。
-  // fix/spawn-distance の origin/main 投入値（enemyMinDist70, allyMinDist45, allyMaxDist130, respawnEnemyMinDist60, respawnPrevMinDist30）と整合
-  enemyMinDist: 70, enemyMaxDist: 130, allyMinDist: 45, allyMaxDist: 130,
+  enemyMinDist: 70, enemyRelaxMinDist: 55, enemyMaxDist: 130,
+  allyMinDist: 45, allyMaxDist: 130,
   elevatedMin: 1, elevatedMax: 2, balanceMaxDiff: 0.15,
   respawnEnemyMinDist: 60, respawnPrevMinDist: 30, invulnTime: 2.0,
+  timeBudgetMs: 44,
 };
+// 市街地のチーム分散アンカー（チームを割り当てる4方向の目安位置。隣同士145m・向かい同士202m）
+const SPAWN_ANCHORS4 = [[-20, -101], [101, -20], [20, 101], [-101, 20]];
 const SPAWN_CAT = { road: ['street', 'plaza'], indoor: ['center', 'window'], roof: ['roof', 'roofEdge'], river: ['bank'] };
 const _spA = new THREE.Vector3(), _spB = new THREE.Vector3(), _spC = new THREE.Vector3(), _spD = new THREE.Vector3();
 function _spD3(a, b) { return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
@@ -279,8 +286,47 @@ export class Game {
       else { a.human.castMaxLod = Q.actorShadowLod === undefined ? 1 : Q.actorShadowLod; a.human._applyCast(); }
     }
     if (this.city && this.city.setQualityLook) this.city.setQualityLook(Q);
+    if (q === 'mobile' && this._crowd) this._applyCrowdShadow(true);
+    else if (this._crowd && this.quality !== 'mobile') {
+      this._crowd = false;
+      if (this.city && this.city.setCrowdMode) this.city.setCrowdMode(false);
+    }
     void silent;
     this.resize();
+  }
+
+  // 近くに人が多い時（mobile）：街の遠くの部分も軽くする（装飾の間引き・木と外周セクターの距離短縮・影の範囲縮小）
+  // しきい値: カメラから22m以内に4人以上（5人が12m付近に集まる場面から作動）
+  _updateCrowd() {
+    if (this.quality !== 'mobile') { if (this._crowd) this._applyCrowdState(false); return; }
+    const cam = this.camera.position;
+    let near = 0;
+    const r2 = 22 * 22;
+    for (const a of this.actors) if (!a.dead && a.pos.distanceToSquared(cam) < r2) near++;
+    const want = near >= 4;
+    if (want !== this._crowd) this._applyCrowdState(want);
+  }
+  _applyCrowdState(on) {
+    this._crowd = !!on;
+    if (this.city && this.city.setCrowdMode) this.city.setCrowdMode(this._crowd);
+    this._applyCrowdShadow(this._crowd);
+  }
+  _applyCrowdShadow(on) {
+    const Q = this.qcfg;
+    if (!this.sun || !this.sun.shadow || !this.sun.shadow.camera || !(Q.shadow > 0)) return;
+    const sc = this.sun.shadow.camera;
+    const half = on ? Math.min(Q.shadowFov, 22) : Q.shadowFov;
+    if (sc.right !== half) { sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.updateProjectionMatrix(); }
+  }
+  // 街（木・外周セクター）に渡す画質設定。混雑時は木のLOD切替と外周セクターのフェードを早める
+  _cityQcfg() {
+    if (!this._crowd) return this.qcfg;
+    const Q = this.qcfg;
+    if (!this._crowdQ || this._crowdQBase !== Q) {
+      this._crowdQBase = Q;
+      this._crowdQ = { ...Q, treeMidDist: 2.0, treeFarDist: 6, sectorNear: 34, sectorFar: 46 };
+    }
+    return this._crowdQ;
   }
 
   resize() {
@@ -523,6 +569,7 @@ export class Game {
     this.city = new City(this.scene, { layout: stage.layout, env: stage.env });
     this.city.build();
     if (this.city.setQualityLook) this.city.setQualityLook(this.qcfg);
+    if (this._crowd && this.city.setCrowdMode) this.city.setCrowdMode(true);
     this.city.onTileBreak = (tile, p, attacker) => this._onTileBreak(tile, p, attacker);
     this._applyEnvironment(stage.env);
     if (this.ui && this.ui.mmBase !== undefined) this.ui._buildMinimapBase();
@@ -666,15 +713,35 @@ export class Game {
         bank: layout === 'river' ? Math.sign(z) : 0,
       });
     }
+    // 河川敷は4人×4チームでも両岸の左右4区域に分けられるよう、ナビ格子（rows:62,76,90,102）より細かい間隔の平地候補も足す
+    // （障害物に当たらない・接地している点だけ。6〜7列の深さ約56mが使える）
+    if (layout === 'river') {
+      let sid = 90000;
+      const zrows = [48, 56, 64, 72, 80, 88, 96, 104];
+      for (const s of [-1, 1]) for (const zr of zrows) for (let x = -100; x <= 100; x += 5) {
+        const z = s * zr;
+        if (Math.abs(x) > city.worldHalf - 1.5 || Math.abs(z) > city.worldHalf - 1.5) continue;
+        const gy = city.groundHeight(x, z, R * 0.6, 0.45);
+        if (Math.abs(gy) > 0.06) continue;
+        if (!freeAt(x, gy, z)) continue;
+        let near = false;
+        for (const c of list) { if (Math.abs(c.x - x) < 2.2 && Math.abs(c.z - z) < 2.2) { near = true; break; } }
+        if (near) continue;
+        list.push({ id: sid++, x, y: gy, z, cat: 'road', floor: 0, bId: -1, floors: 0, bank: Math.sign(z) });
+      }
+    }
     this._spawnCand = { city, layout, list };
     return this._spawnCand;
   }
 
   // 2地点の間に視線が通らないか（目↔胴・目↔目・胴↔胴のどれも遮られる）
+  // 実際に置く座標（小数点2桁丸め）で判定する（丸めで壁の隙間が変わるのを防ぐ）
   _spawnNoSight(a, b) {
     const city = this.city;
-    _spA.set(a.x, a.y + 1.62, a.z); _spB.set(a.x, a.y + 1.0, a.z);
-    _spC.set(b.x, b.y + 1.62, b.z); _spD.set(b.x, b.y + 1.0, b.z);
+    const ax = Math.round(a.x * 100) / 100, ay = Math.round(a.y * 100) / 100, az = Math.round(a.z * 100) / 100;
+    const bx = Math.round(b.x * 100) / 100, by = Math.round(b.y * 100) / 100, bz = Math.round(b.z * 100) / 100;
+    _spA.set(ax, ay + 1.62, az); _spB.set(ax, ay + 1.0, az);
+    _spC.set(bx, by + 1.62, bz); _spD.set(bx, by + 1.0, bz);
     if (city.lineOfSight(_spA, _spD)) return false;
     if (city.lineOfSight(_spC, _spB)) return false;
     if (city.lineOfSight(_spA, _spC)) return false;
@@ -708,55 +775,118 @@ export class Game {
     return ms.findIndex(m => (m.role || '').includes('狙撃') || WEAPONS[m.main].kind === 'sniper');
   }
 
-  // チーム1つぶん（size人）の開始候補を選ぶ。高い場所（屋内・屋上）を1〜2人（人数が1なら1人）。
-  // 自チーム同士は 水平45m以上・3Dで130m以内。他チームの既選択ノードとは minEnemyDist 以上離す。
-  _pickTeamNodes(roadPool, elevPool, size, sniperIdx, minEnemyDist, chosenAll) {
+  // チーム別の担当地域（市街地＝4アンカーへのVoronoi分割、河川敷＝両岸×左右の4区域）
+  // 河川敷は同じ岸の左右チーム同士が常に70m以上離れるよう、中央±35mは使わない（両岸のz差は約124mあるので岸をまたぐと自動で70m以上）
+  _buildSpawnZones(layout, list) {
+    if (this._spawnZones && this._spawnZones.list === list && this._spawnZones.layout === layout) return this._spawnZones;
+    const pools = [[], [], [], []];
+    if (layout === 'river') {
+      const M = 35;
+      for (const c of list) {
+        if (c.x < -M) pools[(c.bank < 0 ? 0 : 2) + 0].push(c);
+        else if (c.x > M) pools[(c.bank < 0 ? 0 : 2) + 1].push(c);
+      }
+    } else {
+      for (const c of list) {
+        let best = 0, bd = 1e18;
+        for (let k = 0; k < 4; k++) {
+          const a = SPAWN_ANCHORS4[k];
+          const d = (c.x - a[0]) * (c.x - a[0]) + (c.z - a[1]) * (c.z - a[1]);
+          if (d < bd) { bd = d; best = k; }
+        }
+        pools[best].push(c);
+      }
+    }
+    this._spawnZones = { list, layout, pools };
+    return this._spawnZones;
+  }
+
+  // チームごとの担当区域を決める。市街地は4方向のアンカーから均等に割り当てる（2チーム＝向かい、3チーム＝3方向、4チーム＝4方向）
+  _teamZonesFor(layout, nT) {
+    if (layout === 'river') {
+      if (nT === 2) {
+        const bank = Math.random() < 0.5 ? 0 : 1;
+        const h0 = Math.random() < 0.5 ? 0 : 1, h1 = Math.random() < 0.5 ? 0 : 1;
+        return [bank * 2 + h0, (1 - bank) * 2 + h1];
+      }
+      const z = [0, 1, 2, 3];
+      for (let i = z.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = z[i]; z[i] = z[j]; z[j] = t; }
+      return z.slice(0, nT);
+    }
+    const rot = (Math.random() * 4) | 0, dir = Math.random() < 0.5 ? 1 : -1;
+    const idx = (k) => (((rot + dir * k) % 4) + 4) % 4;
+    if (nT === 2) return [idx(0), idx(2)];
+    if (nT === 3) {
+      const skip = (Math.random() * 4) | 0;
+      return [0, 1, 2, 3].filter(k => k !== skip).map(idx);
+    }
+    return [idx(0), idx(1), idx(2), idx(3)];
+  }
+
+  // 1チームぶん（size人）の候補を、距離で絞られたプールから選ぶ。
+  // 自チーム同士は水平45m以上・3Dで130m以内。狙撃手は高い場所の先頭（屋上優先→上の階）に割り当てる。
+  // 4人など人数が多い時も見つけられるよう、判定済み候補をランダム順でたどるバックトラック（上限付き）で探す。
+  _pickTeamNodesFromPools(road, elev, size, sniperIdx, k) {
     const R = SPAWN_RULES;
-    const hasElev = !!(elevPool && elevPool.length);
-    const k = hasElev ? Math.min(size, R.elevatedMin + ((Math.random() * (R.elevatedMax - R.elevatedMin + 1)) | 0)) : 0;
+    // 座標はあとで小数点2桁に丸めるので、境界ぴったりを避ける余白を取る
     const okWith = (c, arr) => {
       if (!c) return false;
       for (const o of arr) {
         if (o.id === c.id) return false;
-        if (_spDXZ(c, o) < R.allyMinDist || _spD3(c, o) > R.allyMaxDist) return false;
-      }
-      if (chosenAll) for (const e of chosenAll) {
-        if (_spDXZ(c, e) < minEnemyDist || _spD3(c, e) < minEnemyDist) return false;
+        if (_spDXZ(c, o) < R.allyMinDist + 0.05 || _spD3(c, o) > R.allyMaxDist - 0.05) return false;
       }
       return true;
     };
+    const kk = Math.min(k, size, elev.length);
+    const roadNeed = size - kk;
+    if (road.length < roadNeed || elev.length < kk) return null;
     const chosen = [];
-    if (hasElev) {
-      // 狙撃手：屋上を優先、次に上の階（2F以上）
-      if (sniperIdx >= 0 && k > 0) {
-        const roof = elevPool.filter(c => c.cat === 'roof'), up = elevPool.filter(c => c.cat === 'indoor' && c.floor >= 1);
-        let got = null, guard = 0;
-        while (guard++ < 80 && !got) {
-          const pf = (roof.length && (Math.random() < 0.65 || !up.length)) ? roof : (up.length ? up : elevPool);
-          const c = pf[(Math.random() * pf.length) | 0];
-          if (okWith(c, chosen)) got = c;
-        }
-        if (!got) return null;
-        chosen.push(got);
+    let sniperNode = null;
+    if (kk > 0 && sniperIdx >= 0) {
+      const roof = elev.filter(c => c.cat === 'roof'), up = elev.filter(c => c.cat === 'indoor' && c.floor >= 1);
+      let got = null, guard = 0;
+      while (guard++ < 60 && !got) {
+        const pf = (roof.length && (Math.random() < 0.65 || !up.length)) ? roof : (up.length ? up : elev);
+        const c = pf[(Math.random() * pf.length) | 0];
+        if (okWith(c, chosen)) got = c;
       }
-      let guard = 0;
-      while (chosen.length < k && guard++ < 300) {
-        const c = elevPool[(Math.random() * elevPool.length) | 0];
-        if (okWith(c, chosen)) chosen.push(c);
+      if (!got) return null;
+      sniperNode = got; chosen.push(got);
+    }
+    let visited = 0;
+    const LIMIT = 1500;
+    const shuffleInPlace = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = a[i]; a[i] = a[j]; a[j] = t; } return a; };
+    const dfs = (rLeft, eLeft) => {
+      if (rLeft <= 0 && eLeft <= 0) return true;
+      if (visited++ > LIMIT) return false;
+      const needRoad = rLeft > 0;
+      const src = needRoad ? road : elev;
+      const need = needRoad ? rLeft : eLeft;
+      // 今の選択と両立する候補だけを集めてから、ランダム順で試す（見込みのない枝を早く切る）
+      const cands = [];
+      for (let n = 0; n < src.length; n++) {
+        const c = src[n];
+        if (c === sniperNode || !okWith(c, chosen)) continue;
+        cands.push(c);
       }
-      if (chosen.length < k) return null;
-    }
-    let guard = 0;
-    while (chosen.length < size && guard++ < 600) {
-      const c = roadPool[(Math.random() * roadPool.length) | 0];
-      if (okWith(c, chosen)) chosen.push(c);
-    }
-    if (chosen.length < size) return null;
-    if (hasElev && sniperIdx >= 0 && k > 0) {
-      const s = chosen[0];
-      const rest = _spShuffle(chosen.slice(1));
+      if (cands.length < need) return false;
+      shuffleInPlace(cands);
+      for (let n = 0; n < cands.length; n++) {
+        const c = cands[n];
+        chosen.push(c);
+        const ok = needRoad ? dfs(rLeft - 1, eLeft) : dfs(rLeft, eLeft - 1);
+        if (ok) return true;
+        chosen.pop();
+        if (visited > LIMIT) return false;
+      }
+      return false;
+    };
+    const eLeft0 = kk - (sniperNode ? 1 : 0);
+    if (!dfs(roadNeed, eLeft0)) return null;
+    if (sniperNode && sniperIdx >= 0) {
       const out = new Array(size);
-      out[sniperIdx] = s;
+      out[sniperIdx] = sniperNode;
+      const rest = _spShuffle(chosen.filter(c => c !== sniperNode));
       let j = 0;
       for (let i = 0; i < size; i++) if (i !== sniperIdx) out[i] = rest[j++];
       return out.some(c => !c) ? null : out;
@@ -769,30 +899,104 @@ export class Game {
     if (!cand.list.length) return null;
     const R = SPAWN_RULES;
     const list = cand.list;
+    const nT = teams.length;
     const sizes = teams.map(T => Math.max(MIN_MEMBERS, Math.min(MAX_MEMBERS, T.count || T.members.length)));
     const total = sizes.reduce((a, b) => a + b, 0);
     if (list.length < total) return null;
-    const roadPool = list.filter(c => c.cat === 'road');
-    const elevPool = layout === 'river' ? [] : list.filter(c => c.cat === 'indoor' || c.cat === 'roof');
-    const snipers = teams.map(T => this._spawnSniperOf(T));
-    for (let attempt = 0; attempt < 400; attempt++) {
-      const picked = [];
-      let ok = true;
-      for (let t = 0; t < teams.length && ok; t++) {
-        const arr = this._pickTeamNodes(roadPool, elevPool, sizes[t], snipers[t] >= 0 && snipers[t] < sizes[t] ? snipers[t] : -1, t === 0 ? 0 : R.enemyMinDist, picked);
-        if (!arr) { ok = false; break; }
-        picked.push(...arr);
+    const zones = this._buildSpawnZones(layout, list);
+    const teamZones = this._teamZonesFor(layout, nT);
+    const teamPools = teamZones.map(z => zones.pools[z]);
+    if (teamPools.some(p => !p.length)) return null;
+    const snipers = teams.map((T, t) => { const s = this._spawnSniperOf(T); return s >= 0 && s < sizes[t] ? s : -1; });
+    const kElevs = sizes.map((sz, t) => {
+      if (layout === 'river') return 0;
+      const hasElev = teamPools[t].some(c => c.cat === 'indoor' || c.cat === 'roof');
+      if (!hasElev) return 0;
+      // 4人チームは高い場所（室内・屋上）を2人使う方が相手の視線を遮れて見つかりやすい
+      if (sz >= 4) return Math.min(sz, R.elevatedMax);
+      return Math.min(sz, R.elevatedMin + ((Math.random() * (R.elevatedMax - R.elevatedMin + 1)) | 0));
+    });
+    const t0 = performance.now();
+    const deadline = t0 + R.timeBudgetMs;
+    let attempts = 0;
+
+    // 1回分の抽選。まず全チームの候補を距離だけで絞って選び、視線判定は選んだ人同士の組だけに行う。
+    // cap: これ以上見える組が増えたら途中で打ち切る（河川敷でより良い組を探すとき用）
+    const makeAttempt = (minDist, strictLOS, cap) => {
+      const sel = new Array(nT); const flat = [];
+      const order = Array.from({ length: nT }, (_, i) => i);
+      for (let i = order.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = order[i]; order[i] = order[j]; order[j] = t; }
+      const dMin = minDist + 0.05;
+      for (let oi = 0; oi < nT; oi++) {
+        const t = order[oi];
+        const size = sizes[t], k = kElevs[t];
+        const road = [], elev = [];
+        for (const c of teamPools[t]) {
+          let ok = true;
+          for (let f = 0; f < flat.length; f++) {
+            const o = flat[f];
+            if (_spDXZ(c, o) < dMin || _spD3(c, o) < dMin) { ok = false; break; }
+          }
+          if (!ok) continue;
+          if (layout === 'river' || c.cat === 'road') road.push(c); else elev.push(c);
+        }
+        if (road.length < size - k || elev.length < k) return null;
+        const arr = this._pickTeamNodesFromPools(road, elev, size, snipers[t], k);
+        if (!arr) return null;
+        sel[t] = arr; for (const c of arr) flat.push(c);
       }
-      if (!ok) continue;
-      const members = [];
-      let idx = 0;
-      for (let t = 0; t < teams.length; t++) for (let i = 0; i < sizes[t]; i++) members.push(this._spawnMember(picked[idx++], t, i));
-      return {
-        flow: layout === 'river' ? 'river' : 'city', attempts: attempt + 1, members,
-        spawn: teams.map((_, t) => members.filter(m => m.team === t).map(m => [m.x, m.z])),
-      };
+      let visiblePairs = 0;
+      for (let a = 0; a < nT; a++) for (let b = a + 1; b < nT; b++) {
+        for (const p of sel[a]) for (const q of sel[b]) {
+          if (!this._spawnNoSight(p, q)) {
+            if (strictLOS) return null;
+            visiblePairs++;
+            if (cap !== undefined && cap !== Infinity && visiblePairs >= cap) return null;
+          }
+        }
+      }
+      return { sel, visiblePairs, minDist };
+    };
+
+    // 市街地：視線なし必須 → 55mへ緩和（同じく視線なし）→ 最終手段として視線条件を外す
+    // 河川敷：見えない組が0の組を最優先し、見つからなければ見える組が最も少ない組を採用（capで悪い回を途中打ち切り）
+    const runPhase = (minDist, strictLOS, maxAttempts, until) => {
+      let bestLocal = null;
+      for (let a = 0; a < maxAttempts; a++) {
+        if (performance.now() > until) break;
+        attempts++;
+        const cap = layout === 'river' && bestLocal ? bestLocal.visiblePairs : undefined;
+        const r = makeAttempt(minDist, strictLOS, cap);
+        if (!r) continue;
+        if (r.visiblePairs === 0) { r.attempts = attempts; return r; }
+        if (layout === 'river' && (!bestLocal || r.visiblePairs < bestLocal.visiblePairs)) { r.attempts = attempts; bestLocal = r; }
+      }
+      return bestLocal;
+    };
+
+    let res = null, relaxed = 0;
+    if (layout === 'river') {
+      res = runPhase(R.enemyMinDist, false, 30, Math.min(deadline, t0 + 22));
+      if (!res) { relaxed = 1; res = runPhase(R.enemyRelaxMinDist, false, 30, deadline); }
+    } else {
+      res = runPhase(R.enemyMinDist, true, 400, Math.min(deadline, t0 + 29));
+      if (!res) { relaxed = 1; res = runPhase(R.enemyRelaxMinDist, true, 260, Math.min(deadline, t0 + 42)); }
+      if (!res) { relaxed = 2; res = runPhase(R.enemyRelaxMinDist, false, 80, deadline + 3); }
     }
-    return null;
+    if (!res) return null;
+    const members = [];
+    for (let t = 0; t < nT; t++) for (let i = 0; i < sizes[t]; i++) members.push(this._spawnMember(res.sel[t][i], t, i));
+    let minCross = Infinity;
+    for (let a = 0; a < nT; a++) for (let b = a + 1; b < nT; b++) {
+      for (const p of res.sel[a]) for (const q of res.sel[b]) minCross = Math.min(minCross, _spDXZ(p, q), _spD3(p, q));
+    }
+    const ms = +(performance.now() - t0).toFixed(2);
+    return {
+      flow: layout === 'river' ? 'river' : 'city', attempts: res.attempts || attempts, relaxed,
+      visiblePairs: layout === 'river' ? res.visiblePairs : 0, minCross: +minCross.toFixed(1), ms,
+      zones: teamZones, kElev: kElevs, members,
+      spawn: teams.map((_, t) => members.filter(m => m.team === t).map(m => [m.x, m.z])),
+    };
   }
 
   // 試合ごとに setup のチーム配列を正規化する（旧 setup.ally/enemy も受け付ける）
@@ -857,6 +1061,7 @@ export class Game {
           random: true, layout: layoutKey, mode: plan.flow, k: plan.k || 0, attempts: plan.attempts,
           nearAvg: plan.nearAvg || null, nearDiff: plan.nearDiff || null, members: plan.members, spawn: plan.spawn,
           yaw0: plan.members[0].yaw, teamCount: nTeams, teamSizes, relaxed: plan.relaxed || 0,
+          visiblePairs: plan.visiblePairs || 0, minCross: plan.minCross, ms: plan.ms, zones: plan.zones, kElev: plan.kElev,
         };
       }
     }
@@ -1750,6 +1955,18 @@ export class Game {
     const p = this.player;
     const cam = this.camera.position;
     const fpsSelf = this.viewMode === 'fps' && p && !p.dead;
+    const Q = this.qcfg;
+    // mobile：細かく描く人（詳細モデル）は近い順に最大 maxDetailActors 人。残りは簡略モデル（LOD2）にする。
+    // 影を落とすのもこの近い人だけ（h.shaodowProxy.castShadow）。
+    let detailSet = null;
+    if (Q.maxDetailActors) {
+      const alive = [];
+      for (const a of this.actors) if (!a.dead) alive.push(a);
+      alive.sort((a, b) => a.pos.distanceToSquared(cam) - b.pos.distanceToSquared(cam));
+      detailSet = new Set(alive.slice(0, Q.maxDetailActors));
+      this._detailSet = detailSet;
+    } else this._detailSet = null;
+    const useProxy = !!Q.actorShadowProxy;
     for (const a of this.actors) {
       if (a.dead) continue;
       const d = a.pos.distanceTo(cam);
@@ -1757,10 +1974,13 @@ export class Game {
       // 観戦中にカメラが近すぎる味方は隠す（頭の中が映るのを防ぐ）
       const hideSpec = p && p.dead && a === this.spectate && this.camDistCur <= 0.9;
       a.model.visible = d < 200 && !hideSelf && !hideSpec;
+      if (a.human && a.human.shadowProxy && useProxy) a.human.shadowProxy.castShadow = !detailSet || detailSet.has(a);
       if (a.model.visible && !a.isPlayer) {
-        const Q = this.qcfg;
         const farD = Q.actorFarDist || Q.lodFar;
-        a.setLOD(d > farD ? 2 : d > Q.lodMid ? 1 : 0);
+        const lodMidEff = this._crowd ? Math.min(Q.lodMid, 5) : Q.lodMid;
+        let lod = d > farD ? 2 : d > lodMidEff ? 1 : 0;
+        if (detailSet && !detailSet.has(a)) lod = 2;
+        a.setLOD(lod);
         // 近くの味方マーカーが大きく見えすぎないように距離で縮める
         const s = Math.max(0.1, Math.min(0.28, d * 0.02));
         a.marker.scale.set(s, s, 1);
@@ -1808,7 +2028,7 @@ export class Game {
       for (const a of this.actors) if (a.dead && a.respawnT > 0) { a.respawnT -= h; if (a.respawnT <= 0) this.revive(a); }
     }
     this.weapons.update(h);
-    this.city.update(h, this.actors, this.camera.position, this.qcfg);
+    this.city.update(h, this.actors, this.camera.position, this._cityQcfg());
     if (active) {
       if (!this.commentaryState.thirty && this.matchTime > 30 && this.matchTime - h <= 30) {
         this.commentaryState.thirty = true;
@@ -1848,12 +2068,13 @@ export class Game {
     }
     if (this.paused) { if (render) this.post.render(this.scene, this.camera, this.time); return; }
     this.time += dt;
+    this._updateCrowd();
     if (this.phase === 'menu') {
       if (this.vmRoot) this.vmRoot.visible = false;
       const t = this.time * 0.05;
       this.camera.position.set(Math.cos(t) * 70, 32, Math.sin(t) * 70);
       this.camera.lookAt(0, 6, 0);
-      this.city.update(dt, [], this.camera.position, this.qcfg);
+      this.city.update(dt, [], this.camera.position, this._cityQcfg());
       this.weapons.update(dt);
       this._updateSnow(dt);
       this._updateLights(dt);
@@ -1864,8 +2085,7 @@ export class Game {
     if (this.wipeMenuOpen) {
       this.renderFrame(dt, 1, render);
       return;
-    }
-    // 結果まで早送り：1フレームで最大4秒ぶん進めて描画は省く
+    }    // 結果まで早送り：1フレームで最大4秒ぶん進めて描画は省く
     if (this.fastForward) {
       const t0f = performance.now();
       let stepsF = 0;
