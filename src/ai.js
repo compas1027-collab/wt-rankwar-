@@ -69,7 +69,7 @@ export class AIController {
       if (d < visRange) vis = city.lineOfSight(eye, c) || city.lineOfSight(eye, e.eye(_v2));
       const radar = !stealth && d <= (this.game.radarRange || 70);
       if (!vis && !radar) continue;
-      let score = d - (vis ? 45 : 0) + (e === this.target ? -8 : 0) + e.hp * 0.08;
+      let score = d - (vis ? 45 : 0) + (e === this.target ? -8 : 0) + (e.hp / BODY.hp) * 8;
       // 連携：味方が狙っている相手を優先（集中砲火）
       if (coord > 0 && mates) {
         for (const m of mates) {
@@ -78,7 +78,8 @@ export class AIController {
         if (coord > 0.7 && e.isPlayer) score -= 10 * coord;
       }
       // 連携：弱った敵を優先して仕留める（coordMul が高いほど徹底）
-      if (coord > 0 && e.hp < 60) score -= (60 - e.hp) * 0.45 * coord;
+      const ehr = e.hp / BODY.hp;
+      if (coord > 0 && ehr < 0.6) score -= (0.6 - ehr) * 100 * 0.45 * coord;
       if (score < bs) { bs = score; best = e; bestVis = vis; }
     }
     // 連携：味方が見えている敵の位置情報を共有して追う
@@ -180,8 +181,8 @@ export class AIController {
         if (this.shieldT > 0) this.shieldT -= dt;
         else if (this.shieldRestT > 0) this.shieldRestT -= dt;
         else {
-          const danger = recentlyHit || (a.hp < 45 && this.targetVisible);
-          const rate = recentlyHit ? (a.hp < 50 ? 6 : 3.5) : 2.0;
+          const danger = recentlyHit || (a.hp < BODY.hp * 0.45 && this.targetVisible);
+          const rate = recentlyHit ? (a.hp < BODY.hp * 0.5 ? 6 : 3.5) : 2.0;
           if (danger && a.shieldHP > 15 && Math.random() < dt * rate * P.shieldMul) { this.shieldT = 0.4 + Math.random() * 0.65; this.shieldRestT = 0.25; }
         }
         inp.shield = this.shieldT > 0;
@@ -256,7 +257,7 @@ export class AIController {
           if (optOK && o === 'spider' && dist < 14) inp.opt = true;
           if (optOK && o === 'lead' && dist < 40 && this.targetVisible) inp.opt = true;
           // エスクードは自分の射線も塞ぐため、リロード中で低HPの緊急時だけに使う
-          if (optOK && o === 'escudo' && a.reloadT > 0 && a.hp < 40 && recentlyHit && Math.random() < 0.5) inp.opt = true;
+          if (optOK && o === 'escudo' && a.reloadT > 0 && a.hp < BODY.hp * 0.4 && recentlyHit && Math.random() < 0.5) inp.opt = true;
           if (optOK && o === 'teleporter' && w.kind === 'melee' && this.targetVisible && dist > 7 && dist < 19 && Math.random() < 0.65) inp.opt = true;
         }
       } else {

@@ -56,6 +56,7 @@ export class UI {
     this.setup = game.defaultSetup('hakuyo');
     this.setup.stage = 'city_day';
     this.setup.rule = 'none';   // 復活ルールの初期値は復活なし（原作ルール）
+    this.setup.matchTime = 300; // 試合時間の初期値は5分
     this.commentary.bind($('commentary'), $('commentaryText'));
     this._bindScreens();
     this._bindSettings();
@@ -182,7 +183,7 @@ export class UI {
   _bindScreens() {
     const click = (id, fn) => $(id).addEventListener('click', (e) => { e.preventDefault(); audio.unlock(); audio.play('ui'); fn(); });
     click('btnToFormation', () => { this._requestFullscreen(); this.buildFormation(); this.showScreen('formation'); });
-    click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this.setup.stage = this.setup.stage || 'city_day'; this.setup.rule = 'none'; this._startOrGuide(); });
+    click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this.setup.stage = this.setup.stage || 'city_day'; this.setup.rule = 'none'; this.setup.matchTime = 300; this._startOrGuide(); });
     click('bView', () => { if (this.game) this.game.toggleView(); });
     click('btnBackTitle', () => this.showScreen('title'));
     click('btnStart', () => { this._requestFullscreen(); this._startOrGuide(); });    click('btnAgain', () => this.startGame());
@@ -298,6 +299,8 @@ export class UI {
 
   startGame() {
     this.game.ruleOptions.respawn = this.setup.rule === 'respawn';
+    const mt = [180, 300, 480].includes(+this.setup.matchTime) ? +this.setup.matchTime : 300;
+    this.game.matchDuration = mt;
     this.game.startMatch(this.setup, { stage: this.setup.stage || 'city_day' });
     this.showScreen(null);
     this._requestLock();
@@ -399,6 +402,7 @@ export class UI {
     this._buildDiffRow();
     this._buildStageRow();
     this._buildRuleRow();
+    this._buildTimeRow();
     this._buildLoadoutRow();
     const mk = (side, team, isAlly) => {
       const root = $(side); root.innerHTML = '';
@@ -504,6 +508,25 @@ export class UI {
     };
     sel.addEventListener('change', () => { this.setup.rule = sel.value; audio.play('ui'); syncDesc(); });
     syncDesc();
+    row.appendChild(sel); row.appendChild(desc);
+  }
+
+  // 試合時間（編成画面）：3分／5分／8分、初期値は5分
+  _buildTimeRow() {
+    const row = $('formTime');
+    if (!row) return;
+    if (![180, 300, 480].includes(+this.setup.matchTime)) this.setup.matchTime = 300;
+    row.innerHTML = '';
+    const label = document.createElement('span'); label.className = 'form-label'; label.textContent = '試合時間';
+    row.appendChild(label);
+    const sel = document.createElement('select'); sel.id = 'timeSel'; sel.className = 'preset-sel';
+    sel.add(new Option('3分', '180'));
+    sel.add(new Option('5分', '300'));
+    sel.add(new Option('8分', '480'));
+    sel.value = String(this.setup.matchTime);
+    const desc = document.createElement('span'); desc.id = 'timeDesc'; desc.className = 'stage-desc';
+    desc.textContent = '時間切れの時点の得点で勝敗を決めます（初期値5分）。';
+    sel.addEventListener('change', () => { this.setup.matchTime = +sel.value; audio.play('ui'); });
     row.appendChild(sel); row.appendChild(desc);
   }
 
@@ -1111,7 +1134,8 @@ export class UI {
       this._set('statusTags', 'text', status.join('　'));
     }
     if (this._teamRows) for (const r of this._teamRows) {
-      const hp = r.a.dead ? 0 : Math.ceil(r.a.hp);
+      // HPバーは最大HPに対する割合（HPの上限が変わっても崩れない）
+      const hp = r.a.dead ? 0 : Math.max(0, Math.min(100, Math.ceil(r.a.hp / BODY.hp * 100)));
       if (hp !== r.last) {
         r.last = hp;
         r.bar.style.width = hp + '%';

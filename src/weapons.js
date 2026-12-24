@@ -322,6 +322,11 @@ export class WeaponSystem {
     return res;
   }
 
+  _headshotMul(w, hitY, target) {
+    // 頭への命中は狙撃銃（kind === 'sniper'）だけ2倍
+    return (w && w.kind === 'sniper' && hitY >= target.pos.y + BODY.headY) ? 2 : 1;
+  }
+
   _hitscan(a, w, o, dir) {
     let origin = o.clone(), remain = w.range, end = null;
     for (let iter = 0; iter < 4 && remain > 0; iter++) {
@@ -329,7 +334,8 @@ export class WeaponSystem {
       const ah = this.rayActors(origin, dir, wh ? wh.t : remain, a);
       if (ah) {
         end = origin.clone().addScaledVector(dir, ah.t);
-        this.hitActor(ah.actor, w.dmg, a, dir, { pierce: w.shieldPierce || 0, point: end });
+        const hm = this._headshotMul(w, end.y, ah.actor);
+        this.hitActor(ah.actor, w.dmg * hm, a, dir, { pierce: w.shieldPierce || 0, point: end, head: hm > 1 });
         break;
       }
       if (!wh) { end = origin.clone().addScaledVector(dir, remain); break; }
@@ -365,7 +371,9 @@ export class WeaponSystem {
       if (e.dead || e.team === a.team) continue;
       const h = this._rayOne(o, dir, endT, e, 0.7);
       if (h === null) continue;
-      this.hitActor(e, w.dmg, a, dir, { pierce: w.shieldPierce, point: o.clone().addScaledVector(dir, h) });
+      const pt = o.clone().addScaledVector(dir, h);
+      const hm = this._headshotMul(w, pt.y, e);
+      this.hitActor(e, w.dmg * hm, a, dir, { pierce: w.shieldPierce, point: pt, head: hm > 1 });
     }
     const end = o.clone().addScaledVector(dir, endT);
     this._beamFx(o, end, w.color, 0.32, 0.55);
@@ -851,7 +859,7 @@ export class WeaponSystem {
           } else {
             if (p.w.explosive && !p.lead) this.explode(pt, p.w, p.owner);
             else if (p.lead) { this.hitActor(ah.actor, 3, p.owner, dir, { ignoreShield: true, weight: true, point: pt }); this.particles.burst(pt, 14, _c.setRGB(0.15, 0.15, 0.15), 3, 0.6, 0.3); }
-            else { this.hitActor(ah.actor, p.w.dmg, p.owner, dir, { pierce: p.w.shieldPierce || 0, point: pt }); this._impactFx(pt, p.w.color, dir, 4); }
+            else { const hm = this._headshotMul(p.w, pt.y, ah.actor); this.hitActor(ah.actor, p.w.dmg * hm, p.owner, dir, { pierce: p.w.shieldPierce || 0, point: pt, head: hm > 1 }); this._impactFx(pt, p.w.color, dir, 4); }
             removed = true;
           }
         } else if (wh) {

@@ -1,14 +1,15 @@
 // ===== ゲームデータ定義（武器13種・オプション7種・部隊プリセット・難易度） =====
 
 export const RULES = {
-  matchTime: 180,      // 3分
+  matchTime: 300,      // 5分（初期値）
+  matchTimes: [180, 300, 480],   // 3分／5分／8分から選択
   killPoint: 1,        // 撃破1点
   survivalBonus: 2,    // 全滅させたら生存点+2
   countdown: 3,
 };
 
 export const BODY = {
-  hp: 100,
+  hp: 180,
   trion: 100,
   trionRegen: 2.2,     // /s
   walk: 4.0,
@@ -26,6 +27,7 @@ export const BODY = {
   gravity: 22,
   radius: 0.38,
   height: 1.8,
+  headY: 1.45,         // 頭への命中判定の高さ（足元から）
   shieldHP: 70,
   shieldRegen: 18,
   shieldDrain: 1.4,    // トリオン/s

@@ -140,7 +140,6 @@ export const SPAWN_RULES = {
   enemyMinDist: 45, allyMinDist: 20, allyMaxDist: 70,
   elevatedMin: 1, elevatedMax: 2, balanceMaxDiff: 0.15,
   respawnEnemyMinDist: 35, respawnPrevMinDist: 8, invulnTime: 2.0,
-  headY: 1.45,
 };
 const SPAWN_CAT = { road: ['street', 'plaza'], indoor: ['center', 'window'], roof: ['roof', 'roofEdge'], river: ['bank'] };
 const _spA = new THREE.Vector3(), _spB = new THREE.Vector3(), _spC = new THREE.Vector3(), _spD = new THREE.Vector3();
@@ -197,7 +196,7 @@ export class Game {
     this.phase = 'menu';
     this.allyCommand = null; this.commandTime = 0;
     this.radarRange = RADAR_RANGE;
-    this.time = 0; this.matchTime = RULES.matchTime;
+    this.time = 0; this.matchTime = RULES.matchTime; this.matchDuration = RULES.matchTime;
     this.score = [0, 0];
     this.camYaw = Math.PI; this.camPitch = -0.08; this.camDist = 3.4; this.camDistCur = 3.4;
     this.camKick = 0; this.camKickP = 0;

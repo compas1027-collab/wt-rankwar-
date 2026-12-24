@@ -40,7 +40,7 @@
 <div id="hud">
   <div id="topbar">
     <div class="tscore"><span id="teamNameA">白鷹隊</span><b id="scoreA">0</b></div>
-    <div id="timer">3:00</div>
+    <div id="timer">5:00</div>
     <div class="tscore right"><b id="scoreB">0</b><span id="teamNameB">二宮隊</span></div>
     <div id="stageTag"></div>
   </div>
@@ -72,7 +72,7 @@
   <div id="status">
     <div id="statusTags"></div>
     <div id="ammoBox"><b id="ammoNow">30</b><span class="sep">/</span><i id="ammoMax">30</i><div id="reloadBar"><i></i></div></div>
-    <div class="bar hp"><label>HP</label><div class="track"><div id="hpBar" class="fill"></div></div><span id="hpText">100</span></div>
+    <div class="bar hp"><label>HP</label><div class="track"><div id="hpBar" class="fill"></div></div><span id="hpText">180</span></div>
     <div class="bar trion"><label>トリオン</label><div class="track"><div id="trionBar" class="fill"></div></div><span id="trionText">100</span></div>
     <div class="bar shield"><label>シールド</label><div class="track"><div id="shieldBar" class="fill"></div></div></div>
     <div id="weaponInfo"><div id="wMain" class="wslot active"></div><div id="wSub" class="wslot"></div><div id="wOpt" class="wslot opt"></div></div>
@@ -114,7 +114,7 @@
   <div class="title-wrap">
     <div class="logo-sub">BORDER RANK WARS SIMULATION</div>
     <h1>B級ランク戦 <span>3on3</span></h1>
-    <p class="lead">市街地ステージ・3分間・撃破1点／全滅で生存点+2</p>
+    <p class="lead">市街地ステージ・5分間（3/5/8分から選択）・撃破1点／全滅で生存点+2</p>
     <div class="diff-row" id="titleDiff">
       <span class="diff-title">難易度</span>
       <div class="diff-btns">
@@ -142,6 +142,7 @@
     <div id="formDiff" class="form-row"></div>
     <div id="formStage" class="form-row"></div>
     <div id="formRule" class="form-row"></div>
+    <div id="formTime" class="form-row"></div>
     <div id="myLoadout" class="form-row"></div>
     <div class="form-cols">
       <div id="formAlly" class="form-col ally"></div>
@@ -267,7 +268,7 @@
         <p class="small">新トリガー：旋空弧月・トマホーク・サラマンダー／エスクード・テレポーター・カメレオン</p>
         <h3>その他</h3>
         <p><b>Esc</b> ポーズ／設定　<b>M</b> ミュート</p>
-        <p class="small">3分間・撃破1点。全滅させると生存点+2。</p>
+        <p class="small">試合時間は3・5・8分から選択（初期5分）。撃破1点、全滅させると生存点+2（復活ありは時間切れの得点で決着）。</p>
       </div>
     </div>
     <div class="menu-btns row">
