@@ -126,13 +126,15 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 
 #hitmarker { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0; transition: opacity .08s; }
 #hitmarker.show { opacity: 1; }
-#hitmarker i { position: absolute; width: 3px; height: 10px; background: #fff; left: -1.5px; top: -5px; box-shadow: 0 0 4px rgba(0, 0, 0, .8); }
-#hitmarker i:nth-child(1) { transform: rotate(45deg) translateY(-12px); }
-#hitmarker i:nth-child(2) { transform: rotate(135deg) translateY(-12px); }
-#hitmarker i:nth-child(3) { transform: rotate(225deg) translateY(-12px); }
-#hitmarker i:nth-child(4) { transform: rotate(315deg) translateY(-12px); }
+/* ヒットマーカー：従来の約1.6倍（表示0.25秒・撃破0.5秒・頭は黄色） */
+#hitmarker i { position: absolute; width: 5px; height: 16px; background: #fff; left: -2.5px; top: -8px; border-radius: 1px; box-shadow: 0 0 5px rgba(0, 0, 0, .85); }
+#hitmarker i:nth-child(1) { transform: rotate(45deg) translateY(-19px); }
+#hitmarker i:nth-child(2) { transform: rotate(135deg) translateY(-19px); }
+#hitmarker i:nth-child(3) { transform: rotate(225deg) translateY(-19px); }
+#hitmarker i:nth-child(4) { transform: rotate(315deg) translateY(-19px); }
+#hitmarker.head i { background: #ffe14d; }
 #hitmarker.blocked i { background: #7fd0ff; }
-#hitmarker.kill i { background: #ff4040; height: 16px; }
+#hitmarker.kill i { background: #ff4040; height: 24px; top: -12px; }
 
 #lockBox { position: absolute; display: none; width: 64px; height: 64px; transform: translate(-50%, -50%); border: 2px solid #ffdd33; border-radius: 6px; box-shadow: 0 0 10px rgba(255, 221, 51, 0.6); animation: lockspin 2s linear infinite; }
 #lockBox::before, #lockBox::after { content: ''; position: absolute; width: 10px; height: 10px; border: 2px solid #ffdd33; }
@@ -143,7 +145,24 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 
 #dmgVignette { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 50%, rgba(255, 30, 30, 0.55) 100%); }
 #dmgArrow { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0; }
-#dmgArrow::before { content: ''; position: absolute; left: -18px; top: -130px; border-left: 18px solid transparent; border-right: 18px solid transparent; border-bottom: 26px solid rgba(255, 60, 60, 0.85); filter: drop-shadow(0 0 6px #f00); }
+#dmgArrow::before { content: ''; position: absolute; left: -28px; top: -152px; border-left: 28px solid transparent; border-right: 28px solid transparent; border-bottom: 40px solid rgba(255, 60, 60, 0.88); filter: drop-shadow(0 0 8px #f00); }
+
+/* ---------- ダメージ数字（自分が与えた分だけ・点の上に浮かんで消える） ---------- */
+#dmgNums, #enemyHpBars { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#dmgNums { z-index: 6; }
+#enemyHpBars { z-index: 5; }
+.dn { position: absolute; left: 0; top: 0; display: none; font-weight: 900; font-size: 18px; line-height: 1; letter-spacing: .5px; color: #fff; white-space: nowrap; font-variant-numeric: tabular-nums; text-shadow: 0 0 4px rgba(0, 0, 0, .95), 0 1px 2px #000, 0 0 10px rgba(0, 0, 0, .6); will-change: transform, opacity; }
+.dn.dn-head { color: #ffe14d; font-size: 27px; text-shadow: 0 0 8px rgba(255, 200, 0, .55), 0 0 4px #000, 0 1px 2px #000; }
+.dn.dn-blocked { color: #7fe4ff; }
+.dn.dn-kill { color: #ff5050; font-size: 25px; text-shadow: 0 0 8px rgba(255, 60, 60, .6), 0 0 4px #000, 0 1px 2px #000; }
+
+/* ---------- 敵HPバー（自分が当てた敵だけ・頭上に2.5秒・同時に最大3人） ---------- */
+.ehp { position: absolute; left: 0; top: 0; display: none; width: 88px; padding: 2px 5px 3px; background: rgba(8, 12, 24, .78); border: 1px solid rgba(160, 200, 255, .45); border-radius: 4px; box-shadow: 0 1px 4px rgba(0, 0, 0, .6); will-change: transform; }
+.ehp-top { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; font-size: 10px; line-height: 1.15; color: #eaf4ff; font-weight: 700; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+.ehp-name { overflow: hidden; text-overflow: ellipsis; }
+.ehp-val { color: #ffd36a; font-size: 10px; font-variant-numeric: tabular-nums; }
+.ehp-bar { height: 4px; margin-top: 2px; background: rgba(255, 255, 255, .16); border-radius: 2px; overflow: hidden; }
+.ehp-bar i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #ff6a5a, #ffb13d); border-radius: 2px; }
 
 #bigMsg { position: absolute; left: 50%; top: 32%; transform: translate(-50%, -50%) scale(0.9); text-align: center; opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; }
 /* ベイルアウト後の観戦中：自分のHP・弾数・操作ボタンは隠し、観戦中バナーだけ出す */
@@ -474,6 +493,9 @@ body.touch #killfeed .kf:nth-child(n+2) { display: none; }
 .team-card .member { grid-template-columns: 1.05fr 1fr 1fr 1fr; }
 .team-card .mname b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-height: 460px) {
+  .dn { font-size: 16px; } .dn.dn-head { font-size: 24px; } .dn.dn-kill { font-size: 22px; }
+  .ehp { width: 78px; padding: 1px 4px 2px; } .ehp-top { font-size: 9px; } .ehp-val { font-size: 9px; } .ehp-bar { height: 3px; margin-top: 1px; }
+  #dmgArrow::before { left: -24px; top: -136px; border-left: 24px solid transparent; border-right: 24px solid transparent; border-bottom: 34px solid rgba(255, 60, 60, 0.88); }
   #formation .form-wrap { padding: 6px 10px 8px; }
   #formation .form-wrap h2 { font-size: 16px; margin-bottom: 2px; }
   #formation .form-row { padding: 3px 2px; margin-bottom: 3px; gap: 6px; }

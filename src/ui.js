@@ -8,6 +8,11 @@ import { Commentary } from './commentary.js';
 const $ = (id) => document.getElementById(id);
 const SETTINGS_KEY = 'wt3on3_settings_v2';
 const GUIDE_KEY = 'wt3on3_guide_seen_v1';
+const _fxV = new THREE.Vector3(), _fxDir = new THREE.Vector3();
+// ダメージ数字の色優先度（合算時に強い表示を残す）
+const DN_RANK = { normal: 0, blocked: 1, head: 2, kill: 3 };
+const fmtDamage = (v) => String(v >= 10 ? Math.round(v) : Math.round(v * 10) / 10);
+const DMG_NUM_COUNT = 12, ENEMY_HP_COUNT = 3;
 // 保存形式の版。v3 で「重いとき自動で画質を下げる」を初期OFFにした
 const SETTINGS_VERSION = 4;
 
@@ -18,6 +23,7 @@ const DEFAULTS = {
   volume: 0.7, exposure: 1.0, muted: false, touchScale: 1.0,
   view: 'tps', difficulty: 'normal',
   commentary: true,
+  damageNumbers: true, enemyHpBars: true,
   randomSpawn: true,
   _v: SETTINGS_VERSION,
 };
@@ -48,7 +54,8 @@ export class UI {
     };
     this.keys = new Set();
     document.body.classList.toggle('touch', this.isTouch);
-    this._msgT = 0; this._flashT = 0; this._hitT = 0; this._dmgT = 0;
+    this._msgT = 0; this._flashT = 0; this._hitT = 0; this._dmgT = 0; this._arrowT = 0;
+    this._dmgPool = null; this._ehpPool = null; this._enemyHp = [];
     this._cache = {};
     this.setup = null;
     this.pausedByUser = false;
@@ -73,6 +80,7 @@ export class UI {
     this._bindKeyboard();
     this._bindMouse();
     this._bindGlobal();
+    this._initCombatFx();
     this._buildMinimapBase();
     audio.setMuted(this.settings.muted);
     audio.setVolume(this.settings.volume);
@@ -241,6 +249,8 @@ export class UI {
       $('sVol').value = S.volume; $('sVolVal').textContent = (+S.volume).toFixed(2);
       $('sExp').value = S.exposure; $('sExpVal').textContent = (+S.exposure).toFixed(2);
       if ($('sCommentary')) $('sCommentary').checked = S.commentary !== false;
+      if ($('sDmgNum')) $('sDmgNum').checked = S.damageNumbers !== false;
+      if ($('sEnemyHp')) $('sEnemyHp').checked = S.enemyHpBars !== false;
       if ($('sRandomSpawn')) $('sRandomSpawn').checked = S.randomSpawn !== false;
       if ($('sView')) $('sView').value = this.game ? this.game.viewMode : (S.view || 'tps');
       if ($('sDifficulty')) $('sDifficulty').value = DIFFICULTY[S.difficulty] ? S.difficulty : 'normal';
@@ -271,6 +281,8 @@ export class UI {
     on('sVol', 'volume', e => +e.value, () => audio.setVolume(this.settings.volume));
     on('sExp', 'exposure', e => +e.value, () => this.game.applyQuality(this.settings.quality));
     on('sCommentary', 'commentary', e => e.checked, () => { if (!this.settings.commentary) this.commentary.reset(); });
+    on('sDmgNum', 'damageNumbers', e => e.checked, () => { if (!this.settings.damageNumbers) this._hideDamageNumbers(); });
+    on('sEnemyHp', 'enemyHpBars', e => e.checked, () => { if (!this.settings.enemyHpBars) this._hideEnemyHpBars(); });
     on('sRandomSpawn', 'randomSpawn', e => e.checked);
     on('sTouch', 'touchScale', e => +e.value, () => this._applyTouchScale());
     on('sView', 'view', e => e.value, () => { this.game.setViewMode(this.settings.view); this.syncViewUI(); });
@@ -388,6 +400,7 @@ export class UI {
     $('bigMsg').classList.remove('show'); this._msgT = 0;
     $('flash').classList.remove('show'); this._flashT = 0;
     $('hitmarker').classList.remove('show'); this._hitT = 0;
+    this._resetCombatFx();
     this.commentary.reset();
     this._cache = {};
     this._buildTeamList(game);
@@ -1137,19 +1150,184 @@ export class UI {
     this._msgT = dur;
   }
   flash(text, dur = 1.0) { const el = $('flash'); el.textContent = text; el.classList.add('show'); this._flashT = dur; }
-  hitMarker(blocked, kill) {
+  hitMarker(blocked, kill, head = false) {
     const el = $('hitmarker');
-    el.className = kill ? 'kill show' : blocked ? 'blocked show' : 'show';
-    this._hitT = kill ? 0.4 : 0.15;
+    // 撃破（赤）＞ シールド（水色）＞ 頭（黄）＞ 通常（白）
+    el.className = kill ? 'kill show' : blocked ? 'blocked show' : head ? 'head show' : 'show';
+    this._hitT = kill ? 0.5 : 0.25;
   }
   damageFlash(dir, camYaw) {
     this._dmgT = 0.5;
+    this._arrowT = 1.0;
     if (dir) {
       const ang = Math.atan2(-dir.x, -dir.z);
       const rel = ang - camYaw;
       const deg = -rel * 180 / Math.PI + 180;
       $('dmgArrow').style.transform = `translate(-50%,-50%) rotate(${deg}deg)`;
       $('dmgArrow').style.opacity = 1;
+    }
+  }
+
+  // ---------- ダメージ数字・敵HPバー（DOMは使い回し） ----------
+  _initCombatFx() {
+    const dnRoot = $('dmgNums');
+    if (dnRoot && !this._dmgPool) {
+      this._dmgPool = [];
+      for (let i = 0; i < DMG_NUM_COUNT; i++) {
+        const el = document.createElement('div');
+        el.className = 'dn';
+        el.style.display = 'none';
+        dnRoot.appendChild(el);
+        this._dmgPool.push({ el, active: false, t: 0, amount: 0, kind: 'normal', target: null, popT: 0, world: new THREE.Vector3() });
+      }
+    }
+    const ehpRoot = $('enemyHpBars');
+    if (ehpRoot && !this._ehpPool) {
+      this._ehpPool = [];
+      for (let i = 0; i < ENEMY_HP_COUNT; i++) {
+        const el = document.createElement('div');
+        el.className = 'ehp';
+        el.style.display = 'none';
+        el.innerHTML = '<div class="ehp-top"><span class="ehp-name"></span><span class="ehp-val"></span></div><div class="ehp-bar"><i></i></div>';
+        ehpRoot.appendChild(el);
+        const bar = el.querySelector('.ehp-bar i');
+        this._ehpPool.push({ el, name: el.querySelector('.ehp-name'), val: el.querySelector('.ehp-val'), bar, lastPct: -1 });
+      }
+    }
+    if (!this._enemyHp) this._enemyHp = [];
+  }
+  _combatFxActive(game) {
+    const p = game && game.player;
+    return !!(p && !p.dead && game.phase === 'playing' && !game.fastForward && !game.wipeMenuOpen);
+  }
+  _hideDamageNumbers() {
+    if (!this._dmgPool) return;
+    for (const e of this._dmgPool) { e.active = false; e.el.style.display = 'none'; }
+  }
+  _hideEnemyHpBars() {
+    this._enemyHp = [];
+    if (!this._ehpPool) return;
+    for (const p of this._ehpPool) { p.el.style.display = 'none'; p.lastPct = -1; }
+  }
+  _resetCombatFx() {
+    this._hideDamageNumbers();
+    this._hideEnemyHpBars();
+    this._arrowT = 0;
+    const ar = $('dmgArrow'); if (ar) ar.style.opacity = 0;
+    const vg = $('dmgVignette'); if (vg) vg.style.opacity = 0;
+  }
+  // 自分が敵に当てた時のダメージ数字。同じ敵の0.25秒以内は1つに合算する
+  damageNumber(target, dmg, blocked, head, point, absorbed = 0) {
+    if (this.settings.damageNumbers === false) return;
+    const game = this.game;
+    if (!this._combatFxActive(game)) return;
+    let amt = dmg;
+    if (blocked && dmg <= 0.01 && absorbed > 0) amt = absorbed;
+    if (!(amt > 0.01)) return;
+    let kind = 'normal';
+    if (blocked && dmg <= 0.01) kind = 'blocked';
+    else if (head) kind = 'head';
+    else if (blocked) kind = 'blocked';
+    if (target.hp <= 0) kind = 'kill';
+    if (!this._dmgPool) this._initCombatFx();
+    const pool = this._dmgPool;
+    if (!pool || !pool.length) return;
+    const mergeMinT = 0.7 - 0.25;
+    let e = null;
+    for (const it of pool) if (it.active && it.target === target && it.t >= mergeMinT) e = it;
+    if (e) {
+      e.amount += amt;
+      if (DN_RANK[kind] > DN_RANK[e.kind]) e.kind = kind;
+      e.t = 0.7;
+    } else {
+      for (const it of pool) if (!it.active) { e = it; break; }
+      if (!e) { let min = 1e9; for (const it of pool) if (it.t < min) { min = it.t; e = it; } }
+      e.active = true; e.t = 0.7; e.amount = amt; e.kind = kind; e.target = target;
+    }
+    e.popT = 0.12;
+    if (point) e.world.copy(point); else target.center(e.world);
+    e.el.className = 'dn dn-' + e.kind;
+    e.el.textContent = fmtDamage(e.amount);
+    e.el.style.display = 'block';
+  }
+  // 自分が当てた敵のHPバーを2.5秒表示（同時に最大3人）
+  enemyHpHit(a) {
+    if (this.settings.enemyHpBars === false) return;
+    const game = this.game;
+    if (!this._combatFxActive(game)) return;
+    if (!this._ehpPool) this._initCombatFx();
+    if (!this._enemyHp) this._enemyHp = [];
+    const list = this._enemyHp;
+    const i = list.findIndex(x => x.actor === a);
+    if (i >= 0) list.splice(i, 1);
+    list.push({ actor: a, t: 2.5 });
+    while (list.length > ENEMY_HP_COUNT) list.shift();
+  }
+  _updateCombatFx(game, dt) {
+    if (!this._dmgPool) this._initCombatFx();
+    const active = this._combatFxActive(game);
+    const cam = game.camera;
+    const W = window.innerWidth, H = window.innerHeight;
+
+    // ---- ダメージ数字 ----
+    const showDn = active && this.settings.damageNumbers !== false;
+    if (!showDn) { this._hideDamageNumbers(); }
+    else if (this._dmgPool && this._dmgPool.some(e => e.active)) {
+      cam.updateMatrixWorld();
+      cam.getWorldDirection(_fxDir);
+      const cp = cam.position;
+      for (const e of this._dmgPool) {
+        if (!e.active) continue;
+        e.t -= dt;
+        if (e.t <= 0) { e.active = false; e.el.style.display = 'none'; continue; }
+        const w = e.world;
+        if ((w.x - cp.x) * _fxDir.x + (w.y - cp.y) * _fxDir.y + (w.z - cp.z) * _fxDir.z <= 0.05) { e.el.style.display = 'none'; continue; }
+        _fxV.set(w.x, w.y + 0.18, w.z).project(cam);
+        if (_fxV.z > 1 || _fxV.z < -1 || Math.abs(_fxV.x) > 1.08 || Math.abs(_fxV.y) > 1.08) { e.el.style.display = 'none'; continue; }
+        const sx = (_fxV.x + 1) / 2 * W, sy = (1 - _fxV.y) / 2 * H;
+        const age = 0.7 - e.t;
+        const rise = 34 * (age / 0.7);
+        const fade = e.t < 0.25 ? Math.max(0, e.t / 0.25) : 1;
+        if (e.popT > 0) e.popT -= dt;
+        const pop = e.popT > 0 ? 1 + 0.35 * (e.popT / 0.12) : 1;
+        e.el.style.display = 'block';
+        e.el.style.opacity = fade.toFixed(2);
+        e.el.style.transform = `translate3d(${sx.toFixed(1)}px,${(sy - rise).toFixed(1)}px,0) translate(-50%,-50%) scale(${pop.toFixed(2)})`;
+      }
+    }
+
+    // ---- 敵HPバー ----
+    const list = this._enemyHp || [];
+    const showHp = active && this.settings.enemyHpBars !== false;
+    if (!showHp) { if (!active) this._enemyHp = []; this._hideEnemyHpBars(); return; }
+    if (!this._ehpPool) return;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const x = list[i];
+      x.t -= dt;
+      if (x.t <= 0 || x.actor.dead) list.splice(i, 1);
+    }
+    if (list.length) { cam.updateMatrixWorld(); cam.getWorldDirection(_fxDir); }
+    const cp = cam.position;
+    for (let i = 0; i < this._ehpPool.length; i++) {
+      const el = this._ehpPool[i], ent = list[i];
+      if (!ent) { el.el.style.display = 'none'; continue; }
+      const a = ent.actor;
+      // 壁の向こうの敵には出さない（カメラからの視線で遮蔽を確認）
+      _fxV.set(a.pos.x, a.pos.y + 1.2, a.pos.z);
+      const dot = (_fxV.x - cp.x) * _fxDir.x + (_fxV.y - cp.y) * _fxDir.y + (_fxV.z - cp.z) * _fxDir.z;
+      const los = dot > 0.2 && game.city.lineOfSight(cp, _fxV);
+      if (!los) { el.el.style.display = 'none'; continue; }
+      _fxV.set(a.pos.x, a.pos.y + 2.12, a.pos.z).project(cam);
+      if (_fxV.z > 1 || _fxV.z < -1 || Math.abs(_fxV.x) > 1.05 || Math.abs(_fxV.y) > 1.05) { el.el.style.display = 'none'; continue; }
+      const sx = (_fxV.x + 1) / 2 * W, sy = (1 - _fxV.y) / 2 * H;
+      el.el.style.display = 'block';
+      el.el.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-100%)`;
+      const nm = String(a.name || '').split(' ')[0];
+      if (el.name.textContent !== nm) el.name.textContent = nm;
+      const hpV = String(Math.ceil(Math.max(0, a.hp)));
+      if (el.val.textContent !== hpV) el.val.textContent = hpV;
+      const pct = Math.round(Math.max(0, Math.min(100, a.hp / BODY.hp * 100)));
+      if (el.lastPct !== pct) { el.lastPct = pct; el.bar.style.width = pct + '%'; }
     }
   }
   killFeed(killer, victim, kTeam, vTeam, note = '緊急脱出') {
@@ -1517,7 +1695,10 @@ export class UI {
     else this.commentary.update(dt);
     if (this._flashT > 0) { this._flashT -= dt; if (this._flashT <= 0) $('flash').classList.remove('show'); }
     if (this._msgT > 0) { this._msgT -= dt; if (this._msgT <= 0) $('bigMsg').classList.remove('show'); }
-    if (this._dmgT > 0) { this._dmgT -= dt; const o = Math.max(0, this._dmgT * 1.6); $('dmgVignette').style.opacity = o.toFixed(2); $('dmgArrow').style.opacity = Math.min(1, o).toFixed(2); }
+    if (this._dmgT > 0) { this._dmgT -= dt; const o = Math.max(0, this._dmgT * 1.6); $('dmgVignette').style.opacity = o.toFixed(2); }
+    // 被弾方向の矢印：1秒残す（0.8秒はフル表示、最後の0.2秒でフェード）
+    if (this._arrowT > 0) { this._arrowT -= dt; $('dmgArrow').style.opacity = Math.min(1, Math.max(0, this._arrowT * 5)).toFixed(2); }
+    this._updateCombatFx(game, dt);
     if (this.settings.showFps) {
       this._set('fps', 'text', `${game.fps.toFixed(0)} fps`);
       this._set('perf', 'text', `更新 ${game._lastUpd ? game._lastUpd.toFixed(1) : '-'}ms / 描画 ${game._lastRen ? game._lastRen.toFixed(1) : '-'}ms / ${game.quality}`);

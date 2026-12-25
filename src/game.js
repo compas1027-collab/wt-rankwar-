@@ -1480,9 +1480,12 @@ export class Game {
   }
 
   // ---------- 判定コールバック ----------
-  onDamage(t, dmg, attacker, blocked) {
+  // head: 頭に当てた（opts.head）、point: 当たった位置、absorbed: シールドが吸収した量
+  onDamage(t, dmg, attacker, blocked, head = false, point = null, absorbed = 0) {
     if (attacker && attacker.isPlayer && t !== attacker) {
-      this.ui.hitMarker(blocked, t.hp <= 0);
+      this.ui.hitMarker(blocked, t.hp <= 0, !!head);
+      this.ui.damageNumber(t, dmg, blocked, !!head, point, absorbed);
+      this.ui.enemyHpHit(t);
       audio.play(blocked ? 'shieldHit' : 'hit', null, 0.8);
       this.hitstop = Math.max(this.hitstop, blocked ? 0.012 : 0.028);
     }

@@ -192,10 +192,10 @@ export const DIFFICULTY = {
   },
   normal: {
     key: 'normal', name: '標準', short: '標準', color: '#8fe0ff',
-    desc: '標準的なAI。反応・照準・回避・シールドをバランスよく使う。',
-    skill: 0.9, reactMul: 1.0, thinkMul: 1.0, aimErrMul: 1.0, leadMul: 0.7,
-    dodgeMul: 0.7, shieldMul: 1.0, optMul: 1.0, bagMul: 1.0, coordMul: 0.5, adsMul: 0.35,
-    visMul: 1.0, moveMul: 1.0, aimDistMul: 1.0,
+    desc: 'やや易しめの標準AI。反応・照準・回避・シールドをバランスよく使い、操作に慣れてきたらちょうどよい。',
+    skill: 0.68, reactMul: 1.8, thinkMul: 1.35, aimErrMul: 1.8, leadMul: 0.42,
+    dodgeMul: 0.39, shieldMul: 0.62, optMul: 0.68, bagMul: 0.62, coordMul: 0.28, adsMul: 0.17,
+    visMul: 0.82, moveMul: 0.94, aimDistMul: 1.07,
   },
   hard: {
     key: 'hard', name: '上級', short: '上級', color: '#ff8a5a',
@@ -213,8 +213,14 @@ export const DIFFICULTY = {
   },
 };
 export const DIFFICULTY_ORDER = ['novice', 'beginner', 'normal', 'hard', 'expert'];
-// 味方AIは難易度に関わらず一定（標準ベースの支援役）
-export const ALLY_AI = { ...DIFFICULTY.normal, skill: 0.92, coordMul: 0.55 };
+// 味方AIは難易度に関わらず一定（標準ベースの支援役）。
+// 全体難易度の normal を易しくしても味方が弱くならないよう、変更前の normal 相当の値を直接書いて維持する。
+export const ALLY_AI = {
+  key: 'ally', name: '味方AI', short: '味方AI', color: '#8fe0ff',
+  skill: 0.92, reactMul: 1.0, thinkMul: 1.0, aimErrMul: 1.0, leadMul: 0.7,
+  dodgeMul: 0.7, shieldMul: 1.0, optMul: 1.0, bagMul: 1.0, coordMul: 0.55, adsMul: 0.35,
+  visMul: 1.0, moveMul: 1.0, aimDistMul: 1.0,
+};
 export const VIEW_MODES = ['tps', 'fps'];
 
 // 見た目のプリセット（未指定のキャラは id から決定的に割り当てる）

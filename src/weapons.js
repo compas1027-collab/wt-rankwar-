@@ -502,7 +502,7 @@ export class WeaponSystem {
   hitActor(t, dmg, attacker, dir, opts = {}) {
     if (!t || t.dead) return;
     const game = this.game;
-    let blocked = false;
+    let blocked = false, absorbedAmt = 0;
     const point = opts.point || t.center(new THREE.Vector3());
     // 復活直後の無敵時間中はダメージを受けない（自分が攻撃すると解除される）
     if (t.invulnT > 0) {
@@ -519,6 +519,7 @@ export class WeaponSystem {
         const shieldDmg = absorbed * (rg ? 0.45 : 1) * (opts.melee ? 1.3 : 1);
         t.shieldHP -= shieldDmg;
         t.trion = Math.max(0, t.trion - shieldDmg * BODY.shieldCostRatio);
+        absorbedAmt = shieldDmg;
         dmg = dmg * pierce;
         if (rg) dmg *= (1 - t.weapon.shieldGuard);
         blocked = true;
@@ -533,7 +534,7 @@ export class WeaponSystem {
     }
     if (t.weapon.key === 'raygust' && !blocked) dmg *= (1 - t.weapon.guard);
     if (opts.weight) { t.weightT = 6; }
-    if (dmg <= 0.01) { game.onDamage(t, 0, attacker, true); return; }
+    if (dmg <= 0.01) { game.onDamage(t, 0, attacker, true, !!opts.head, point, absorbedAmt); return; }
     t.hp -= dmg;
     // 攻撃者がいる時だけ撃破の記録を更新する（車の爆発・自爆など攻撃者なしのダメージで上書きしない）
     if (attacker) { t.lastHitT = game.time; t.lastAttacker = attacker; }
@@ -542,7 +543,7 @@ export class WeaponSystem {
     if (attacker) attacker.stats.dmg += Math.min(dmg, dmg + t.hp);
     // トリオン漏出
     this.particles.burst(point, Math.min(20, 4 + dmg / 4 | 0), _c.setRGB(0.5, 1.6, 2.2), 3.5, 0.5, 0.18, 1);
-    game.onDamage(t, dmg, attacker, blocked);
+    game.onDamage(t, dmg, attacker, blocked, !!opts.head, point, absorbedAmt);
     if (t.hp <= 0) { t.hp = 0; game.bailout(t, attacker); }
   }
 
