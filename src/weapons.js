@@ -449,8 +449,11 @@ export class WeaponSystem {
     const end = o.clone().addScaledVector(dir, endT);
     // 見た目の太さを新しい当たり判定（beamRadius）に合わせる
     const bw = w.beamRadius || 0.32;
-    this._beamFx(o, end, w.color, bw, 0.55);
-    this._beamFx(o, end, 0xffffff, bw * 0.32, 0.4);
+    // 一人称の自分だけ、光の筒を少し先から描く（目の位置が筒の中に入り、画面全体が光で埋まるのを防ぐ）
+    const selfFps = a.isPlayer && this.game.viewMode === 'fps' && !this.game.freeCam;
+    const vo = selfFps ? o.clone().addScaledVector(dir, Math.min(4, endT * 0.5)) : o;
+    this._beamFx(vo, end, w.color, bw, 0.55);
+    this._beamFx(vo, end, 0xffffff, bw * 0.32, 0.4);
     for (let k = 0; k < 30; k++) {
       const t = Math.random();
       _v1.lerpVectors(o, end, t);
