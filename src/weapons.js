@@ -371,8 +371,8 @@ export class WeaponSystem {
   }
 
   _headshotMul(w, hitY, target) {
-    // 頭への命中は狙撃銃（kind === 'sniper'）だけ2倍
-    return (w && w.kind === 'sniper' && hitY >= target.pos.y + BODY.headY) ? 2 : 1;
+    // 頭への命中は狙撃銃（kind === 'sniper'）だけ倍率がかかる（武器ごとに headMul で指定。なければ2倍）
+    return (w && w.kind === 'sniper' && hitY >= target.pos.y + BODY.headY) ? (w.headMul || 2) : 1;
   }
 
   _hitscan(a, w, o, dir) {
@@ -426,7 +426,7 @@ export class WeaponSystem {
     // 経路上のキャラすべてを貫通
     for (const e of this.actors) {
       if (e.dead || e.team === a.team) continue;
-      const h = this._rayOne(o, dir, endT, e, 0.7);
+      const h = this._rayOne(o, dir, endT, e, w.beamRadius || 0.7);
       if (h === null) continue;
       const pt = o.clone().addScaledVector(dir, h);
       const hm = this._headshotMul(w, pt.y, e);

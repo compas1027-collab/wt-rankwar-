@@ -90,21 +90,21 @@ export const WEAPONS = {
   eaglet: {
     key: 'eaglet', name: 'イーグレット', short: 'イーグ', kind: 'sniper', model: 'rifle',
     color: 0x8fd8ff, moveMul: 0.9,
-    dmg: 62, rate: 0.9, range: 220, spread: 0.0, hitscan: true, shieldPierce: 0.6,
+    dmg: 58, rate: 0.9, range: 220, spread: 0.0, hitscan: true, headMul: 2.2, shieldPierce: 0.6,
     wallDmg: 45, cost: 6, sound: 'eaglet', aiRange: [20, 200], mag: 5, reload: 2.3, gun: 'sniper',
     desc: '長射程・高貫通。シールドを貫きやすい。',
   },
   lightning: {
     key: 'lightning', name: 'ライトニング', short: 'ライト', kind: 'sniper', model: 'rifleS',
     color: 0xfff27a, moveMul: 0.95,
-    dmg: 13, rate: 3.4, speed: 340, range: 200, spread: 0.002, size: 0.08, shieldPierce: 0.15,
+    dmg: 17, rate: 3.8, speed: 340, range: 200, spread: 0.002, size: 0.08, shieldPierce: 0.15,
     wallDmg: 10, cost: 1.8, sound: 'lightning', aiRange: [10, 160], mag: 20, reload: 1.5, gun: 'sniperS',
     desc: '超高速弾速で連射が効くスナイプ。',
   },
   ibis: {
     key: 'ibis', name: 'アイビス', short: 'アイビ', kind: 'sniper', model: 'cannon',
     color: 0xff5040, moveMul: 0.82,
-    dmg: 95, rate: 0.5, range: 220, spread: 0.0, beam: true, shieldPierce: 0.92, pierceWalls: 7,
+    dmg: 70, rate: 0.42, range: 220, spread: 0.0, beam: true, beamRadius: 0.5, headMul: 2.6, shieldPierce: 0.8, pierceWalls: 3,
     wallDmg: 450, cost: 14, sound: 'ibis', aiRange: [15, 200], mag: 3, reload: 2.9, gun: 'cannon',
     desc: '極太ビーム。壁もシールドも貫通し、貫いた壁を破壊する。',
   },
@@ -200,9 +200,9 @@ export const DIFFICULTY = {
   hard: {
     key: 'hard', name: '上級', short: '上級', color: '#ff8a5a',
     desc: '反応が速く、偏差射撃・回避ダッシュ・シールド・連携を駆使する。索敵も広く足も速い。油断できない。',
-    skill: 1.8, reactMul: 0.22, thinkMul: 0.6, aimErrMul: 0.48, leadMul: 1.0,
-    dodgeMul: 1.5, shieldMul: 1.1, optMul: 1.0, bagMul: 1.3, coordMul: 1.4, adsMul: 0.9,
-    visMul: 1.15, moveMul: 1.06, aimDistMul: 1.0,
+    skill: 1.24, reactMul: 1.01, thinkMul: 0.98, aimErrMul: 1.14, leadMul: 0.71,
+    dodgeMul: 0.95, shieldMul: 0.86, optMul: 0.84, bagMul: 0.96, coordMul: 0.84, adsMul: 0.54,
+    visMul: 0.98, moveMul: 1.0, aimDistMul: 1.04,
   },
   expert: {
     key: 'expert', name: '特級', short: '特級', color: '#ff6b8a',
