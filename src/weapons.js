@@ -132,6 +132,15 @@ export class WeaponSystem {
     }
     this.flashes = [];
     for (let i = 0; i < 2; i++) { const l = new THREE.PointLight(0xffa040, 0, 26, 1.5); scene.add(l); this.flashes.push({ l, t: 0 }); }
+    // 炸裂弾3種（メテオラ・トマホーク・サラマンダー）の爆発範囲を光の輪で0.3秒見せる
+    // （単位半径の輪をプールし、scaleで実際の爆発半径へ合わせる。パーティクルは増やさない）
+    this.rings = [];
+    const ringGeo = new THREE.RingGeometry(0.9, 1.0, 48).rotateX(-Math.PI / 2);
+    for (let i = 0; i < 6; i++) {
+      const mesh = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+      mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 4; scene.add(mesh);
+      this.rings.push({ mesh, t: 0, dur: 0.3, r: 5 });
+    }
     // グラスホッパー踏み台
     this.pads = [];
     for (let i = 0; i < 8; i++) {
@@ -161,6 +170,7 @@ export class WeaponSystem {
     this.beams.forEach(b => { b.t = 0; b.mesh.visible = false; });
     this.slashes.forEach(s => { s.t = 0; s.mesh.visible = false; });
     this.blasts.forEach(b => { b.t = 0; b.mesh.visible = false; });
+    this.rings.forEach(g => { g.t = 0; g.mesh.visible = false; });
     this.pads.forEach(p => { p.t = 0; p.g.visible = false; });
     this.particles.n = 0;
   }
@@ -580,8 +590,14 @@ export class WeaponSystem {
       e.vel.addScaledVector(dir, 6 * (1 - d / radius)); e.vel.y += 3 * (1 - d / radius);
     }
     this._blastFx(p, radius);
-    audio.play('explosion', p);
-    this.game.shake(Math.max(0, 0.6 - this.game.camera.position.distanceTo(p) / 60), p);
+    this._blastRingFx(p, w);
+    audio.play(w.explosionSound || 'explosion', p);
+    // 画面の揺れは、自分が起こした爆発が近い時だけ軽く（遠い爆発・他人の爆発では揺らさない）
+    const pl = this.game.player;
+    if (owner && owner === pl && !pl.dead) {
+      const pd = this.game.camera.position.distanceTo(p);
+      if (pd < 18) this.game.shake(0.22 * (1 - pd / 18));
+    }
     return broke;
   }
 
@@ -712,13 +728,13 @@ export class WeaponSystem {
   }
 
   // ---------- 演出 ----------
-  _impactFx(p, color, dir, n = 6) {
+  _impactFx(p, color, dir, n = 6, snd = 'impact') {
     _c.set(color).multiplyScalar(1.6);
     for (let k = 0; k < n; k++) {
       this.particles.emit(p.x, p.y, p.z, -dir.x * 3 + (Math.random() - 0.5) * 5, Math.random() * 4, -dir.z * 3 + (Math.random() - 0.5) * 5, _c, 0.3 + Math.random() * 0.2, 0.15, 9, 1);
     }
     this.particles.emit(p.x, p.y, p.z, 0, 0.5, 0, _c.setRGB(0.5, 0.5, 0.55), 0.6, 0.6, -0.5, 1, 2);
-    audio.play('impact', p);
+    audio.play(snd || 'impact', p);
   }
 
   _beamFx(a, b, color, width, dur) {
@@ -794,6 +810,21 @@ export class WeaponSystem {
     this.particles.burst(p, 25, _c.setRGB(1.4, 1.2, 1.0), 6, 1.2, 0.8, -1);
   }
 
+  // 炸裂弾3種の爆発範囲（w.radius）を光の輪で示す。輪は0.3秒で消える
+  _blastRingFx(p, w) {
+    if (w.key !== 'meteora' && w.key !== 'tomahawk' && w.key !== 'salamander') return;
+    const g = this.rings.find(x => x.t <= 0) || this.rings[0];
+    g.t = g.dur = 0.3; g.r = w.radius;
+    // 地面が近ければ地面に、浮いた爆発なら爆発点の高さに輪を置く（地面にめり込んだ爆発でも見えるように）
+    const gy = this.city.groundHeight(p.x, p.z, 0.15, p.y + 1.0);
+    const ry = (p.y - gy <= 2.5) ? gy + 0.06 : p.y + 0.06;
+    g.mesh.position.set(p.x, ry, p.z);
+    g.mesh.material.color.set(w.color).multiplyScalar(2.0);
+    g.mesh.material.opacity = 0.95;
+    g.mesh.scale.setScalar(w.radius * 0.72);
+    g.mesh.visible = true;
+  }
+
   bailoutFx(a) {
     const p = a.center(new THREE.Vector3());
     for (let k = 0; k < 120; k++) {
@@ -826,6 +857,15 @@ export class WeaponSystem {
       b.t -= dt; const k = 1 - Math.max(0, b.t / b.dur);
       b.mesh.scale.setScalar(0.3 + b.r * Math.sqrt(k)); b.mesh.material.opacity = (1 - k) * 0.9;
       if (b.t <= 0) b.mesh.visible = false;
+    }
+    for (const g of this.rings) if (g.t > 0) {
+      g.t -= dt;
+      // 浮動小数の端数を切り上げて、0.3秒（18ステップ）ちょうどで消す
+      if (g.t <= 1e-4) { g.t = 0; g.mesh.visible = false; continue; }
+      const k = 1 - g.t / g.dur;
+      // 最初の約0.05秒で実半径まで広げ、0.15秒まで光らせてから0.3秒で消す
+      g.mesh.scale.setScalar(g.r * (0.72 + 0.28 * Math.min(1, k * 6)));
+      g.mesh.material.opacity = 0.95 * (k < 0.5 ? 1 : 1 - (k - 0.5) / 0.5);
     }
     for (const f of this.flashes) if (f.t > 0) { f.t -= dt; f.l.intensity = Math.max(0, f.t / 0.4) * 60; }
     for (const p of this.pads) if (p.t > 0) {
@@ -907,14 +947,14 @@ export class WeaponSystem {
           } else {
             if (p.w.explosive && !p.lead) this.explode(pt, p.w, p.owner);
             else if (p.lead) { this.hitActor(ah.actor, 3, p.owner, dir, { ignoreShield: true, weight: true, point: pt }); this.particles.burst(pt, 14, _c.setRGB(0.15, 0.15, 0.15), 3, 0.6, 0.3); }
-            else { const hm = this._headshotMul(p.w, pt.y, ah.actor); this.hitActor(ah.actor, p.w.dmg * hm, p.owner, dir, { pierce: p.w.shieldPierce || 0, point: pt, head: hm > 1 }); this._impactFx(pt, p.w.color, dir, 4); }
+            else { const hm = this._headshotMul(p.w, pt.y, ah.actor); this.hitActor(ah.actor, p.w.dmg * hm, p.owner, dir, { pierce: p.w.shieldPierce || 0, point: pt, head: hm > 1 }); this._impactFx(pt, p.w.color, dir, 4, p.w.impactSound); }
             removed = true;
           }
         } else if (wh) {
           const pt = wh.point;
           if (p.w.explosive && !p.lead) { this.explode(pt.addScaledVector(dir, -0.2), p.w, p.owner); removed = true; }
           else {
-            this._impactFx(pt, p.lead ? 0x333333 : p.w.color, dir, 5);
+            this._impactFx(pt, p.lead ? 0x333333 : p.w.color, dir, 5, p.w.impactSound);
             const broke = wh.tile ? city.damageTile(wh.tile, p.lead ? 4 : p.w.wallDmg, pt, p.owner) : false;
             if (broke && wh.tile && (wh.tile.type === 'glass' || wh.tile.type === 'door')) {
               p.pos.copy(pt).addScaledVector(dir, 0.1); // ガラスを割って貫通

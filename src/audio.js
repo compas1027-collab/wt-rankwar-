@@ -114,26 +114,33 @@ class AudioSys {
     this._osc('square', 1500, 320, 0.08, 0.35, o);
     this._noise(0.05, 0.4, o, 'highpass', 3000, 1500);
   }
+  // ---- 射手5種の銃声（耳で区別できるよう音色を分ける） ----
+  // メテオラ：中低音の「ドン」（短く沈む正弦波）
   _s_meteora(v) {
-    const o = this._out(v * 0.8, 0.3);
-    this._osc('sine', 180, 45, 0.3, 0.8, o);
-    this._osc('triangle', 520, 90, 0.18, 0.3, o);
-    this._noise(0.25, 0.5, o, 'lowpass', 1800, 200);
+    const o = this._out(v * 0.85, 0.3);
+    this._osc('sine', 210, 52, 0.3, 0.9, o);
+    this._osc('triangle', 640, 96, 0.16, 0.32, o);
+    this._noise(0.26, 0.45, o, 'lowpass', 2200, 220);
   }
+  // ハウンド：上昇する細い「ピュイン」（ビブラート付きのチャープ）
   _s_hound(v) {
     if (this._throttle('hnd', 50)) return;
-    const o = this._out(v * 0.45, 0.25);
-    const os = this._osc('triangle', 900, 1400, 0.16, 0.4, o, 0, 'lin');
-    const lfo = this.ctx.createOscillator(); lfo.frequency.value = 38;
-    const lg = this.ctx.createGain(); lg.gain.value = 180; lfo.connect(lg); lg.connect(os.frequency);
-    lfo.start(); lfo.stop(this.ctx.currentTime + 0.2);
-    this._noise(0.06, 0.25, o, 'bandpass', 4000, 2500, 3);
+    const o = this._out(v * 0.5, 0.28);
+    const os = this._osc('triangle', 620, 1900, 0.22, 0.42, o, 0, 'lin');
+    const lfo = this.ctx.createOscillator(); lfo.frequency.value = 46;
+    const lg = this.ctx.createGain(); lg.gain.value = 280; lfo.connect(lg); lg.connect(os.frequency);
+    lfo.start(); lfo.stop(this.ctx.currentTime + 0.26);
+    this._osc('sine', 1400, 2700, 0.14, 0.22, o, 0.02, 'lin');
+    this._noise(0.08, 0.2, o, 'bandpass', 4400, 2800, 3);
   }
+  // バイパー：鋭い「ビュッ」（高い域を上下するだけの短いスイープ）
   _s_viper(v) {
     if (this._throttle('vip', 45)) return;
-    const o = this._out(v * 0.45, 0.25);
-    this._osc('sawtooth', 600, 2200, 0.05, 0.25, o);
-    this._osc('sawtooth', 2200, 500, 0.1, 0.22, o, 0.05);
+    const o = this._out(v * 0.5, 0.25);
+    this._osc('sawtooth', 520, 2600, 0.045, 0.32, o);
+    this._osc('sawtooth', 2600, 430, 0.09, 0.28, o, 0.045);
+    this._osc('square', 1900, 3200, 0.03, 0.16, o, 0.012);
+    this._noise(0.04, 0.22, o, 'highpass', 5200, 3200);
   }
   _s_eaglet(v) {
     const o = this._out(v * 0.9, 0.7);
@@ -173,19 +180,26 @@ class AudioSys {
     this._noise(0.26, 0.75, o, 'bandpass', 3800, 600, 2.5);
     this._osc('sine', 900, 240, 0.2, 0.3, o, 0.03);
   }
+  // トマホーク：金属を打つ「カチッ」＋中音の「ヒュルッ」
   _s_tomahawk(v) {
     if (this._throttle('tmh', 50)) return;
     const o = this._out(v * 0.75, 0.35);
-    this._osc('sawtooth', 520, 180, 0.14, 0.35, o);
-    this._osc('triangle', 900, 300, 0.18, 0.3, o, 0.03);
-    this._noise(0.16, 0.45, o, 'bandpass', 2400, 700, 1.8);
+    this._noise(0.05, 0.5, o, 'bandpass', 3400, 2400, 4);
+    this._osc('square', 1300, 620, 0.06, 0.22, o);
+    this._osc('sawtooth', 460, 210, 0.2, 0.32, o, 0.02);
+    this._osc('triangle', 880, 320, 0.2, 0.3, o, 0.04);
+    this._noise(0.2, 0.4, o, 'bandpass', 2200, 700, 1.8, 0.02);
   }
+  // サラマンダー：低く唸る「ゴロロ」（低いうなり付きの重い音）
   _s_salamander(v) {
     if (this._throttle('slm', 60)) return;
-    const o = this._out(v * 0.85, 0.45);
-    this._osc('sine', 150, 42, 0.3, 0.8, o);
-    this._osc('sawtooth', 380, 120, 0.22, 0.3, o);
-    this._noise(0.28, 0.55, o, 'lowpass', 1600, 180);
+    const o = this._out(v * 0.9, 0.45);
+    this._osc('sawtooth', 120, 46, 0.36, 0.5, o);
+    const os = this._osc('sine', 165, 44, 0.34, 0.85, o);
+    const lfo = this.ctx.createOscillator(); lfo.frequency.value = 26;
+    const lg = this.ctx.createGain(); lg.gain.value = 26; lfo.connect(lg); lg.connect(os.frequency);
+    lfo.start(); lfo.stop(this.ctx.currentTime + 0.4);
+    this._noise(0.34, 0.55, o, 'lowpass', 1300, 140);
   }
   _s_escudo(v) {
     const o = this._out(v * 0.6, 0.4);
@@ -206,6 +220,47 @@ class AudioSys {
     this._noise(1.1, 1.0, o, 'lowpass', 2600, 80, 0.7);
     this._osc('sine', 110, 28, 0.9, 1.0, o);
     this._noise(0.4, 0.5, o, 'bandpass', 900, 200, 1.5, 0.08);
+  }
+  // ---- 射手5種の着弾音（発射音と対になる音色。武器ごとに別々） ----
+  // ハウンド：軽い電撃の「ピチッ」
+  _s_impactHound(v) {
+    if (this._throttle('impH', 45)) return;
+    const o = this._out(v * 0.42, 0.12);
+    this._osc('triangle', 1500, 500, 0.1, 0.5, o);
+    this._osc('sine', 2500, 1700, 0.05, 0.24, o, 0.01);
+    this._noise(0.05, 0.32, o, 'bandpass', 3200, 1500, 3);
+  }
+  // バイパー：硬い金属の「キンッ」
+  _s_impactViper(v) {
+    if (this._throttle('impV', 45)) return;
+    const o = this._out(v * 0.42, 0.22);
+    this._osc('square', 2900, 2400, 0.045, 0.24, o);
+    this._osc('triangle', 2200, 3500, 0.11, 0.3, o, 0.02);
+    this._noise(0.04, 0.34, o, 'highpass', 6000, 3800);
+  }
+  // メテオラ：深く重い一発「ズドン」
+  _s_explosionMeteora(v) {
+    const o = this._out(v * 1.05, 0.8);
+    this._osc('sine', 150, 32, 0.9, 1.0, o);
+    this._osc('triangle', 300, 60, 0.36, 0.35, o, 0.02);
+    this._noise(0.95, 0.95, o, 'lowpass', 1900, 70, 0.8);
+  }
+  // トマホーク：割れる「バキッ」＋中低音の「ドン」＋金属の余韻
+  _s_explosionTomahawk(v) {
+    const o = this._out(v * 0.95, 0.72);
+    this._noise(0.2, 0.85, o, 'bandpass', 2600, 500, 1.2);
+    this._osc('square', 340, 68, 0.18, 0.4, o);
+    this._osc('sine', 190, 46, 0.5, 0.8, o, 0.03);
+    this._osc('sine', 1500, 760, 0.2, 0.12, o, 0.02);
+    this._noise(0.5, 0.55, o, 'lowpass', 1500, 120, 0.8, 0.02);
+  }
+  // サラマンダー：長く沈む地響き「ゴーッ」＋炎の揺らぎ
+  _s_explosionSalamander(v) {
+    const o = this._out(v * 1.05, 0.9);
+    this._osc('sawtooth', 92, 24, 1.3, 0.55, o);
+    this._osc('sine', 118, 22, 1.35, 0.95, o);
+    this._noise(1.35, 0.85, o, 'lowpass', 1100, 55, 0.9);
+    this._noise(0.55, 0.32, o, 'bandpass', 700, 240, 1.5, 0.28);
   }
   _s_slash(v) {
     if (this._throttle('sl', 50)) return;
