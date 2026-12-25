@@ -1971,6 +1971,7 @@ export class Game {
       const ah = this.weapons.rayActors(o, dir, wh ? wh.t : range, p, 0.5);
       const t = ah ? ah.t : wh ? wh.t : range;
       p.aimPoint.copy(o).addScaledVector(dir, Math.max(0.3, t));
+      this._fixNearAim(p, dir, !!ah);
     } else {
       const cam = this.camera;
       const dir = _v.set(0, 0, -1).applyQuaternion(cam.quaternion);
@@ -1980,8 +1981,17 @@ export class Game {
       const ah = this.weapons.rayActors(o, dir, wh ? wh.t : range, p, 0.5);
       const t = ah ? ah.t : wh ? wh.t : range;
       p.aimPoint.copy(o).addScaledVector(dir, Math.max(0.3, t));
+      this._fixNearAim(p, dir, !!ah);
     }
     if (inp.attack || inp.shield || p.ads || lt) p.anim.aimT = Math.max(p.anim.aimT, 0.6);
+  }
+
+  // 目の前の壁を狙った時、狙点が銃口の真横や後ろに来て、弾が横や後ろへ飛ぶのを防ぐ。
+  // 狙点が銃口から前へ2m未満なら、画面の正面と平行に撃つ（敵を狙っている時は0.3m未満の時だけ）
+  _fixNearAim(p, dir, onActor) {
+    const m = this.weapons.muzzle(p, this._nearM || (this._nearM = new THREE.Vector3()));
+    const fwd = (p.aimPoint.x - m.x) * dir.x + (p.aimPoint.y - m.y) * dir.y + (p.aimPoint.z - m.z) * dir.z;
+    if (fwd < (onActor ? 0.3 : 2)) p.aimPoint.copy(m).addScaledVector(dir, 2);
   }
 
   // タッチのエイム（ADS）トグルを解除する（武器切替・ベイルアウト・ポーズ時）

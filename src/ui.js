@@ -1395,7 +1395,8 @@ export class UI {
     const deadNow = !!(p && p.dead);
     hud.classList.toggle('dead', deadNow);
     const sa = deadNow ? game.spectate : null;
-    const showSpec = !!(sa && !sa.dead && game.phase === 'playing' && !game.fastForward && !game.wipeMenuOpen);
+    // 「ベイルアウト」などの大きな文字が出ている間は、重なるので出さない
+    const showSpec = !!(sa && !sa.dead && game.phase === 'playing' && !game.fastForward && !game.wipeMenuOpen && !(this._msgT > 0));
     this._set('spectateBar', 'class', showSpec ? 'show' : '');
     if (showSpec) {
       this._set('spectateName', 'text', `観戦中：${sa.name}隊員`);
