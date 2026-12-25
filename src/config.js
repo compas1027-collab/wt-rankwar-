@@ -41,22 +41,22 @@ export const WEAPONS = {
   kogetsu: {
     key: 'kogetsu', name: '弧月', short: '弧月', kind: 'melee', model: 'kogetsu',
     color: 0x9fe4ff, moveMul: 1.0,
-    dmg: [30, 30, 48], interval: 0.33, comboWindow: 0.75, range: 3.1, arc: 160,
-    wallDmg: 75, lunge: 8.5, cost: 0, aiRange: [0, 4], mag: 0, reload: 0, bladeLen: 1.05,
+    dmg: [32, 32, 50], interval: 0.33, comboWindow: 0.75, range: 3.1, arc: 160,
+    wallDmg: 75, lunge: 9.5, cost: 0, aiRange: [0, 4], mag: 0, reload: 0, bladeLen: 1.05,
     desc: '青白く光る刀。広い斬撃アーク。ガラスや遮蔽物を斬り壊す。',
   },
   scorpion: {
     key: 'scorpion', name: 'スコーピオン', short: 'スコピ', kind: 'melee', model: 'scorpion',
     color: 0xfff1a0, moveMul: 1.2,
-    dmg: [13, 13, 20], interval: 0.13, comboWindow: 0.45, range: 2.3, arc: 120,
-    wallDmg: 22, lunge: 7.5, cost: 0, aiRange: [0, 3.5], mag: 0, reload: 0, bladeLen: 0.62,
+    dmg: [14, 14, 22], interval: 0.13, comboWindow: 0.45, range: 2.5, arc: 120,
+    wallDmg: 22, lunge: 9.5, cost: 0, aiRange: [0, 3.5], mag: 0, reload: 0, bladeLen: 0.62,
     desc: '小型軽量ブレード。移動速度アップ・超高速連撃。',
   },
   raygust: {
     key: 'raygust', name: 'レイガスト', short: 'レイガ', kind: 'melee', model: 'raygust',
     color: 0xd8ffd0, moveMul: 0.86,
-    dmg: [44, 44, 70], interval: 0.62, comboWindow: 1.0, range: 2.9, arc: 140,
-    wallDmg: 150, lunge: 6.5, cost: 0, guard: 0.35, shieldGuard: 0.82, aiRange: [0, 4], mag: 0, reload: 0, bladeLen: 1.0,
+    dmg: [42, 42, 64], interval: 0.62, comboWindow: 1.0, range: 2.9, arc: 140,
+    wallDmg: 150, lunge: 6.5, cost: 0, guard: 0.25, shieldGuard: 0.82, aiRange: [0, 4], mag: 0, reload: 0, bladeLen: 1.0,
     desc: '大型の剣盾。一撃が重く、構え/シールド中は被ダメ大幅軽減。',
   },
   asteroid: {
@@ -114,9 +114,9 @@ export const WEAPONS = {
   senku: {
     key: 'senku', name: '旋空弧月', short: '旋空', kind: 'melee', model: 'kogetsu',
     color: 0x8ff4ff, moveMul: 0.96,
-    dmg: [34, 34, 56], interval: 0.55, comboWindow: 0.95, range: 3.6, arc: 165,
+    dmg: [36, 36, 58], interval: 0.5, comboWindow: 0.95, range: 3.6, arc: 165,
     wallDmg: 110, lunge: 9.5, cost: 0, aiRange: [0, 24], mag: 0, reload: 0, bladeLen: 1.38,
-    wave: true, waveSpeed: 78, waveRange: 46, waveDmg: 30, waveWallDmg: 130, waveSize: 0.34, waveCost: 5, wavePierce: 0.35,
+    wave: true, waveSpeed: 78, waveRange: 46, waveDmg: 33, waveWallDmg: 130, waveSize: 0.34, waveCost: 4, wavePierce: 0.35,
     sound: 'senku',
     desc: '弧月の長刀。広い斬撃に加え、前方へ高速の斬撃波を飛ばす。中距離にも届く。',
   },
@@ -202,9 +202,9 @@ export const DIFFICULTY = {
   hard: {
     key: 'hard', name: '上級', short: '上級', color: '#ff8a5a',
     desc: '反応が速く、偏差射撃・回避ダッシュ・シールド・連携を駆使する。索敵も広く足も速い。油断できない。',
-    skill: 1.24, reactMul: 1.01, thinkMul: 0.98, aimErrMul: 1.14, leadMul: 0.71,
-    dodgeMul: 0.95, shieldMul: 0.86, optMul: 0.84, bagMul: 0.96, coordMul: 0.84, adsMul: 0.54,
-    visMul: 0.98, moveMul: 1.0, aimDistMul: 1.04,
+    skill: 1.46, reactMul: 0.69, thinkMul: 0.82, aimErrMul: 0.88, leadMul: 0.83,
+    dodgeMul: 1.17, shieldMul: 0.96, optMul: 0.9, bagMul: 1.1, coordMul: 1.06, adsMul: 0.68,
+    visMul: 1.05, moveMul: 1.02, aimDistMul: 1.02,
   },
   expert: {
     key: 'expert', name: '特級', short: '特級', color: '#ff6b8a',

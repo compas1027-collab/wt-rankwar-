@@ -111,7 +111,9 @@ export class AIController {
     let slot;
     if (this.meleeMain) {
       // 近接メイン：間合いへ詰める（26m以内は近接武器を持って接近、遠い時だけ遠距離武器で撃ちながら寄る）
-      if (dist <= 26) slot = 'main';
+      // 刀が届かない距離では、サブが銃なら撃ちながら寄る（斬撃波のある旋空弧月は24mまで刀のまま）
+      const subGun = WEAPONS[a.loadout.sub].kind !== 'melee';
+      if (dist <= (subGun ? (WEAPONS[a.loadout.main].wave ? 24 : 15) : 26)) slot = 'main';
       else {
         const fm = fit(a.loadout.main), fs = fit(a.loadout.sub);
         slot = fm <= fs ? 'main' : 'sub';
@@ -231,9 +233,9 @@ export class AIController {
         let mx = 0, mz = 0;
         if (w.kind === 'melee') {
           if (w.wave) {
-            // 旋空弧月：斬撃波を撃ちつつ、刀が届く間合い（4〜7m）まで詰める
+            // 旋空弧月：斬撃波を撃ちつつ、刀が届く間合い（range）まで詰める
             if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2.5) {
-              const k = dist > 7 ? 1 : dist < 4 ? -0.6 : 0;
+              const k = dist > w.range ? 1 : dist < 1.8 ? -0.6 : 0;
               mx = to.x * k + side.x * 0.6; mz = to.z * k + side.z * 0.6;
             } else moveTo = this.targetVisible ? t.pos : this._navTarget(t.pos);
           } else if (this.targetVisible && Math.abs(t.pos.y - a.pos.y) < 2) { mx = to.x * 1 + side.x * 0.25; mz = to.z + side.z * 0.25; }
