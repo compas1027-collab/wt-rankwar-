@@ -265,7 +265,7 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 #bJump { right: calc(134px + var(--sr)); bottom: calc(18px + var(--sb)); }
 #bShield { right: calc(28px + var(--sr)); bottom: calc(136px + var(--sb)); border-color: rgba(120, 220, 255, 0.85); }
 #bOpt { right: calc(124px + var(--sr)); bottom: calc(102px + var(--sb)); width: 58px; height: 58px; border-color: rgba(100, 255, 150, 0.7); }
-#bOpt2 { right: calc(186px + var(--sr)); bottom: calc(102px + var(--sb)); width: 58px; height: 58px; border-color: rgba(90, 230, 255, 0.75); }
+#bOpt2 { right: calc(160px + var(--sr)); bottom: calc(224px + var(--sb)); width: 48px; height: 48px; border-color: rgba(90, 230, 255, 0.75); }
 #bOpt2.hide, #wOpt2.hide { display: none !important; }
 #bSwap { right: calc(212px + var(--sr)); bottom: calc(22px + var(--sb)); width: 58px; height: 58px; }
 #bLock { right: calc(104px + var(--sr)); bottom: calc(168px + var(--sb)); width: 54px; height: 54px; border-color: rgba(255, 221, 51, 0.7); }

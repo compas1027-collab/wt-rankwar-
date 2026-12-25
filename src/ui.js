@@ -2289,7 +2289,11 @@ export class UI {
     this._cache[key] = val;
     const el = $(id);
     if (prop === 'text') el.textContent = val; else if (prop === 'html') el.innerHTML = val; else if (prop === 'width') el.style.width = val;
-    else if (prop === 'class') el.className = val; else if (prop === 'opacity') el.style.opacity = val;
+    else if (prop === 'class') {
+      // 保存した配置（lay）と編集中の印（sel・ov）は残す。消えると、保存した位置からボタン半分ほどずれる
+      const keep = ['lay', 'sel', 'ov'].filter(c => el.classList.contains(c));
+      el.className = keep.length ? val + ' ' + keep.join(' ') : val;
+    } else if (prop === 'opacity') el.style.opacity = val;
   }
 
   // OPT2（2枠目）を出してよいか：試合中はプレイヤーの編成、試合前は編成画面の自分の枠（1人目）
@@ -2301,10 +2305,14 @@ export class UI {
   }
   _syncOpt2Btn() {
     const show = this._opt2Visible();
-    const b = $('bOpt2'); if (b) b.classList.toggle('hide', !show);
+    const b = $('bOpt2');
+    const appeared = !!b && show && b.classList.contains('hide');
+    if (b) b.classList.toggle('hide', !show);
     const w = $('wOpt2'); if (w) w.classList.toggle('hide', !show);
     document.body.classList.toggle('has-opt2', show);   // 2枠目がある時だけ、狭い画面でもOPT/OPT2表示を出す
     if (this._cache) { delete this._cache['bOpt2class']; delete this._cache['wOpt2class']; }
+    // 表示された時に、保存した配置のボタンと重ならない所へずらす（隠れている間は大きさが測れないため）
+    if (appeared && !this.layoutEditing) this._applyLayout();
   }
 
   updateHUD(game, dt) {
@@ -2371,7 +2379,7 @@ export class UI {
       }
       this._set('wOpt2', 'class', 'wslot opt' + (hasOpt2 ? '' : ' hide') + (hasOpt2 && optOn(op2) ? ' active' : '') + (hasOpt2 && optCdShown(op2, p.optCd2) ? ' cd' : ''));
       this._set('bOpt2', 'class', 'btn' + (hasOpt2 ? '' : ' hide') + (hasOpt2 && optCdShown(op2, p.optCd2) ? ' cd' : '') + (hasOpt2 && optOn(op2) ? ' on' : ''));
-      if (document.body.classList.contains('has-opt2') !== hasOpt2) document.body.classList.toggle('has-opt2', hasOpt2);
+      if (document.body.classList.contains('has-opt2') !== hasOpt2) { document.body.classList.toggle('has-opt2', hasOpt2); if (hasOpt2 && !this.layoutEditing) this._applyLayout(); }
       this._set('bLock', 'class', 'btn' + (p.lockTarget ? ' on' : ''));
       this._set('bCrouch', 'class', 'btn' + (p.crouch ? ' on' : ''));
       // エイムボタン：近接武器では隠す。タップでON/OFF
