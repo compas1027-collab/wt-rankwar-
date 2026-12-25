@@ -1316,7 +1316,8 @@ export class UI {
         if ((w.x - cp.x) * _fxDir.x + (w.y - cp.y) * _fxDir.y + (w.z - cp.z) * _fxDir.z <= 0.05) { e.el.style.display = 'none'; continue; }
         _fxV.set(w.x, w.y + 0.18, w.z).project(cam);
         if (_fxV.z > 1 || _fxV.z < -1 || Math.abs(_fxV.x) > 1.08 || Math.abs(_fxV.y) > 1.08) { e.el.style.display = 'none'; continue; }
-        const sx = (_fxV.x + 1) / 2 * W, sy = (1 - _fxV.y) / 2 * H;
+        // 真上に出すと照準と敵が隠れるので、ヒットマーカーと敵HPバーの右側へずらす
+        const sx = (_fxV.x + 1) / 2 * W + 44, sy = (1 - _fxV.y) / 2 * H;
         const age = 0.7 - e.t;
         const rise = 34 * (age / 0.7);
         const fade = e.t < 0.25 ? Math.max(0, e.t / 0.25) : 1;
@@ -1324,7 +1325,7 @@ export class UI {
         const pop = e.popT > 0 ? 1 + 0.35 * (e.popT / 0.12) : 1;
         e.el.style.display = 'block';
         e.el.style.opacity = fade.toFixed(2);
-        e.el.style.transform = `translate3d(${sx.toFixed(1)}px,${(sy - rise).toFixed(1)}px,0) translate(-50%,-50%) scale(${pop.toFixed(2)})`;
+        e.el.style.transform = `translate3d(${sx.toFixed(1)}px,${(sy - rise).toFixed(1)}px,0) translate(0,-50%) scale(${pop.toFixed(2)})`;
       }
     }
 
