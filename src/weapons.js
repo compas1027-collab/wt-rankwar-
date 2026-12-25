@@ -742,6 +742,10 @@ export class WeaponSystem {
     const dist = Math.min(o.range, hit ? hit.t - 0.7 : o.range);
     if (dist < 2.5) { if (a.isPlayer) game.ui.flash('テレポート先がふさがれている'); a.optCd = 0.4; return false; }
     const dest = eye.clone().addScaledVector(dir, dist);
+    // 戦場の端（playHalf）の外へはワープできない。端の手前で止める
+    const H = this.city.playHalf != null ? this.city.playHalf : this.city.worldHalf;
+    const L = Math.max(0, H - 0.6);
+    dest.x = Math.max(-L, Math.min(L, dest.x)); dest.z = Math.max(-L, Math.min(L, dest.z));
     let ny = dest.y - 1.62;
     const gy = this.city.groundHeight(dest.x, dest.z, 0.25, ny + 0.6);
     if (ny < gy) ny = gy;

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { UI } from './ui.js';
 import { Game, getSpawnSets } from './game.js';
-import { WEAPONS, PRESETS, WEAPON_ORDER, clonePreset } from './config.js';
+import { WEAPONS, PRESETS, WEAPON_ORDER, clonePreset, MAP_SIZES, defaultMapSize } from './config.js';
 import { audio } from './audio.js';
 
 function boot() {
@@ -88,6 +88,8 @@ function exposeTestAPI(game, ui) {
         hitstop: +game.hitstop.toFixed(3),
         stage: game.stage ? game.stage.key : null, layout: game.city.layout, env: game.city.env,
         worldHalf: game.city.worldHalf, worldSize: game.city.worldSize,
+        playHalf: game.city.playHalf != null ? game.city.playHalf : game.city.worldHalf,
+        mapSize: game.mapSizeKey || null,
         zones: (game.city.zones || []).map(z => ({ type: z.type, i: z.i, j: z.j, cx: z.cx, cz: z.cz, sector: z.sector, label: z.label, buildingIds: z.buildingIds })),
         sectors: game.city.sectors ? Object.keys(game.city.sectors).reduce((o, k) => { const s = game.city.sectors[k]; o[k] = { d: +s.d.toFixed(1), op: +s.op.toFixed(2), visible: s.meshes.length ? s.meshes[0].mesh.visible : false }; return o; }, {}) : null,
         radarEffective: game.effectiveRadarRange ? game.effectiveRadarRange() : game.radarRange,
@@ -141,6 +143,8 @@ function exposeTestAPI(game, ui) {
       if (opts && Array.isArray(opts.counts)) ui.setup.teams.forEach((T, i) => { if (opts.counts[i]) T.count = Math.max(1, Math.min(4, +opts.counts[i])); });
       if (opts && opts.rule) ui.setup.rule = opts.rule;
       if (opts && opts.matchTime) ui.setup.matchTime = +opts.matchTime;
+      if (opts && opts.mapSize && MAP_SIZES[opts.mapSize]) { ui.setup.mapSize = opts.mapSize; ui.setup.mapSizeManual = true; }
+      else { ui.setup.mapSize = defaultMapSize(ui.setup.teams.length); ui.setup.mapSizeManual = false; }
       game.ruleOptions.respawn = (ui.setup.rule || 'none') === 'respawn';
       if (opts && opts.matchTime) game.matchDuration = +opts.matchTime;
       game.startMatch(ui.setup, { skipCountdown: true, stage });
@@ -174,6 +178,7 @@ function exposeTestAPI(game, ui) {
     enemiesAI() { return game.ais.filter(ai => ai.a.team !== 0).map(ai => ({ name: ai.a.name, team: ai.a.team, skill: +ai.skill.toFixed(2), thinkMul: ai.prof.thinkMul, reactMul: ai.prof.reactMul, aimErrMul: ai.prof.aimErrMul, dodgeMul: ai.prof.dodgeMul, coordMul: ai.prof.coordMul, profile: ai.prof.key || null })); },
     setSetting(k, val) { ui.settings[k] = val; if (k === 'quality') game.applyQuality(val); if (k === 'renderScale' || k === 'exposure') game.applyQuality(ui.settings.quality); if (k === 'volume') audio.setVolume(val); if (k === 'respawn') { ui.setup.rule = val ? 'respawn' : 'none'; game.ruleOptions.respawn = !!val; } if (k === 'touchScale') ui._applyTouchScale(); return ui.settings[k]; },
     setRule(rule) { const r = rule === 'respawn' ? 'respawn' : 'none'; ui.setup.rule = r; game.ruleOptions.respawn = r === 'respawn'; return r; },
+    setMapSize(key) { const m = MAP_SIZES[key]; if (!m) return null; ui.setup.mapSize = key; ui.setup.mapSizeManual = true; game.mapSizeKey = key; return game.setPlayHalf(m.half); },
     setMatchTime(sec) { const n = [180, 300, 480].includes(+sec) ? +sec : 300; ui.setup.matchTime = n; game.matchDuration = n; return n; },
     lastSpawn() { return game.lastSpawn; },
     spawnSets(layout) { return getSpawnSets(layout || (game.city && game.city.layout === 'river' ? 'river' : 'city')); },

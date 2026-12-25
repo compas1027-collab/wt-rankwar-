@@ -264,6 +264,29 @@ export const STAGES = {
 };
 export const STAGE_ORDER = ['city_day', 'city_night', 'riverbed', 'city_fog', 'mall'];
 
+// ===== 市街地の広さ（市街地の昼・夜・霧雪だけ。河川敷とモールは対象外） =====
+// half: 戦場の中心から端までの距離(m)。街そのもの（worldHalf=±148）は作り直さず、中央だけを戦場にする。
+// maxTeams: その広さで選べる最大チーム数。
+export const MAP_SIZES = {
+  narrow: { key: 'narrow', name: '狭い', short: '狭い', half: 66, maxTeams: 2, block: '中央3×3区画',
+    desc: '中央3×3区画（中心から±66m）・2チーム用。戦場の外は背景として残ります。' },
+  medium: { key: 'medium', name: 'ふつう', short: 'ふつう', half: 106, maxTeams: 3, block: '中央5×5区画',
+    desc: '中央5×5区画（中心から±106m）・3チームまで。戦場の外は背景として残ります。' },
+  wide: { key: 'wide', name: '広い', short: '広い', half: 148, maxTeams: 4, block: '7×7区画',
+    desc: '7×7区画（中心から±148m）・4チームまで。今までの広さのまま。' },
+};
+export const MAP_SIZE_ORDER = ['narrow', 'medium', 'wide'];
+// チーム数を変えたときの初期値：2チーム＝狭い、3チーム＝ふつう、4チーム＝広い
+export function defaultMapSize(teamCount) {
+  const n = Math.max(2, Math.min(4, teamCount | 0));
+  return n <= 2 ? 'narrow' : n === 3 ? 'medium' : 'wide';
+}
+// そのチーム数で使える一番狭い広さ
+export function narrowestValidMapSize(teamCount) {
+  const n = Math.max(2, Math.min(4, teamCount | 0));
+  return MAP_SIZE_ORDER.find(k => MAP_SIZES[k].maxTeams >= n) || 'wide';
+}
+
 // ===== チーム（最大4チーム） =====
 // チームの色は4色。自軍（チーム0）は青で固定。名前・レーダー・撃破通知・結果表・隊服の印で同じ色を使う。
 export const TEAM_COLORS = ['#4fb0ff', '#ff5a5a', '#ffb13d', '#b27cff'];

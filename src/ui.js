@@ -1,6 +1,6 @@
 // ===== HUD・操作（キーボード/マウス/タッチ）・画面遷移・設定 =====
 import * as THREE from 'three';
-import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset, STAGES, STAGE_ORDER, COMMANDS, COMMAND_ORDER, LOADOUT_PRESETS, DIFFICULTY, DIFFICULTY_ORDER, TEAM_COLORS, MIN_TEAMS, MAX_TEAMS, MIN_MEMBERS, MAX_MEMBERS } from './config.js';
+import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset, STAGES, STAGE_ORDER, COMMANDS, COMMAND_ORDER, LOADOUT_PRESETS, DIFFICULTY, DIFFICULTY_ORDER, TEAM_COLORS, MIN_TEAMS, MAX_TEAMS, MIN_MEMBERS, MAX_MEMBERS, MAP_SIZES, MAP_SIZE_ORDER, defaultMapSize, narrowestValidMapSize } from './config.js';
 import { audio } from './audio.js';
 import { WORLD_HALF, FLOOR_H, ROADS, MIDS } from './city.js';
 import { Commentary } from './commentary.js';
@@ -46,6 +46,7 @@ const DEFAULTS = {
   commentary: true,
   damageNumbers: true, enemyHpBars: true,
   randomSpawn: true,
+  mapSize: null, mapSizeManual: false,   // 市街地の広さ（狭い／ふつう／広い）。null＝チーム数に合わせる
   _v: SETTINGS_VERSION,
 };
 
@@ -101,6 +102,11 @@ export class UI {
     this.setup.stage = 'city_day';
     this.setup.rule = 'none';   // 復活ルールの初期値は復活なし（原作ルール）
     this.setup.matchTime = 300; // 試合時間の初期値は5分
+    // 前回選んだ市街地の広さを復元（自分で選んでいなければチーム数の初期値）
+    if (this.settings.mapSizeManual && MAP_SIZES[this.settings.mapSize]) {
+      this.setup.mapSize = this.settings.mapSize; this.setup.mapSizeManual = true;
+      if (MAP_SIZES[this.setup.mapSize].maxTeams < this.setup.teams.length) this.setup.mapSize = narrowestValidMapSize(this.setup.teams.length);
+    } else { this.setup.mapSize = defaultMapSize(this.setup.teams.length); this.setup.mapSizeManual = false; }
     this.commentary.bind($('commentary'), $('commentaryText'));
     this._bindScreens();
     this._bindSettings();
@@ -609,7 +615,7 @@ export class UI {
   _bindScreens() {
     const click = (id, fn) => $(id).addEventListener('click', (e) => { e.preventDefault(); audio.unlock(); audio.play('ui'); fn(); });
     click('btnToFormation', () => { this._requestFullscreen(); this.buildFormation(); this.showScreen('formation'); });
-    click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this.setup.stage = this.setup.stage || 'city_day'; this.setup.rule = 'none'; this.setup.matchTime = 300; this._startOrGuide(); });
+    click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this.setup.stage = this.setup.stage || 'city_day'; this.setup.rule = 'none'; this.setup.matchTime = 300; this.setup.mapSize = 'narrow'; this.setup.mapSizeManual = false; this._startOrGuide(); });
     click('bView', () => { if (this.game) this.game.toggleView(); });
     click('btnBackTitle', () => this.showScreen('title'));
     click('btnStart', () => { this._requestFullscreen(); this._startOrGuide(); });    click('btnAgain', () => this.startGame());
@@ -755,6 +761,8 @@ export class UI {
   _syncMute() { $('bMute').textContent = this.settings.muted ? '🔇' : '🔊'; $('bMute').classList.toggle('off', this.settings.muted); }
 
   startGame() {
+    if (!MAP_SIZES[this.setup.mapSize]) this.setup.mapSize = defaultMapSize(this.setup.teams.length);
+    this._syncMapSizeForTeams(false);
     this.game.ruleOptions.respawn = this.setup.rule === 'respawn';
     const mt = [180, 300, 480].includes(+this.setup.matchTime) ? +this.setup.matchTime : 300;
     this.game.matchDuration = mt;
@@ -907,9 +915,15 @@ export class UI {
   buildFormation(keepScroll = true) {
     if (!this.setup.stage) this.setup.stage = 'city_day';
     this._normalizeSetupTeams();
+    if (!MAP_SIZES[this.setup.mapSize]) {
+      this.setup.mapSize = this.settings.mapSizeManual && MAP_SIZES[this.settings.mapSize] ? this.settings.mapSize : defaultMapSize(this.setup.teams.length);
+      this.setup.mapSizeManual = !!this.settings.mapSizeManual;
+    }
+    this._syncMapSizeForTeams(false);
     const sc = keepScroll && $('formScroll') ? $('formScroll').scrollTop : 0;
     this._buildDiffRow();
     this._buildStageRow();
+    this._buildMapSizeRow();
     this._buildRuleRow();
     this._buildTimeRow();
     this._buildTeamCountRow();
@@ -950,7 +964,68 @@ export class UI {
       const T = clonePreset(key); T.count = 3; T.custom = false;
       teams.push(T);
     }
+    // 広さ：自分で選んでいれば維持。使えない広さになったら使える一番狭い広さに直して知らせる
+    this._syncMapSizeForTeams(true);
     this.buildFormation();
+  }
+
+  // ---------- 市街地の広さ（狭い／ふつう／広い） ----------
+  // ステージが市街地（昼・夜・霧雪）のときだけ表示。河川敷・モールでは隠す
+  _buildMapSizeRow() {
+    const row = $('formMapSize');
+    if (!row) return;
+    const stage = STAGES[this.setup.stage || 'city_day'];
+    if (!stage || stage.layout !== 'city') { row.style.display = 'none'; row.innerHTML = ''; return; }
+    row.style.display = '';
+    row.innerHTML = '';
+    const nT = this.setup.teams.length;
+    const label = document.createElement('span'); label.className = 'form-label'; label.textContent = '広さ';
+    row.appendChild(label);
+    const wrap = document.createElement('div'); wrap.className = 'seg-btns'; wrap.id = 'mapSizeBtns';
+    for (const k of MAP_SIZE_ORDER) {
+      const m = MAP_SIZES[k];
+      const ok = m.maxTeams >= nT;
+      const b = document.createElement('button'); b.type = 'button';
+      b.dataset.mapSize = k; b.id = 'mapSize_' + k;
+      b.className = 'seg' + (this.setup.mapSize === k ? ' on' : '');
+      b.textContent = m.name;
+      b.title = `${m.block}（中心から±${m.half}m）・${m.maxTeams}チームまで` + (ok ? '' : `（${nT}チームでは使えません）`);
+      if (!ok) { b.disabled = true; b.classList.add('off'); b.style.opacity = '0.35'; b.style.cursor = 'not-allowed'; }
+      b.addEventListener('click', () => { if (!ok) return; audio.play('ui'); this._setMapSize(k); });
+      wrap.appendChild(b);
+    }
+    row.appendChild(wrap);
+    const cur = MAP_SIZES[this.setup.mapSize] || MAP_SIZES[defaultMapSize(nT)];
+    const desc = document.createElement('span'); desc.id = 'mapSizeDesc'; desc.className = 'stage-desc';
+    desc.textContent = cur.desc;
+    row.appendChild(desc);
+  }
+
+  _setMapSize(key) {
+    if (!MAP_SIZES[key]) return;
+    if (MAP_SIZES[key].maxTeams < this.setup.teams.length) return;
+    this.setup.mapSize = key; this.setup.mapSizeManual = true;
+    this.settings.mapSize = key; this.settings.mapSizeManual = true;
+    this.saveSettings();
+    this._buildMapSizeRow();
+  }
+
+  _syncMapSizeForTeams(notify = true) {
+    const n = this.setup.teams.length;
+    const cur = this.setup.mapSize;
+    if (!this.setup.mapSizeManual) {
+      this.setup.mapSize = defaultMapSize(n);
+    } else if (!MAP_SIZES[cur] || MAP_SIZES[cur].maxTeams < n) {
+      const fix = narrowestValidMapSize(n);
+      this.setup.mapSize = fix;
+      if (notify) {
+        const curName = MAP_SIZES[cur] ? MAP_SIZES[cur].name : cur;
+        this.toast(`${n}チームでは「${curName}」は使えないため、広さを「${MAP_SIZES[fix].name}」に変更しました`, 2.8);
+      }
+    }
+    this.settings.mapSize = this.setup.mapSize;
+    this.settings.mapSizeManual = !!this.setup.mapSizeManual;
+    this.saveSettings();
   }
 
   _buildAutoRow() {
@@ -974,8 +1049,14 @@ export class UI {
       const T = clonePreset(k); T.count = MAX_MEMBERS; T.custom = false; T.color = TEAM_COLORS[i];
       T.diff = (prev[i] && prev[i].diff) || 'same'; return T;
     });
+    const before = this.setup.mapSize, beforeName = MAP_SIZES[before] ? MAP_SIZES[before].name : before;
+    this._syncMapSizeForTeams(false);
     this.buildFormation(false);
-    this.toast('おまかせ4チーム戦（4チーム×4人）をセットしました', 2.0);
+    if (MAP_SIZES[before] && MAP_SIZES[this.setup.mapSize] && before !== this.setup.mapSize && this.setup.mapSizeManual) {
+      this.toast(`おまかせ4チーム戦（4チーム×4人）をセット。「${beforeName}」は4チームで使えないため、広さを「${MAP_SIZES[this.setup.mapSize].name}」に変更しました`, 2.8);
+    } else {
+      this.toast('おまかせ4チーム戦（4チーム×4人）をセットしました', 2.0);
+    }
   }
 
   _buildTeamsList() {
@@ -1106,7 +1187,7 @@ export class UI {
     sel.id = 'stageSel'; sel.className = 'preset-sel';
     for (const k of STAGE_ORDER) sel.add(new Option(STAGES[k].name, k));
     sel.value = this.setup.stage || 'city_day';
-    sel.addEventListener('change', () => { this.setup.stage = sel.value; this._syncStageDesc(); audio.play('ui'); });
+    sel.addEventListener('change', () => { this.setup.stage = sel.value; this._syncStageDesc(); this._buildMapSizeRow(); audio.play('ui'); });
     row.appendChild(sel);
     const desc = document.createElement('span'); desc.id = 'stageDesc'; desc.className = 'stage-desc';
     desc.textContent = STAGES[sel.value].desc;
@@ -1898,7 +1979,11 @@ export class UI {
     if (!this._mmA) { this._mmA = new THREE.Vector3(); this._mmB = new THREE.Vector3(); }
     const p = game.player && !game.player.dead ? game.player : (game.spectate || game.player);
     if (!p) return;
-    const range = 75;
+    const city = game.city;
+    const playH = city.playHalf != null ? city.playHalf : city.worldHalf;
+    const limited = city.layout === 'city' && city.worldHalf && playH < city.worldHalf - 0.01;
+    // 狭い・ふつう：戦場の範囲がミニマップに収まるように拡大／縮小して表示する（広いは今までどおり75m）
+    const range = limited ? Math.max(20, playH * 1.06) : 75;
     const k = (W / 2) / range;
     ctx.save();
     ctx.clearRect(0, 0, W, H);
@@ -1921,6 +2006,17 @@ export class UI {
       ctx.closePath(); ctx.stroke();
     }
     const u = W / 150;
+    // 狭い・ふつう：戦場の境界線を引く（広いは今までどおり世界の外枠だけ）
+    if (limited) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(120,210,255,0.95)'; ctx.lineWidth = 2.8 * u;
+      ctx.setLineDash([7 * u, 4 * u]);
+      ctx.beginPath();
+      [[-playH, -playH], [playH, -playH], [playH, playH], [-playH, playH]].forEach(([bx, bz], i) => { const [sx, sz] = toMM(bx, bz); i ? ctx.lineTo(sx, sz) : ctx.moveTo(sx, sz); });
+      ctx.closePath(); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
     // レーダー捕捉範囲（残り90秒からは広域化：effectiveRadarRange）
     const radar = game.effectiveRadarRange ? game.effectiveRadarRange() : (game.radarRange || 70);
     if (radar * k < W / 2 - 2) {

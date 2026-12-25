@@ -1,9 +1,10 @@
 // ===== 試合進行・ルール・スコア・カメラ・プレイヤー操作 =====
 import * as THREE from 'three';
 import { RULES, BODY, WEAPONS, OPTIONS, PRESETS, PRESET_ORDER, clonePreset, STAGES, COMMANDS, DIFFICULTY, ALLY_AI, VIEW_MODES,
-  TEAM_COLORS, teamColorAt, MIN_TEAMS, MAX_TEAMS, MIN_MEMBERS, MAX_MEMBERS, DEFAULT_MEMBERS } from './config.js';
+  TEAM_COLORS, teamColorAt, MIN_TEAMS, MAX_TEAMS, MIN_MEMBERS, MAX_MEMBERS, DEFAULT_MEMBERS,
+  MAP_SIZES, MAP_SIZE_ORDER, defaultMapSize, narrowestValidMapSize } from './config.js';
 import { audio } from './audio.js';
-import { City, FLOOR_H, WORLD_HALF } from './city.js';
+import { City, FLOOR_H, WORLD_HALF, CITY_WORLD_HALF } from './city.js';
 import { Actor, makeWeaponModel } from './actor.js';
 import { WeaponSystem } from './weapons.js';
 import { AIController } from './ai.js';
@@ -159,6 +160,19 @@ export const SPAWN_RULES_MALL = {
   respawnEnemyMinDist: 25, respawnPrevMinDist: 30, invulnTime: 2.0,
   timeBudgetMs: 64,
 };
+// 市街地の広さ（playHalf）ごとの開始位置ルール。広い（±148）は今までの値のまま
+// ・狭い（±66）：敵45m以上（だめなら35m）・最大100m・味方20m以上・復活は敵から30m以上
+// ・狭いの4人チーム：敵40m以上（だめなら30m）・味方15m以上
+// ・ふつう（±106）：敵55m以上（だめなら45m）・最大110m・味方30m以上・復活は敵から45m以上
+export const SPAWN_RULES_NARROW = {
+  ...SPAWN_RULES, enemyMinDist: 45, enemyRelaxMinDist: 35, enemyMaxDist: 100, allyMinDist: 20, respawnEnemyMinDist: 30,
+};
+export const SPAWN_RULES_NARROW4 = {
+  ...SPAWN_RULES_NARROW, enemyMinDist: 40, enemyRelaxMinDist: 30, allyMinDist: 15,
+};
+export const SPAWN_RULES_MEDIUM = {
+  ...SPAWN_RULES, enemyMinDist: 55, enemyRelaxMinDist: 45, enemyMaxDist: 110, allyMinDist: 30, respawnEnemyMinDist: 45,
+};
 // 市街地のチーム分散アンカー（チームを割り当てる4方向の目安位置。隣同士145m・向かい同士202m）
 const SPAWN_ANCHORS4 = [[-20, -101], [101, -20], [20, 101], [-101, 20]];
 const SPAWN_CAT = { road: ['street', 'plaza'], indoor: ['center', 'window'], roof: ['roof', 'roofEdge'], river: ['bank'] };
@@ -220,6 +234,7 @@ export class Game {
     this.radarEndTime = RADAR_END_TIME;
     this.time = 0; this.matchTime = RULES.matchTime; this.matchDuration = RULES.matchTime;
     this._matchStartTime = 0; this._transferDoneTime = -99;
+    this.mapSizeKey = 'wide';   // 市街地の広さ（narrow / medium / wide）。河川敷・モールでは null
     this.teams = null;
     this.score = [0, 0];
     this.survivalPoints = [0, 0];
@@ -581,6 +596,8 @@ export class Game {
     if (this.city.setQualityLook) this.city.setQualityLook(this.qcfg);
     if (this._crowd && this.city.setCrowdMode) this.city.setCrowdMode(true);
     this.city.onTileBreak = (tile, p, attacker) => this._onTileBreak(tile, p, attacker);
+    // 広さ（playHalf）が変わったら、開始位置の候補と視線キャッシュを必ず作り直す
+    this.city.onPlayHalfChange = () => { this._spawnCand = null; this._spawnLos = null; this._spawnZones = null; };
     this._applyEnvironment(stage.env);
     if (this.ui && this.ui.mmBase !== undefined) this.ui._buildMinimapBase();
     return this.city;
@@ -687,11 +704,54 @@ export class Game {
     this.snow.position.set(c.x, 0, c.z);
   }
 
+  // ---------- 市街地の広さ（狭い／ふつう／広い） ----------
+  // 戦場の広さを変える。街は作り直さない（city.setPlayHalf が moveBody の端・経路点の範囲・境界の壁を切り替える）。
+  // 広さを変えたら開始位置の候補（_spawnCand）と視線キャッシュ（_spawnLos）を必ず作り直す。
+  setPlayHalf(half) {
+    const city = this.city;
+    if (!city) return 0;
+    const H = city.layout === 'city' ? city.setPlayHalf(half) : city.worldHalf;
+    this._spawnCand = null; this._spawnLos = null; this._spawnZones = null;
+    return H;
+  }
+
+  _resolveMapSize(setup, sizes) {
+    const nT = sizes.length;
+    let key = setup && setup.mapSize;
+    if (!MAP_SIZES[key]) key = defaultMapSize(nT);
+    if (MAP_SIZES[key].maxTeams < nT) key = narrowestValidMapSize(nT);
+    return key;
+  }
+
+  // レイアウトと playHalf と人数から開始位置ルールを選ぶ（河川敷・モール・広いは今までの SPAWN_RULES のまま）
+  _spawnRulesFor(layout, half, sizes) {
+    if (layout !== 'city' || half == null) return SPAWN_RULES;
+    if (half >= CITY_WORLD_HALF - 0.001) return SPAWN_RULES;
+    if (half >= 106 - 0.001) return SPAWN_RULES_MEDIUM;
+    const four = Array.isArray(sizes) && sizes.some(n => n >= 4);
+    return four ? SPAWN_RULES_NARROW4 : SPAWN_RULES_NARROW;
+  }
+
+  _playHalfFor(layout) {
+    if (layout === 'city') return this.city.playHalf != null ? this.city.playHalf : CITY_WORLD_HALF;
+    return this.city.worldHalf;
+  }
+
+  _spawnAnchors(layout) {
+    if (layout !== 'city') return SPAWN_ANCHORS4;
+    const H = this._playHalfFor('city');
+    if (H >= CITY_WORLD_HALF - 0.001) return SPAWN_ANCHORS4;
+    // 広さに合わせてアンカーを内側へ縮める（チームごとの区域が範囲内に収まるように）
+    const s = H / CITY_WORLD_HALF;
+    return SPAWN_ANCHORS4.map(([x, z]) => [+(x * s).toFixed(2), +(z * s).toFixed(2)]);
+  }
+
   // ---------- 開始位置（1人ずつランダム） ----------
   _buildSpawnCandidates() {
     const city = this.city;
     const layout = city.layout === 'river' ? 'river' : city.layout === 'mall' ? 'mall' : 'city';
-    if (this._spawnCand && this._spawnCand.city === city && this._spawnCand.layout === layout) return this._spawnCand;
+    const half = this._playHalfFor(layout);
+    if (this._spawnCand && this._spawnCand.city === city && this._spawnCand.layout === layout && this._spawnCand.half === half) return this._spawnCand;
     const R = BODY.radius;
     const freeAt = (x, y, z) => {
       let hit = false;
@@ -720,7 +780,7 @@ export class Game {
       else if (n.b && SPAWN_CAT.roof.includes(n.kind)) cat = 'roof';
       if (!cat) continue;
       const x = n.x, y = n.y, z = n.z;
-      if (Math.abs(x) > city.worldHalf - 1.5 || Math.abs(z) > city.worldHalf - 1.5) continue;
+      if (Math.abs(x) > half - 1.5 || Math.abs(z) > half - 1.5) continue;
       if (!freeAt(x, y, z)) continue;
       list.push({
         id: n.id, x, y, z, cat, kind: n.kind,
@@ -736,7 +796,7 @@ export class Game {
       const zrows = [48, 56, 64, 72, 80, 88, 96, 104];
       for (const s of [-1, 1]) for (const zr of zrows) for (let x = -100; x <= 100; x += 5) {
         const z = s * zr;
-        if (Math.abs(x) > city.worldHalf - 1.5 || Math.abs(z) > city.worldHalf - 1.5) continue;
+        if (Math.abs(x) > half - 1.5 || Math.abs(z) > half - 1.5) continue;
         const gy = city.groundHeight(x, z, R * 0.6, 0.45);
         if (Math.abs(gy) > 0.06) continue;
         if (!freeAt(x, gy, z)) continue;
@@ -746,7 +806,7 @@ export class Game {
         list.push({ id: sid++, x, y: gy, z, cat: 'road', floor: 0, bId: -1, floors: 0, bank: Math.sign(z) });
       }
     }
-    this._spawnCand = { city, layout, list };
+    this._spawnCand = { city, layout, half, list };
     return this._spawnCand;
   }
 
@@ -794,7 +854,8 @@ export class Game {
   // チーム別の担当地域（市街地＝4アンカーへのVoronoi分割、河川敷＝両岸×左右の4区域）
   // 河川敷は同じ岸の左右チーム同士が常に70m以上離れるよう、中央±35mは使わない（両岸のz差は約124mあるので岸をまたぐと自動で70m以上）
   _buildSpawnZones(layout, list) {
-    if (this._spawnZones && this._spawnZones.list === list && this._spawnZones.layout === layout) return this._spawnZones;
+    const half = this._playHalfFor(layout);
+    if (this._spawnZones && this._spawnZones.list === list && this._spawnZones.layout === layout && this._spawnZones.half === half) return this._spawnZones;
     const pools = [[], [], [], []];
     if (layout === 'river') {
       const M = 35;
@@ -803,17 +864,18 @@ export class Game {
         else if (c.x > M) pools[(c.bank < 0 ? 0 : 2) + 1].push(c);
       }
     } else {
+      const anchors = this._spawnAnchors(layout);
       for (const c of list) {
         let best = 0, bd = 1e18;
         for (let k = 0; k < 4; k++) {
-          const a = SPAWN_ANCHORS4[k];
+          const a = anchors[k];
           const d = (c.x - a[0]) * (c.x - a[0]) + (c.z - a[1]) * (c.z - a[1]);
           if (d < bd) { bd = d; best = k; }
         }
         pools[best].push(c);
       }
     }
-    this._spawnZones = { list, layout, pools };
+    this._spawnZones = { list, layout, half, pools };
     return this._spawnZones;
   }
 
@@ -843,8 +905,7 @@ export class Game {
   // 自チーム同士は水平45m以上・3Dで130m以内。狙撃手は高い場所の先頭（屋上優先→上の階）に割り当てる。
   // 4人など人数が多い時も見つけられるよう、判定済み候補をランダム順でたどるバックトラック（上限付き）で探す。
   // hidden(c)：相手チームから見えないかの判定（重いので、実際に置いてみる候補だけに使う）
-  _pickTeamNodesFromPools(road, elev, size, sniperIdx, k, hidden = null) {
-    const R = SPAWN_RULES;
+  _pickTeamNodesFromPools(road, elev, size, sniperIdx, k, hidden = null, R = SPAWN_RULES) {
     // 座標はあとで小数点2桁に丸めるので、境界ぴったりを避ける余白を取る
     const okWith = (c, arr) => {
       if (!c) return false;
@@ -915,16 +976,20 @@ export class Game {
   _sampleSpawnPlan(layout, teams) {
     const cand = this._buildSpawnCandidates();
     if (!cand.list.length) return null;
-    const R = SPAWN_RULES;
     const list = cand.list;
     const nT = teams.length;
     const sizes = teams.map(T => Math.max(MIN_MEMBERS, Math.min(MAX_MEMBERS, T.count || T.members.length)));
+    const half = this._playHalfFor(layout);
+    const R = this._spawnRulesFor(layout, half, sizes);
+    const wideHalf = layout !== 'city' || half >= CITY_WORLD_HALF - 0.001;
     const total = sizes.reduce((a, b) => a + b, 0);
     if (list.length < total) return null;
     const zones = this._buildSpawnZones(layout, list);
     const teamZones = this._teamZonesFor(layout, nT);
     // 市街地の2チーム戦は区域で分けず、従来どおり「一番近い敵が70〜130m」になる場所を街全体から選ぶ（向かい合う区域だと遠すぎて接敵が遅い）
     const duel = layout !== 'river' && nT === 2;
+    // 一番近い敵の上限（最大100m/110m/130m）：2チーム戦は今までどおり。狭い・ふつうの3チーム戦でも守る
+    const enforceMax = layout !== 'river' && (duel || (layout === 'city' && !wideHalf));
     const teamPools = duel ? [list, list] : teamZones.map(z => zones.pools[z]);
     if (teamPools.some(p => !p.length)) return null;
     const snipers = teams.map((T, t) => { const s = this._spawnSniperOf(T); return s >= 0 && s < sizes[t] ? s : -1; });
@@ -966,16 +1031,25 @@ export class Game {
             const d3 = _spD3(c, o); near = Math.min(near, d3);
             if (_spDXZ(c, o) < dMin || d3 < dMin) { ok = false; break; }
           }
-          if (!ok || (duel && flat.length && near > R.enemyMaxDist - 0.05)) continue;
+          if (!ok || (enforceMax && flat.length && near > R.enemyMaxDist - 0.05)) continue;
           if (layout === 'river' || c.cat === 'road') road.push(c); else elev.push(c);
         }
         if (road.length < size - k || elev.length < k) return null;
         // 1人置くごとに、すでに置いた相手から見えないかを確かめる（全員選んでからまとめて調べると16人ではまず通らない）
         const hidden = strictLOS && flat.length ? (c) => flat.every(o => hiddenPair(c, o)) : null;
-        const arr = this._pickTeamNodesFromPools(road, elev, size, snipers[t], k, hidden);
+        const arr = this._pickTeamNodesFromPools(road, elev, size, snipers[t], k, hidden, R);
         if (!arr) return null;
-        if (duel && flat.length && !flat.every(o => arr.some(c => _spD3(c, o) <= R.enemyMaxDist + (size >= 4 ? 40 : 0)))) return null;   // 相手側から見ても遠すぎない（4人は170mまで）
+        // 上限：広い4人チームは今までどおり +40m の余裕。狭い・ふつうは上限を超えない
+        if (duel && flat.length && !flat.every(o => arr.some(c => _spD3(c, o) <= R.enemyMaxDist + (wideHalf && size >= 4 ? 40 : 0)))) return null;   // 相手側から見ても遠すぎない
         sel[t] = arr; for (const c of arr) flat.push(c);
+      }
+      // 3チーム以上（狭い・ふつう）：全員が誰か敵と上限以内にいること
+      if (enforceMax && nT > 2) {
+        for (let a = 0; a < nT; a++) for (const p of sel[a]) {
+          let near = 1e9;
+          for (let b = 0; b < nT; b++) if (b !== a) for (const q of sel[b]) { const d = _spD3(p, q); if (d < near) near = d; }
+          if (near > R.enemyMaxDist + 0.001) return null;
+        }
       }
       let visiblePairs = 0;
       for (let a = 0; a < nT; a++) for (let b = a + 1; b < nT; b++) {
@@ -1277,7 +1351,7 @@ export class Game {
     const teams = order.slice(0, n).map((k, i) => {
       const T = clonePreset(k); T.count = mc; T.color = teamColorAt(i); return T;
     });
-    return { teams };
+    return { teams, mapSize: defaultMapSize(n), mapSizeManual: false };
   }
 
   startMatch(setup, { skipCountdown = false, stage = null } = {}) {
@@ -1295,6 +1369,10 @@ export class Game {
     // ---- 開始位置を選ぶ（設定ONで1人ずつランダム・OFFは従来どおり） ----
     const S0 = this.ui.settings || {};
     const layoutKey = this.city.layout === 'river' ? 'river' : this.city.layout === 'mall' ? 'mall' : 'city';
+    // ---- 市街地の広さ（狭い／ふつう／広い）を反映する（河川敷・モールは対象外＝今のまま） ----
+    const mapKey = layoutKey === 'city' ? this._resolveMapSize(setup, teamSizes) : null;
+    this.mapSizeKey = mapKey;
+    this.setPlayHalf(mapKey ? MAP_SIZES[mapKey].half : this.city.worldHalf);
     let spawn = null, yaw0 = SPAWN_FIXED[1], plan = null;
     this.lastSpawn = null;
     if (S0.randomSpawn !== false) {
@@ -1554,7 +1632,9 @@ export class Game {
     const cand = this._buildSpawnCandidates();
     const list = cand.list;
     if (!list.length) return null;
-    const R = SPAWN_RULES;
+    const layout = this.city.layout === 'river' ? 'river' : 'city';
+    const half = this._playHalfFor(layout);
+    const R = this._spawnRulesFor(layout, half, this.teams ? this.teams.map(T => T.count) : []);
     const foes = this.actors.filter(e => !e.dead && e.team !== a.team);
     const prev = a.lastDeathPos || a.pos;
     const prevOK = (c) => Math.hypot(c.x - prev.x, c.z - prev.z) >= R.respawnPrevMinDist || Math.abs(c.y - prev.y) > 2.5;

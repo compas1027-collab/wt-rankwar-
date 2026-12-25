@@ -1274,6 +1274,9 @@ export class City {
     this.worldHalf = this.layout === 'city' ? CITY_WORLD_HALF : this.layout === 'mall' ? 70 : WORLD_HALF;
     this.groundHalf = this.layout === 'city' ? CITY_WORLD_HALF : this.layout === 'mall' ? 70 : 130;
     this.worldSize = this.worldHalf * 2;
+    // 戦場の広さ（中心から端まで）。市街地だけ setPlayHalf で中央に狭める（worldHalf は地面・道路の描画用のまま変えない）
+    this.playHalf = this.worldHalf;
+    this._playCullProps = false;   // 戦場の外の細かい小物を描画しない（狭い・ふつうのとき true）
     this.groundSize = this.groundHalf * 2;
     this.rnd = mulberry32(20240607);
     // コライダー空間ハッシュ：市街地は ±148 を覆う ±150・50セル、モールは ±72・24セル、河川敷は従来のまま（-132..132・44セル）
@@ -1326,6 +1329,7 @@ export class City {
     this.lamps.length = 0; this.extras.length = 0; this.debris = [];
     this.debrisMesh = null;
     this.mall = null; this._extraPools = null;
+    this.allNodes = null; this.allStreetNodes = null; this.boundaryWall = null; this.boundaryWallTex = null; this.boundaryWallMat = null; this.boundaryWallMeshes = null;
   }
 
   // ====== 構築 ======
@@ -1435,6 +1439,11 @@ export class City {
     if (this.layout === 'river') this._buildRiverNodes(); else this._buildStreetNodes();
     for (const b of this.buildings) this._linkBuildingNodes(b);
     this._linkEscapeNodes();
+    // ナビゲーションの元の全体を残しておく（広さを変えるたびに playHalf の内側だけへ選び直し、広いに戻すと元通り）
+    for (const n of this.nodes) n._allLinks = n.links.slice();
+    this.allNodes = this.nodes.slice();
+    this.allStreetNodes = this.streetNodes ? this.streetNodes.slice() : [];
+    if (this.layout === 'city') this._initBoundaryWall();
 
     const floorMat = this.floorMat = new THREE.MeshStandardMaterial({ map: floorTexture(), roughness: 0.82, metalness: 0.02, envMapIntensity: 0.35 });
     const stat = new THREE.Mesh(this.batch.build(), floorMat);
@@ -1691,7 +1700,8 @@ export class City {
     const col = _c.setRGB(k, k, k);
     if (stage === 0) { it.hB = P.nearB.add(it.m, null, 0); it.hL = P.nearL.add(it.m, col, 0); }
     else if (stage === 1) { it.hB = P.midB.add(it.m, null, 0); it.hL = P.midL.add(it.m, col, 0); }
-    else { it.hF = this.treeFarPool.add(it.m, col, 0); }
+    else if (stage === 2) { it.hF = this.treeFarPool.add(it.m, col, 0); }
+    // stage 3：戦場の外（非表示。どこのプールにも入れない）
     it.stage = stage;
   }
 
@@ -1712,11 +1722,14 @@ export class City {
       const moved = Math.abs(camPos.x - L.cx) + Math.abs(camPos.z - L.cz);
       const mid = (q && q.treeMidDist) || (q && q.lodMid) || 20, far = (q && q.treeFarDist) || (q && q.lodFar) || 55;
       const forceFar = !!(q && q.treeFar);
-      const key = mid + '|' + far + '|' + (forceFar ? 1 : 0);
+      // 戦場の外の木は描画しない（広いに戻すと元通り）
+      const playH = this.layout === 'city' ? this.playHalf : this.worldHalf;
+      const key = mid + '|' + far + '|' + (forceFar ? 1 : 0) + '|' + playH;
       if (moved > 1.2 || L.key !== key) {
         L.t = 0.18; L.cx = camPos.x; L.cz = camPos.z; L.key = key;
         const m2 = mid * mid, f2 = far * far;
         for (const it of this.treeItems) {
+          if (Math.abs(it.sp.x) > playH || Math.abs(it.sp.z) > playH) { this._setTreeStage(it, 3); continue; }
           const dx = it.sp.x - L.cx, dz = it.sp.z - L.cz, d2 = dx * dx + dz * dz;
           this._setTreeStage(it, forceFar ? 2 : d2 < m2 ? 0 : d2 < f2 ? 1 : 2);
         }
@@ -1803,13 +1816,13 @@ export class City {
         mut.sign = this.signMat ? this.signMat.clone() : new THREE.MeshBasicMaterial({ map: this.shopAtlasTex, transparent: true, alphaTest: 0.05, toneMapped: false });
       }
       sec.mats = mut;
-      const addM = (mesh, mat) => sec.meshes.push({ mesh, mat, baseOp: mat.opacity, baseTr: mat.transparent, baseDW: mat.depthWrite });
+      const addM = (mesh, mat, small = false) => sec.meshes.push({ mesh, mat, baseOp: mat.opacity, baseTr: mat.transparent, baseDW: mat.depthWrite, small });
       if (mut.floor) addM(mk(B.floor.build(), mut.floor, false, true), mut.floor);
       if (mut.roof) addM(mk(B.roof.build(), mut.roof, false, true), mut.roof);
-      if (mut.prop) addM(mk(B.prop.build(), mut.prop, false, true), mut.prop);
-      if (mut.glow) addM(mk(B.glow.build(), mut.glow, false, false), mut.glow);
-      if (mut.light) addM(mk(B.light.build(), mut.light, false, false), mut.light);
-      if (mut.sign) addM(mk(B.sign.build(), mut.sign, false, false), mut.sign);
+      if (mut.prop) addM(mk(B.prop.build(), mut.prop, false, true), mut.prop, true);
+      if (mut.glow) addM(mk(B.glow.build(), mut.glow, false, false), mut.glow, true);
+      if (mut.light) addM(mk(B.light.build(), mut.light, false, false), mut.light, true);
+      if (mut.sign) addM(mk(B.sign.build(), mut.sign, false, false), mut.sign, true);
       // 外周の壁・ガラスプールも距離フェードの対象にする（遠いセクターの建物ごと透明化→非表示）
       for (const mesh of sec.pools.wall.meshes) addM(mesh, mesh.material);
       for (const mesh of sec.pools.glass.meshes) addM(mesh, mesh.material);
@@ -2258,7 +2271,15 @@ export class City {
     const cells = this.propCells; if (!cells) return;
     const env = this.envLook || this.env;
     const fogCrowd = env === 'fog' && this._crowd && camPos;
+    const H = this.playHalf;
+    const playOut = this.layout === 'city' && this._playCullProps;
     for (const c of cells) {
+      // 戦場（playHalf）の外にある区画の小物はまるごと描画しない（ビルは残す）
+      if (playOut && (c.x0 >= H || c.x1 <= -H || c.z0 >= H || c.z1 <= -H)) {
+        if (c.mesh.visible) c.mesh.visible = false;
+        c.op = 0; c.hidden = true;
+        continue;
+      }
       let hide = false;
       if (fogCrowd) {
         const dx = camPos.x < c.x0 ? c.x0 - camPos.x : camPos.x > c.x1 ? camPos.x - c.x1 : 0;
@@ -2322,8 +2343,10 @@ export class City {
       if (Math.abs(op - sec.op) < 0.02 && (op > 0.001) === (sec.op > 0.001)) continue;
       sec.op = op;
       const vis = op > 0.001;
+      // 狭い・ふつうのとき：戦場の外（外周の背景）にある区画の小物・看板・明かりは描画しない。ビル（壁・ガラス・床・屋上）は残す
+      const hideSmall = this._playCullProps;
       for (const it of sec.meshes) {
-        it.mesh.visible = vis;
+        it.mesh.visible = vis && !(hideSmall && it.small);
         if (!vis) continue;
         const m = it.mat;
         if (op >= 0.985) {
@@ -2581,6 +2604,125 @@ export class City {
       }
       if (best && bd < 30) this._link(b.escapeBase, best);
     }
+  }
+
+  // ====== 戦場の広さ（playHalf） ======
+  // 市街地の広さを変える（half: 中心から端までの距離[m]）。街は作り直さず、中央だけを戦場にする。
+  // ・移動の端の制限（moveBody）は playHalf を使う
+  // ・経路点（nodes / streetNodes）は元の全体（allNodes）から playHalf の内側だけを選び直す
+  // ・広いに戻すとリンクも含めて元の全体に戻る
+  setPlayHalf(half) {
+    if (this.layout !== 'city') { this.playHalf = this.worldHalf; return this.playHalf; }
+    const H = Math.max(30, Math.min(this.worldHalf, Number.isFinite(+half) ? +half : this.worldHalf));
+    this.playHalf = H;
+    this._playCullProps = H < this.worldHalf - 0.001;
+    if (this.onPlayHalfChange) this.onPlayHalfChange(H);   // game 側で開始位置の候補・視線キャッシュを作り直す
+    this._applyPlayHalfNodes();
+    if (this.boundaryWall) this._layoutBoundaryWall();
+    // 外周セクターの距離LOD・街プロップの区画・木のLODを選び直す
+    if (this.sectors) for (const k of OUTER_SECTORS) { const s = this.sectors[k]; if (s) s.op = -1; }
+    if (this.propCells) for (const c of this.propCells) c.hidden = undefined;
+    if (this.treeLOD) this.treeLOD.key = null;
+    // 次のフレームを待たずに反映する（切替直後の見た目・検証を揃える）
+    const cam = this._lastCamPos || null;
+    const q = this._lastQ || this.qcfg;
+    if (this.sectors) {
+      if (cam) this._updateSectors(cam, q);
+      else for (const k of OUTER_SECTORS) { const s = this.sectors[k]; if (s) for (const it of s.meshes) if (it.small) it.mesh.visible = !this._playCullProps; }
+    }
+    if (this.propCells) this._updatePropCells(0.016, cam);
+    if (this.treeItems) {
+      if (cam) this._updateTrees(0.2, cam, q);
+      else for (const it of this.treeItems) {
+        const out = Math.abs(it.sp.x) > H || Math.abs(it.sp.z) > H;
+        if (out) this._setTreeStage(it, 3);
+        else if (it.stage === 3) this._setTreeStage(it, 2);
+      }
+    }
+    // 壁はまだプレイヤー位置が分からないので隠しておく（次のフレームの city.update で8m以内なら出す）
+    if (this.boundaryWall) this._updateBoundaryWall(null, null);
+    return H;
+  }
+
+  _applyPlayHalfNodes() {
+    const all = this.allNodes || this.nodes;
+    if (this.playHalf >= this.worldHalf - 0.001) {
+      // 広い：元の全体へ完全に戻す（リンクの配列も元のものをそのまま使う）
+      for (const n of all) if (n._allLinks) n.links = n._allLinks;
+      this.nodes = this.allNodes || this.nodes;
+      this.streetNodes = this.allStreetNodes || this.streetNodes;
+      return;
+    }
+    const lim = this.playHalf - 1.5;
+    const inSet = new Set();
+    for (const n of all) if (Math.abs(n.x) <= lim && Math.abs(n.z) <= lim) inSet.add(n);
+    for (const n of all) {
+      const src = n._allLinks || n.links;
+      n.links = inSet.has(n) ? src.filter(m => inSet.has(m)) : [];
+    }
+    this.nodes = all.filter(n => inSet.has(n));
+    this.streetNodes = (this.allStreetNodes || []).filter(n => inSet.has(n));
+  }
+
+  // 戦場の境界の青い半透明の格子の壁（境界に近づいた時だけ出す。広いときは出さない）
+  _initBoundaryWall() {
+    const c = makeCanvas(64, 64), g = c.getContext('2d');
+    g.clearRect(0, 0, 64, 64);
+    g.fillStyle = 'rgba(60,150,255,0.20)'; g.fillRect(0, 0, 64, 64);
+    g.strokeStyle = 'rgba(170,235,255,0.95)'; g.lineWidth = 6; g.strokeRect(0, 0, 64, 64);
+    g.strokeStyle = 'rgba(120,205,255,0.45)'; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(32, 0); g.lineTo(32, 64); g.moveTo(0, 32); g.lineTo(64, 32); g.stroke();
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, color: 0x9fd8ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
+    const grp = new THREE.Group();
+    grp.name = 'play-boundary-wall'; grp.visible = false;
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const H_WALL = 18;   // 4階建てビル（16m）より少し高い
+    for (let i = 0; i < 4; i++) {
+      const m = new THREE.Mesh(geo, mat);
+      m.renderOrder = 5; m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false;
+      if (i === 0) m.rotation.y = Math.PI / 2;      // 東（x=+H）
+      else if (i === 1) m.rotation.y = -Math.PI / 2; // 西（x=-H）
+      else if (i === 2) m.rotation.y = Math.PI;       // 南（z=+H）
+      else m.rotation.y = 0;                          // 北（z=-H）
+      grp.add(m);
+    }
+    this.boundaryWall = grp; this.boundaryWallTex = tex; this.boundaryWallMat = mat;
+    this.boundaryWallH = H_WALL; this.boundaryWallMeshes = grp.children;
+    this.scene.add(grp);
+    this._layoutBoundaryWall();
+  }
+
+  _layoutBoundaryWall() {
+    const grp = this.boundaryWall; if (!grp) return;
+    const H = this.playHalf, h = this.boundaryWallH || 18;
+    const ms = this.boundaryWallMeshes;
+    if (!ms || ms.length !== 4) return;
+    // 東・西・南・北の4面。幅 2H・高さ h、格子は4mごと
+    ms[0].position.set(H, h / 2, 0);  ms[0].scale.set(H * 2, h, 1);
+    ms[1].position.set(-H, h / 2, 0); ms[1].scale.set(H * 2, h, 1);
+    ms[2].position.set(0, h / 2, H);  ms[2].scale.set(H * 2, h, 1);
+    ms[3].position.set(0, h / 2, -H); ms[3].scale.set(H * 2, h, 1);
+    if (this.boundaryWallTex) this.boundaryWallTex.repeat.set((H * 2) / 4, h / 4);
+    this._playCullProps = H < this.worldHalf - 0.001;
+    if (!this._playCullProps) grp.visible = false;
+  }
+
+  // プレイヤー（いなければカメラ）が境界から8m以内にいる時だけ壁を出す。遠い時は出さない。
+  _updateBoundaryWall(actors, camPos) {
+    const grp = this.boundaryWall; if (!grp) return;
+    const H = this.playHalf;
+    if (H >= this.worldHalf - 0.001) { if (grp.visible) grp.visible = false; return; }
+    let px = null, pz = null;
+    if (actors) {
+      for (const a of actors) if (a.isPlayer && !a.dead) { px = a.pos.x; pz = a.pos.z; break; }
+    }
+    if (px === null && camPos) { px = camPos.x; pz = camPos.z; }
+    if (px === null) { grp.visible = false; return; }
+    const dEdge = H - Math.max(Math.abs(px), Math.abs(pz));
+    const show = dEdge <= 8.0;
+    if (grp.visible !== show) grp.visible = show;
   }
 
   // 最低画質(off)では細かい装飾を省いて三角形数を抑える。mobile でも細かい装飾（給水塔・街灯アーム・灯器・庇・信号板）は省く
@@ -4538,7 +4680,8 @@ export class City {
       p.x += mx / n; p.z += mz / n;
       this._pushXZ(b);
     }
-    const E = this.worldHalf - 0.5;
+    // 戦場の端（playHalf）の内側に制限する。ダッシュ・踏み込み・グラスホッパー・屋上からのジャンプも moveBody を通るので外に出られない
+    const E = (this.playHalf != null ? this.playHalf : this.worldHalf) - 0.5;
     p.x = Math.max(-E, Math.min(E, p.x)); p.z = Math.max(-E, Math.min(E, p.z));
     // 垂直
     b.vel.y -= gravity * dt;
@@ -4766,8 +4909,11 @@ export class City {
 
   // ====== 毎フレーム ======
   update(dt, actors, camPos, q) {
+    this._lastCamPos = camPos || this._lastCamPos || null;
+    this._lastQ = q || this._lastQ || null;
     if (this._ovRefresh > 0 && this.overlayTex) { this._ovRefresh--; this.overlayTex.needsUpdate = true; }
     if (this.mall) updateMallCull(this, camPos, actors ? (actors.find(a => a.isPlayer && !a.dead) || null) : null);
+    this._updateBoundaryWall(actors, camPos);
     this._updateTrees(dt, camPos, q);
     this._updateSectors(camPos, q);
     this._updateLoopFade(dt);
