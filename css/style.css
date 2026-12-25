@@ -146,6 +146,13 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 #dmgArrow::before { content: ''; position: absolute; left: -18px; top: -130px; border-left: 18px solid transparent; border-right: 18px solid transparent; border-bottom: 26px solid rgba(255, 60, 60, 0.85); filter: drop-shadow(0 0 6px #f00); }
 
 #bigMsg { position: absolute; left: 50%; top: 32%; transform: translate(-50%, -50%) scale(0.9); text-align: center; opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; }
+/* ベイルアウト後の観戦中：自分のHP・弾数・操作ボタンは隠し、観戦中バナーだけ出す */
+#spectateBar { position: absolute; top: calc(72px + var(--st)); left: 50%; transform: translateX(-50%); display: none; align-items: center; gap: 10px; padding: 5px 14px; background: rgba(8, 14, 28, 0.88); border: 1px solid rgba(143, 224, 255, 0.55); border-radius: 16px; color: #e8f6ff; font-size: 13px; font-weight: 700; letter-spacing: .5px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5); white-space: nowrap; z-index: 6; pointer-events: none; }
+#spectateBar.show { display: flex; }
+#spectateBar b { color: #8fe0ff; }
+#spectateBar span { color: #ffd36a; font-weight: 700; }
+#spectateBar span:empty { display: none; }
+#hud.dead #status, #hud.dead #crosshair, #hud.dead #controls, #hud.dead #bDash, #hud.dead #cmdPad, #hud.dead #stickZone, #hud.dead #lookZone, #hud.dead #keyHelp, #hud.dead #lockBox, #hud.dead #hitmarker, #hud.dead #fpsScope, #hud.dead #fpsShield { display: none !important; }
 #bigMsg.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 #bigMain { font-size: 54px; font-weight: 900; letter-spacing: 4px; color: #fff; text-shadow: 0 0 18px rgba(120, 200, 255, 0.9), 0 2px 0 #123; }
 #bigSub { font-size: 15px; color: #bfe6ff; letter-spacing: 2px; }

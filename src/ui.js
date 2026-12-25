@@ -1391,6 +1391,19 @@ export class UI {
     hud.classList.toggle('fps', !!fpsOn);
     hud.classList.toggle('fps-scope', !!scopeOn);
     hud.classList.toggle('fps-shield', !!(fpsOn && p.shieldOn));
+    // ベイルアウト後：自分のHP・弾数・操作ボタンは隠す（観戦中・復活待機中含む。復活またはリザルトで自動的に戻る）
+    const deadNow = !!(p && p.dead);
+    hud.classList.toggle('dead', deadNow);
+    const sa = deadNow ? game.spectate : null;
+    const showSpec = !!(sa && !sa.dead && game.phase === 'playing' && !game.fastForward && !game.wipeMenuOpen);
+    this._set('spectateBar', 'class', showSpec ? 'show' : '');
+    if (showSpec) {
+      this._set('spectateName', 'text', `観戦中：${sa.name}隊員`);
+      let sub = '';
+      if (game.ruleOptions && game.ruleOptions.respawn) sub = p.respawnT > 0 ? `復活まで ${Math.ceil(p.respawnT)}秒` : '';
+      else { const tm = game.teams && game.teams[sa.team]; sub = tm ? `${tm.name}` : ''; }
+      this._set('spectateSub', 'text', sub);
+    }
     const t = Math.ceil(game.matchTime);
     this._set('timer', 'text', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
     this._set('timer', 'class', t <= 30 ? 'warn' : '');
