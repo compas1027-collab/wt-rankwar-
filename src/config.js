@@ -174,27 +174,45 @@ export const LOADOUT_PRESETS = [
 // aimErrMul: 照準ブレ / leadMul: 偏差射撃の強さ / dodgeMul: 回避ダッシュ / shieldMul: シールド判断
 // optMul: オプション活用 / bagMul: バッグワーム・カメレオン活用 / coordMul: 味方との連携（集中砲火・情報共有）
 // adsMul: 照準（ADS）を使って弾のばらつきを抑える頻度
+// visMul: 索敵・視認距離の倍率 / moveMul: AIの移動速度倍率 / aimDistMul: 距離による照準ブレの増え方の倍率
 export const DIFFICULTY = {
+  novice: {
+    key: 'novice', name: '入門', short: '入門', color: '#6ee7d8',
+    desc: '敵の反応がとても遅く狙いも大きくブレる。回避・シールド・連携はほとんどせず、移動も遅く索敵も狭い。操作に慣れるための練習向け。',
+    skill: 0.2, reactMul: 3.6, thinkMul: 2.0, aimErrMul: 3.8, leadMul: 0.0,
+    dodgeMul: 0.02, shieldMul: 0.1, optMul: 0.2, bagMul: 0.1, coordMul: 0.0, adsMul: 0.0,
+    visMul: 0.35, moveMul: 0.72, aimDistMul: 1.3,
+  },
   beginner: {
     key: 'beginner', name: '初級', short: '初級', color: '#7dff9a',
-    desc: '敵の反応が遅く狙いも甘い。回避や連携も控えめで、はじめてでも遊びやすい。',
+    desc: '敵の反応が遅く狙いも甘い。回避や連携も控えめで、移動もやや遅く索敵も狭め。はじめてでも遊びやすい。',
     skill: 0.45, reactMul: 2.6, thinkMul: 1.7, aimErrMul: 2.6, leadMul: 0.15,
     dodgeMul: 0.08, shieldMul: 0.25, optMul: 0.35, bagMul: 0.25, coordMul: 0.05, adsMul: 0.0,
+    visMul: 0.65, moveMul: 0.88, aimDistMul: 1.15,
   },
   normal: {
     key: 'normal', name: '標準', short: '標準', color: '#8fe0ff',
     desc: '標準的なAI。反応・照準・回避・シールドをバランスよく使う。',
     skill: 0.9, reactMul: 1.0, thinkMul: 1.0, aimErrMul: 1.0, leadMul: 0.7,
     dodgeMul: 0.7, shieldMul: 1.0, optMul: 1.0, bagMul: 1.0, coordMul: 0.5, adsMul: 0.35,
+    visMul: 1.0, moveMul: 1.0, aimDistMul: 1.0,
   },
   hard: {
     key: 'hard', name: '上級', short: '上級', color: '#ff8a5a',
-    desc: '反応が速く、偏差射撃・回避ダッシュ・シールド・連携を駆使する。油断できない。',
+    desc: '反応が速く、偏差射撃・回避ダッシュ・シールド・連携を駆使する。索敵も広く足も速い。油断できない。',
     skill: 1.8, reactMul: 0.22, thinkMul: 0.6, aimErrMul: 0.48, leadMul: 1.0,
     dodgeMul: 1.5, shieldMul: 1.1, optMul: 1.0, bagMul: 1.3, coordMul: 1.4, adsMul: 0.9,
+    visMul: 1.15, moveMul: 1.06, aimDistMul: 1.0,
+  },
+  expert: {
+    key: 'expert', name: '特級', short: '特級', color: '#ff6b8a',
+    desc: '反応はほぼ即時で狙いも正確。立ち止まっての照準にも頼らず、回避ダッシュ・遮蔽・集中砲火の連携まで徹底する最上位AI。',
+    skill: 2.3, reactMul: 0.1, thinkMul: 0.45, aimErrMul: 0.28, leadMul: 1.0,
+    dodgeMul: 2.4, shieldMul: 1.1, optMul: 1.0, bagMul: 1.3, coordMul: 1.8, adsMul: 0.5,
+    visMul: 1.15, moveMul: 1.06, aimDistMul: 1.0,
   },
 };
-export const DIFFICULTY_ORDER = ['beginner', 'normal', 'hard'];
+export const DIFFICULTY_ORDER = ['novice', 'beginner', 'normal', 'hard', 'expert'];
 // 味方AIは難易度に関わらず一定（標準ベースの支援役）
 export const ALLY_AI = { ...DIFFICULTY.normal, skill: 0.92, coordMul: 0.55 };
 export const VIEW_MODES = ['tps', 'fps'];

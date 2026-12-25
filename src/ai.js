@@ -64,7 +64,9 @@ export class AIController {
       // カメレオン：レーダーには映るが、光学迷彩で目視できるのはごく近距離だけ
       const stealth = !!e.bagworm;
       const cham = !!e.chameleon;
-      const visRange = stealth ? 26 : (cham ? (10 + 3 * Math.min(1, coord)) : 120);
+      // visMul: 索敵・視認距離の倍率（低難易度は近くまで来ないと気づかない、高難易度は遠くから見つける）
+      const visMul = P.visMul === undefined ? 1 : P.visMul;
+      const visRange = (stealth ? 26 : (cham ? (10 + 3 * Math.min(1, coord)) : 120)) * visMul;
       let vis = false;
       if (d < visRange) vis = city.lineOfSight(eye, c) || city.lineOfSight(eye, e.eye(_v2));
       const rr = this.game.effectiveRadarRange ? this.game.effectiveRadarRange() : (this.game.radarRange || 70);
@@ -165,7 +167,8 @@ export class AIController {
       }
       const errBase = (w.kind === 'sniper' ? 2.6 : 1.7) / this.skill * P.aimErrMul;
       const errK = errBase / (1 + this.seenT * 0.9);
-      if (Math.random() < dt * 4) this.aimErr.set((Math.random() - 0.5), (Math.random() - 0.5) * 0.7, (Math.random() - 0.5)).multiplyScalar(errK * (1 + dist * 0.025));
+      const aimDistMul = P.aimDistMul === undefined ? 1 : P.aimDistMul;
+      if (Math.random() < dt * 4) this.aimErr.set((Math.random() - 0.5), (Math.random() - 0.5) * 0.7, (Math.random() - 0.5)).multiplyScalar(errK * (1 + dist * 0.025 * aimDistMul));
       c.add(this.aimErr);
       a.aimPoint.copy(c);
       const ax = c.x - a.pos.x, az = c.z - a.pos.z;
@@ -253,7 +256,8 @@ export class AIController {
         if (a.dashCd <= 0 && a.trion > dashReserve && this.targetVisible && dist < 44 && Math.random() < dt * (recentlyHit ? 2.6 : 0.8) * P.dodgeMul) inp.dash = true;
         if (!moveTo) {
           const l = Math.hypot(mx, mz) || 1;
-          inp.mx = mx / l; inp.mz = mz / l; inp.speed = BODY.run * (w.kind === 'sniper' ? 0.5 : 0.9);
+          const moveMul = P.moveMul === undefined ? 1 : P.moveMul;
+          inp.mx = mx / l; inp.mz = mz / l; inp.speed = BODY.run * (w.kind === 'sniper' ? 0.5 : 0.9) * moveMul;
         }
         // オプション（消費トリオンが重いものは、撃つ分を残してから使う）
         this.optT -= dt;
@@ -522,6 +526,6 @@ export class AIController {
       if (a.loadout.opt === 'grasshopper' && ty - a.pos.y > 3 && dh < 6 && a.optCd <= 0 && Math.random() < 0.02) inp.opt = true;
     } else { tx = dest.x; ty = dest.y; tz = dest.z; }
     const dx = tx - a.pos.x, dz = tz - a.pos.z, l = Math.hypot(dx, dz);
-    if (l > 0.4) { inp.mx = dx / l; inp.mz = dz / l; inp.speed = BODY.run; }
+    if (l > 0.4) { inp.mx = dx / l; inp.mz = dz / l; inp.speed = BODY.run * (this.prof.moveMul === undefined ? 1 : this.prof.moveMul); }
   }
 }

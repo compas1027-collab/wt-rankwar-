@@ -34,6 +34,8 @@ export class UI {
     // スマホに残っている古い「高」を一度だけモバイル軽量へ（その後に本人が選び直したものは維持）
     if (savedV < 4 && this.isTouch && saved.quality === 'high') { saved.quality = 'mobile'; migrated = true; }
     this.settings = { ...DEFAULTS, ...saved, _v: SETTINGS_VERSION };
+    // 旧バージョンや不明な難易度キーが残っていても標準へ寄せて壊れないようにする（beginner/normal/hard はそのまま有効）
+    if (!DIFFICULTY[this.settings.difficulty]) this.settings.difficulty = 'normal';
     // タッチ端末は初回からモバイル軽量を既定に（60fps維持を優先）
     if (this.isTouch && !saved.quality) this.settings.quality = 'mobile';
     this.input = {
