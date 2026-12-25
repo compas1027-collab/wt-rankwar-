@@ -1,6 +1,6 @@
 {
-  "name": "B級ランク戦 3on3",
-  "short_name": "ランク戦3on3",
+  "name": "B級ランク戦",
+  "short_name": "B級ランク戦",
   "description": "ワールドトリガー風の3対3 TPS。市街地・河川敷を舞台に、トリガー10種とオプションで戦うB級ランク戦シミュレーション。",
   "lang": "ja",
   "start_url": "./index.html",
