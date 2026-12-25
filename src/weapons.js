@@ -678,31 +678,35 @@ export class WeaponSystem {
   }
 
   // ---------- オプション ----------
-  useOption(a) {
+  // slot: 1＝1枠目（loadout.opt・optCd）、2＝2枠目（loadout.opt2・optCd2）
+  // トリオンは共通で、待ち時間（失敗時の短い待ち時間も）は使った枠だけに入る
+  useOption(a, slot = 1) {
     if (a.dead) return false;
-    const o = OPTIONS[a.loadout.opt];
+    const s = slot === 2 ? 2 : 1;
+    const o = OPTIONS[s === 2 ? a.loadout.opt2 : a.loadout.opt];
     if (!o) return false;
-    if (a.optCd > 0) return false;
-    if (o.key === 'bagworm') { this.game.toggleBagworm(a, !a.bagworm); a.optCd = o.cooldown; return true; }
+    const cdKey = s === 2 ? 'optCd2' : 'optCd';
+    if (a[cdKey] > 0) return false;
+    if (o.key === 'bagworm') { this.game.toggleBagworm(a, !a.bagworm); a[cdKey] = o.cooldown; return true; }
     if (o.key === 'chameleon') {
       if (!a.chameleon) {
         if (a.trion < o.cost) { if (a.isPlayer) this.game.ui.flash('トリオン不足'); return false; }
         a.trion -= o.cost;
       }
-      this.game.toggleChameleon(a, !a.chameleon); a.optCd = o.cooldown; return true;
+      this.game.toggleChameleon(a, !a.chameleon); a[cdKey] = o.cooldown; return true;
     }
     if (o.key === 'teleporter') {
       if (a.trion < o.cost) { if (a.isPlayer) this.game.ui.flash('トリオン不足'); return false; }
-      if (!this._teleport(a, o)) return false;
-      a.trion -= o.cost; a.optCd = o.cooldown; return true;
+      if (!this._teleport(a, o, s)) return false;
+      a.trion -= o.cost; a[cdKey] = o.cooldown; return true;
     }
     if (o.key === 'escudo') {
       if (a.trion < o.cost) { if (a.isPlayer) this.game.ui.flash('トリオン不足'); return false; }
-      if (!this._escudo(a, o)) return false;
-      a.trion -= o.cost; a.optCd = o.cooldown; return true;
+      if (!this._escudo(a, o, s)) return false;
+      a.trion -= o.cost; a[cdKey] = o.cooldown; return true;
     }
     if (a.trion < o.cost) { if (a.isPlayer) this.game.ui.flash('トリオン不足'); return false; }
-    a.trion -= o.cost; a.optCd = o.cooldown;
+    a.trion -= o.cost; a[cdKey] = o.cooldown;
     if (o.key === 'grasshopper') {
       const pad = this.pads.find(p => p.t <= 0) || this.pads[0];
       pad.t = 1.4; pad.g.visible = true;
@@ -731,7 +735,7 @@ export class WeaponSystem {
   }
 
   // テレポーター：視線方向へ最大 range の短距離ワープ
-  _teleport(a, o) {
+  _teleport(a, o, slot = 1) {
     const game = this.game;
     const eye = a.eye(new THREE.Vector3());
     let yaw = a.aimYaw, pitch = a.aimPitch || 0;
@@ -740,7 +744,7 @@ export class WeaponSystem {
     const dir = new THREE.Vector3(-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp).normalize();
     const hit = this.city.raycast(eye, dir, o.range);
     const dist = Math.min(o.range, hit ? hit.t - 0.7 : o.range);
-    if (dist < 2.5) { if (a.isPlayer) game.ui.flash('テレポート先がふさがれている'); a.optCd = 0.4; return false; }
+    if (dist < 2.5) { if (a.isPlayer) game.ui.flash('テレポート先がふさがれている'); a[slot === 2 ? 'optCd2' : 'optCd'] = 0.4; return false; }
     const dest = eye.clone().addScaledVector(dir, dist);
     // 戦場の端（playHalf）の外へはワープできない。端の手前で止める
     const H = this.city.playHalf != null ? this.city.playHalf : this.city.worldHalf;
@@ -762,12 +766,12 @@ export class WeaponSystem {
   }
 
   // エスクード：前方に破壊可能な物理シールド壁を展開
-  _escudo(a, o) {
+  _escudo(a, o, slot = 1) {
     const f = a.aimForward(new THREE.Vector3());
     const cx = a.pos.x + f.x * 2.1, cz = a.pos.z + f.z * 2.1;
     const alongX = Math.abs(f.z) >= Math.abs(f.x); // 主にZ方向を向くなら壁はX方向に広がる
     const tile = this.city.spawnEscudo(a, cx, a.pos.y, cz, alongX, o);
-    if (!tile) { if (a.isPlayer) this.game.ui.flash('エスクードを展開できない'); a.optCd = 0.5; return false; }
+    if (!tile) { if (a.isPlayer) this.game.ui.flash('エスクードを展開できない'); a[slot === 2 ? 'optCd2' : 'optCd'] = 0.5; return false; }
     audio.play('escudo', tile.center);
     const c = tile.center;
     for (let i = 0; i < 18; i++) {

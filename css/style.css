@@ -265,6 +265,8 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 #bJump { right: calc(134px + var(--sr)); bottom: calc(18px + var(--sb)); }
 #bShield { right: calc(28px + var(--sr)); bottom: calc(136px + var(--sb)); border-color: rgba(120, 220, 255, 0.85); }
 #bOpt { right: calc(124px + var(--sr)); bottom: calc(102px + var(--sb)); width: 58px; height: 58px; border-color: rgba(100, 255, 150, 0.7); }
+#bOpt2 { right: calc(186px + var(--sr)); bottom: calc(102px + var(--sb)); width: 58px; height: 58px; border-color: rgba(90, 230, 255, 0.75); }
+#bOpt2.hide, #wOpt2.hide { display: none !important; }
 #bSwap { right: calc(212px + var(--sr)); bottom: calc(22px + var(--sb)); width: 58px; height: 58px; }
 #bLock { right: calc(104px + var(--sr)); bottom: calc(168px + var(--sb)); width: 54px; height: 54px; border-color: rgba(255, 221, 51, 0.7); }
 #bDash { z-index: 5; left: calc(22px + var(--sl)); bottom: calc(170px + var(--sb)); width: 62px; height: 62px; border-color: rgba(255, 200, 100, 0.7); }
@@ -327,11 +329,11 @@ h2 { margin: 0 0 8px; text-align: center; letter-spacing: 3px; }
 .form-label { font-weight: 900; font-size: 15px; }
 .swatch { width: 34px; height: 16px; border-radius: 3px; border: 1px solid rgba(255, 255, 255, 0.4); }
 select { font-family: inherit; font-size: 13px; color: #e8f1ff; background: #16223a; border: 1px solid rgba(140, 200, 255, 0.4); border-radius: 5px; padding: 4px 6px; }
-.member { display: grid; grid-template-columns: 1.1fr 1fr 1fr 1fr; gap: 6px; align-items: end; padding: 6px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.member { display: grid; grid-template-columns: 0.9fr 1fr 1fr 0.95fr 0.95fr; gap: 5px; align-items: end; padding: 6px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
 .mname b { display: block; font-size: 13px; } .mname small { color: #8fa6c8; font-size: 10.5px; }
 .msel { display: flex; flex-direction: column; font-size: 10px; color: #8fa6c8; }
 .msel select { width: 100%; font-size: 12px; padding: 4px 2px; }
-.mdesc { grid-column: 1 / 5; font-size: 10.5px; color: #8fa0ba; }
+.mdesc { grid-column: 1 / -1; font-size: 10.5px; color: #8fa0ba; }
 
 .res-wrap { width: min(760px, 100%); background: rgba(8, 12, 24, 0.86); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; text-align: center; }
 #resTitle { font-size: 48px; font-weight: 900; letter-spacing: 8px; }
@@ -438,7 +440,7 @@ body.touch #killfeed .kf:nth-child(n+2) { display: none; }
   #bLock { bottom: calc(168px + var(--sb)); }
   #bDash { bottom: calc(118px + var(--sb)); width: 56px; height: 56px; }
   .msel select { font-size: 11px; padding: 3px 2px; }
-  .member { grid-template-columns: 0.8fr 1fr 1fr 1fr; }
+  .member { grid-template-columns: 0.72fr 0.92fr 0.92fr 0.9fr 0.9fr; }
   #bigMain { font-size: 40px; }
   .mbtn { padding: 9px 18px; font-size: 14px; }
   h1 { font-size: 34px; } .lead { margin-bottom: 10px; }
@@ -454,6 +456,9 @@ body.touch #killfeed .kf:nth-child(n+2) { display: none; }
   body.touch #topbar { left: calc(50% - 26px); }
   body.touch #status { left: auto; right: calc(282px + var(--sr)); width: 210px; transform: none; }
   body.touch #weaponInfo .wslot:not(.active) { display: none; }
+  /* 2枠目（OPT2）がある時だけ、下の武器表示に OPT と OPT2 の2枠を並べて出す（opt2なしは従来どおり） */
+  body.touch.has-opt2 #weaponInfo .wslot.opt { display: block; font-size: 9.5px; padding: 2px 2px; }
+  body.touch.has-opt2 #weaponInfo .wslot.opt small { font-size: 8px; }
 }
 @media (max-width: 720px) and (orientation: landscape) {
   body.touch #bFull { display: none; }
@@ -585,7 +590,7 @@ body.layout-editing #cmdPad.ov { background: rgba(255, 60, 60, 0.14); border-rad
 .tdiff { display: flex; align-items: center; gap: 3px; font-size: 10.5px; color: #8fa6c8; white-space: nowrap; margin-left: auto; }
 .tdiff .diff-sel { font-size: 11px; padding: 2px 3px; max-width: 142px; }
 .teams-hint { grid-column: 1 / -1; font-size: 10.5px; color: #8fa0ba; line-height: 1.45; padding: 0 2px; }
-.team-card .member { grid-template-columns: 1.05fr 1fr 1fr 1fr; }
+.team-card .member { grid-template-columns: 0.8fr 0.95fr 0.95fr 0.9fr 0.9fr; }
 .team-card .mname b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-height: 460px) {
   .dn { font-size: 16px; } .dn.dn-head { font-size: 24px; } .dn.dn-kill { font-size: 22px; }
@@ -596,14 +601,15 @@ body.layout-editing #cmdPad.ov { background: rgba(255, 60, 60, 0.14); border-rad
   #formation .form-row { padding: 3px 2px; margin-bottom: 3px; gap: 6px; }
   #formation .form-foot { padding-top: 5px; }
   #formation .form-foot .mbtn { padding: 8px 16px; font-size: 13px; min-width: 140px; }
-  .team-card .member { grid-template-columns: 0.9fr 1fr 1fr 1fr; }
+  .team-card .member { grid-template-columns: 0.72fr 0.9fr 0.9fr 0.86fr 0.86fr; gap: 3px; }
   .team-card .mname b { font-size: 11.5px; }
   .tdiff { font-size: 9.5px; gap: 2px; }
   .tdiff .diff-sel { font-size: 10px; padding: 1px 2px; max-width: 132px; }
   .teams-hint { font-size: 9.5px; }
   #btnAuto4 { padding: 6px 10px; font-size: 12px; min-width: 140px; }
 }
-@media (max-width: 700px) and (orientation: landscape) {
+@media (max-width: 900px) and (orientation: landscape) {
+  /* スマホ横画面（844×390・776×331など）は1チームを横幅いっぱいに使い、名前・OPT2まで読みやすく並べる */
   .teams-list { grid-template-columns: 1fr; }
 }
 @media (max-width: 820px) and (orientation: landscape) and (max-height: 460px) {

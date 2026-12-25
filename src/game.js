@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { RULES, BODY, WEAPONS, OPTIONS, PRESETS, PRESET_ORDER, clonePreset, STAGES, COMMANDS, DIFFICULTY, ALLY_AI, VIEW_MODES,
   TEAM_COLORS, teamColorAt, MIN_TEAMS, MAX_TEAMS, MIN_MEMBERS, MAX_MEMBERS, DEFAULT_MEMBERS,
-  MAP_SIZES, MAP_SIZE_ORDER, defaultMapSize, narrowestValidMapSize } from './config.js';
+  MAP_SIZES, MAP_SIZE_ORDER, defaultMapSize, narrowestValidMapSize, resolveOpt2 } from './config.js';
 import { audio } from './audio.js';
 import { City, FLOOR_H, WORLD_HALF, CITY_WORLD_HALF } from './city.js';
 import { Actor, makeWeaponModel } from './actor.js';
@@ -1314,8 +1314,10 @@ export class Game {
     raw = raw.slice(0, MAX_TEAMS);
     while (raw.length < MIN_TEAMS) raw.push(clonePreset(PRESET_ORDER[raw.length % PRESET_ORDER.length]));
     return raw.map((T, i) => {
-      const src = Array.isArray(T.members) && T.members.length ? T.members.slice(0, MAX_MEMBERS) : clonePreset(T.key || 'hakuyo').members;
-      const members = src.length ? src : clonePreset('hakuyo').members.slice(0, 1);
+      const srcRaw = Array.isArray(T.members) && T.members.length ? T.members.slice(0, MAX_MEMBERS) : clonePreset(T.key || 'hakuyo').members;
+      const src = srcRaw.length ? srcRaw : clonePreset('hakuyo').members.slice(0, 1);
+      // オプション2枠目（opt2）：未設定なら役割の初期値、1枠目と同じ・不明なら「なし」に直す
+      const members = src.map(m => { const o2 = resolveOpt2(m); return m.opt2 === o2 ? m : { ...m, opt2: o2 }; });
       const count = Math.max(MIN_MEMBERS, Math.min(members.length, T.count || members.length || DEFAULT_MEMBERS));
       const color = teamColorAt(i);
       // diff: チームごとのCPU難易度（'same'＝全体の難易度に追従、'novice'〜'expert'＝そのチームだけ固定）
@@ -1599,6 +1601,7 @@ export class Game {
     victim.invulnT = 0;
     victim.leaking = false;
     victim.shieldOn = false; victim.bagworm = false; victim.ads = false;
+    victim.optCd = 0; victim.optCd2 = 0;   // ベイルアウトで2枠とも待ち時間を戻す
     if (victim.chameleon) { victim.chameleon = false; victim.setChameleonVisual(false); }
     if (voluntary) killer = null;
     else {
@@ -1730,6 +1733,7 @@ export class Game {
     a.slot = 'main';
     a.chameleon = false; a.setChameleonVisual(false);
     a.shieldOn = false; a.bagworm = false; a.ads = false; a.crouch = false;
+    a.optCd = 0; a.optCd2 = 0;   // 復活で2枠とも待ち時間を戻す
     a.mag[a.loadout.main] = WEAPONS[a.loadout.main].mag || 0;
     a.mag[a.loadout.sub] = WEAPONS[a.loadout.sub].mag || 0;
     a.reloadT = 0;
@@ -2050,6 +2054,7 @@ export class Game {
     inp.jump = I.jumpPressed; I.jumpPressed = false;
     inp.dash = I.dashPressed; I.dashPressed = false;
     inp.opt = I.optPressed; I.optPressed = false;
+    inp.opt2 = I.opt2Pressed; I.opt2Pressed = false;
     inp.swap = I.swapPressed; I.swapPressed = false;
     if (I.reloadPressed) { I.reloadPressed = false; this.weapons.startReload(p); }
     if (I.weaponPressed) { const k = I.weaponPressed; I.weaponPressed = null; this.selectWeapon(k); }
@@ -2134,7 +2139,7 @@ export class Game {
     if (a.dead) return;
     const inp = a.input;
     if (a.invulnT > 0) a.invulnT = Math.max(0, a.invulnT - dt);
-    a.cooldown -= dt; a.meleeCd -= dt; a.dashCd -= dt; a.optCd -= dt;
+    a.cooldown -= dt; a.meleeCd -= dt; a.dashCd -= dt; a.optCd -= dt; a.optCd2 -= dt;
     a.slowT -= dt; a.weightT -= dt; a.ghT -= dt; a.lungeT -= dt; a.dashT -= dt;
     if (a.reloadT > 0) {
       a.reloadT -= dt;
@@ -2191,7 +2196,8 @@ export class Game {
     }
     if (inp.jump && a.onGround) { a.vel.y = BODY.jump * (a.weightT > 0 ? 0.6 : 1); a.onGround = false; audio.play('jump', a.pos); }
     inp.jump = false;
-    if (inp.opt) { this.weapons.useOption(a); inp.opt = false; }
+    if (inp.opt) { this.weapons.useOption(a, 1); inp.opt = false; }
+    if (inp.opt2) { this.weapons.useOption(a, 2); inp.opt2 = false; }
     if (inp.attack && a.reloadT <= 0 && !(a.shieldOn && a.weapon.kind !== 'melee') && !(a.shieldOn && a.weapon.key === 'raygust')) this.weapons.tryAttack(a);
     a.landed = 0;
     this.city.moveBody(a, dt, BODY.gravity);
@@ -2425,13 +2431,13 @@ export class Game {
     else {
       const I = this.ui.input; I.lookDX = 0; I.lookDY = 0;
       I.attackLatch = false; I.aimLatch = false;
-      if (this.player) { const inp = this.player.input; inp.attack = false; inp.shield = false; inp.mx = inp.mz = 0; inp.jump = inp.dash = inp.opt = false; inp.speed = 0; }
+      if (this.player) { const inp = this.player.input; inp.attack = false; inp.shield = false; inp.mx = inp.mz = 0; inp.jump = inp.dash = inp.opt = inp.opt2 = false; inp.speed = 0; }
     }
     if (this.player && (!active || this.player.dead)) {
-      const inp = this.player.input; inp.attack = false; inp.shield = false; inp.mx = inp.mz = 0; inp.jump = inp.dash = inp.opt = false; inp.speed = 0;
+      const inp = this.player.input; inp.attack = false; inp.shield = false; inp.mx = inp.mz = 0; inp.jump = inp.dash = inp.opt = inp.opt2 = false; inp.speed = 0;
     }
     if (!this._freezeAI) for (const ai of this.ais) ai.update(h);
-    else for (const ai of this.ais) { const i = ai.a.input; i.attack = i.shield = i.jump = i.dash = i.opt = false; i.mx = i.mz = i.speed = 0; }
+    else for (const ai of this.ais) { const i = ai.a.input; i.attack = i.shield = i.jump = i.dash = i.opt = i.opt2 = false; i.mx = i.mz = i.speed = 0; }
     for (const a of this.actors) { a.prevPos.copy(a.pos); a.prevYaw = a.yaw; }
     for (const a of this.actors) this.updateActor(a, h);
     // 復帰

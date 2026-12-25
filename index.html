@@ -92,7 +92,7 @@
     <div class="bar hp"><label>HP</label><div class="track"><div id="hpBar" class="fill"></div></div><span id="hpText">180</span></div>
     <div class="bar trion"><label>トリオン</label><div class="track"><div id="trionBar" class="fill"></div></div><span id="trionText">100</span></div>
     <div class="bar shield"><label>シールド</label><div class="track"><div id="shieldBar" class="fill"></div></div></div>
-    <div id="weaponInfo"><div id="wMain" class="wslot active"></div><div id="wSub" class="wslot"></div><div id="wOpt" class="wslot opt"></div></div>
+    <div id="weaponInfo"><div id="wMain" class="wslot active"></div><div id="wSub" class="wslot"></div><div id="wOpt" class="wslot opt"></div><div id="wOpt2" class="wslot opt hide"></div></div>
   </div>
 
   <!-- タッチ操作 -->
@@ -106,6 +106,7 @@
     <button id="bLock" class="btn"><span>LOCK</span></button>
     <button id="bSwap" class="btn"><span class="sm">MAIN/SUB</span><span id="bSwapLabel"></span></button>
     <button id="bOpt" class="btn"><span class="sm">OPT</span><span id="bOptLabel"></span></button>
+    <button id="bOpt2" class="btn hide"><span class="sm">OPT2</span><span id="bOpt2Label"></span></button>
     <button id="bCrouch" class="btn"><span class="sm">CROUCH</span></button>
     <button id="bReload" class="btn"><span class="sm">RELOAD</span></button>
     <button id="bViewTouch" class="btn viewbtn"><span class="sm">VIEW</span><span id="bViewTouchLabel">TPS</span></button>
@@ -121,7 +122,7 @@
   </div>
 
   <button id="bDash" class="btn"><span>ダッシュ</span></button>
-  <div id="keyHelp">WASD 移動 ／ マウス 視点 ／ 左クリック 射撃 ／ 右クリック エイム ／ F シールド ／ Space ジャンプ ／ Shift ダッシュ ／ C しゃがみ ／ R リロード ／ Q MAIN/SUB ／ E OPT ／ Tab ロック ／ Z·X·V 味方指示 ／ T 視点(TPS/FPS) ／ Esc ポーズ</div>
+  <div id="keyHelp">WASD 移動 ／ マウス 視点 ／ 左クリック 射撃 ／ 右クリック エイム ／ F シールド ／ Space ジャンプ ／ Shift ダッシュ ／ C しゃがみ ／ R リロード ／ Q MAIN/SUB ／ E OPT1 ／ G OPT2 ／ Tab ロック ／ Z·X·V 味方指示 ／ T 視点(TPS/FPS) ／ Esc ポーズ</div>
 </div>
 
 <div id="toast"></div>
@@ -253,7 +254,8 @@
         <tr><th>T</th><td>視点切替（TPS三人称 ⇄ FPS一人称）</td></tr>
         <tr><th>R</th><td>リロード</td></tr>
         <tr><th>Q</th><td>MAIN / SUB 切替（編成した2つのみ）</td></tr>
-        <tr><th>E</th><td>オプション（グラスホッパー等）</td></tr>
+        <tr><th>E</th><td>オプション1（1枠目：グラスホッパー等）</td></tr>
+        <tr><th>G</th><td>オプション2（2枠目。編成で2枠目を選んだ時だけ使える）</td></tr>
         <tr><th>Tab / マウス中ボタン</th><td>ロックオン</td></tr>
         <tr><th>Z / X / V</th><td>味方AIへの指示（集合／突撃／援護）</td></tr>
         <tr><th>Esc</th><td>ポーズ（この画面）</td></tr>
@@ -324,7 +326,7 @@
       </div>
       <div>
         <h3>武器</h3>
-        <p><b>Q</b> MAIN/SUB 切替　<b>E</b> オプション</p>
+        <p><b>Q</b> MAIN/SUB 切替　<b>E</b> オプション1　<b>G</b> オプション2（2枠目）</p>
         <p class="small">武器は編成した MAIN/SUB のみ切替できます（全武器切替は廃止）。復活ありの試合でも同じです。</p>
         <p class="small">新トリガー：旋空弧月・トマホーク・サラマンダー／エスクード・テレポーター・カメレオン</p>
         <h3>その他</h3>

@@ -161,15 +161,51 @@ export const OPTION_ORDER = ['grasshopper', 'bagworm', 'spider', 'lead', 'escudo
 
 // 自分のトリガー構成：おすすめプリセット（自由編成のたたき台）
 export const LOADOUT_PRESETS = [
-  { key: 'balanced', name: 'バランス：弧月＋アステロイド＋GH', main: 'kogetsu', sub: 'asteroid', opt: 'grasshopper' },
-  { key: 'sniper', name: '狙撃：イーグレット＋弧月＋バッグワーム', main: 'eaglet', sub: 'kogetsu', opt: 'bagworm' },
-  { key: 'brawler', name: '近接：スコーピオン＋バイパー＋鉛弾', main: 'scorpion', sub: 'viper', opt: 'lead' },
-  { key: 'gunner', name: '射手：アステロイド＋ハウンド＋スパイダー', main: 'asteroid', sub: 'hound', opt: 'spider' },
-  { key: 'heavy', name: '重火力：アイビス＋メテオラ＋バッグワーム', main: 'ibis', sub: 'meteora', opt: 'bagworm' },
-  { key: 'senku', name: '旋空：旋空弧月＋アステロイド＋テレポーター', main: 'senku', sub: 'asteroid', opt: 'teleporter' },
-  { key: 'composite', name: '変則：トマホーク＋サラマンダー＋エスクード', main: 'tomahawk', sub: 'salamander', opt: 'escudo' },
-  { key: 'shadow', name: '隠密：スコーピオン＋ハウンド＋カメレオン', main: 'scorpion', sub: 'hound', opt: 'chameleon' },
+  { key: 'balanced', name: 'バランス：弧月＋アステロイド＋GH', main: 'kogetsu', sub: 'asteroid', opt: 'grasshopper', opt2: 'spider' },
+  { key: 'sniper', name: '狙撃：イーグレット＋弧月＋バッグワーム', main: 'eaglet', sub: 'kogetsu', opt: 'bagworm', opt2: 'grasshopper' },
+  { key: 'brawler', name: '近接：スコーピオン＋バイパー＋鉛弾', main: 'scorpion', sub: 'viper', opt: 'lead', opt2: 'grasshopper' },
+  { key: 'gunner', name: '射手：アステロイド＋ハウンド＋スパイダー', main: 'asteroid', sub: 'hound', opt: 'spider', opt2: 'escudo' },
+  { key: 'heavy', name: '重火力：アイビス＋メテオラ＋バッグワーム', main: 'ibis', sub: 'meteora', opt: 'bagworm', opt2: 'escudo' },
+  { key: 'senku', name: '旋空：旋空弧月＋アステロイド＋テレポーター', main: 'senku', sub: 'asteroid', opt: 'teleporter', opt2: 'grasshopper' },
+  { key: 'composite', name: '変則：トマホーク＋サラマンダー＋エスクード', main: 'tomahawk', sub: 'salamander', opt: 'escudo', opt2: 'lead' },
+  { key: 'shadow', name: '隠密：スコーピオン＋ハウンド＋カメレオン', main: 'scorpion', sub: 'hound', opt: 'chameleon', opt2: 'spider' },
 ];
+// ---- オプション2枠目 ----
+// 2枠目は「なし」('') も選べる。1枠目と同じオプションは選べない（同じなら2枠目は「なし」にする）
+export const NO_OPTION = '';
+export function isSameOptionPair(opt, opt2) { return !!opt2 && opt2 === opt; }
+// 役割ごとの初期の2枠目（1枠目と重なる時は右の候補にする）
+export const OPT2_DEFAULTS = {
+  attacker: ['teleporter', 'grasshopper'],
+  shooter: ['escudo', 'grasshopper'],
+  sniper: ['bagworm', 'escudo'],
+  heavy: ['escudo', 'lead'],
+};
+export function optRoleCategory(role = '', main = '') {
+  const r = String(role || '');
+  if (/攻撃/.test(r)) return 'attacker';
+  if (/狙撃/.test(r)) return 'sniper';
+  if (/射手|銃/.test(r)) return 'shooter';
+  if (/重砲|重装|爆破|迫撃/.test(r)) return 'heavy';
+  const w = WEAPONS[main];
+  if (w) return w.kind === 'melee' ? 'attacker' : w.kind === 'sniper' ? 'sniper' : 'shooter';
+  return 'shooter';
+}
+export function defaultOpt2(role = '', opt = '', main = '') {
+  const list = OPT2_DEFAULTS[optRoleCategory(role, main)] || OPT2_DEFAULTS.shooter;
+  return list.find(k => k !== opt) || NO_OPTION;
+}
+// メンバーの2枠目を安全に決める：未指定なら役割の初期値、1枠目と同じ・不明なら「なし」か次の候補
+export function resolveOpt2(m) {
+  if (!m) return NO_OPTION;
+  let k = m.opt2;
+  if (k === undefined || k === null) k = defaultOpt2(m.role, m.opt, m.main);
+  if (k && (!OPTIONS[k] || k === m.opt)) {
+    k = defaultOpt2(m.role, m.opt, m.main);
+    if (k === m.opt || (k && !OPTIONS[k])) k = NO_OPTION;
+  }
+  return k || NO_OPTION;
+}
 
 // ===== 難易度（敵AIの反応・精度・回避・連携を変える） =====
 // skill: 基礎技量 / reactMul: 反応時間の倍率(小さいほど速い) / thinkMul: 思考間隔の倍率
@@ -298,43 +334,43 @@ export const PRESETS = {
   hakuyo: {
     key: 'hakuyo', name: '白鷹隊', short: '白鷹', primary: '#eef2f8', secondary: '#2f6dff', emblem: 'hawk',
     members: [
-      { name: '白鷹 隼人', role: '攻撃手', main: 'kogetsu', sub: 'asteroid', opt: 'grasshopper', look: { skin: 0xdcb18f, hair: 0x2a2521, hairStyle: 1, height: 1.02, build: 1.06, gender: 'm' } },
-      { name: '青羽 澪', role: '射手', main: 'hound', sub: 'tomahawk', opt: 'spider', look: { skin: 0xf0cfb2, hair: 0x2f5fa8, hairStyle: 2, height: 0.985, build: 0.96, gender: 'f' } },
-      { name: '雪村 迅', role: '狙撃手', main: 'eaglet', sub: 'ibis', opt: 'teleporter', look: { skin: 0xe6c0a1, hair: 0xb9c4d2, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
+      { name: '白鷹 隼人', role: '攻撃手', main: 'kogetsu', sub: 'asteroid', opt: 'grasshopper', opt2: 'teleporter', look: { skin: 0xdcb18f, hair: 0x2a2521, hairStyle: 1, height: 1.02, build: 1.06, gender: 'm' } },
+      { name: '青羽 澪', role: '射手', main: 'hound', sub: 'tomahawk', opt: 'spider', opt2: 'escudo', look: { skin: 0xf0cfb2, hair: 0x2f5fa8, hairStyle: 2, height: 0.985, build: 0.96, gender: 'f' } },
+      { name: '雪村 迅', role: '狙撃手', main: 'eaglet', sub: 'ibis', opt: 'teleporter', opt2: 'bagworm', look: { skin: 0xe6c0a1, hair: 0xb9c4d2, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
       // 4人目（オリジナル）：既存の攻撃手・射手・狙撃手と役割がかぶらない重砲手
-      { name: '白瀬 凪', role: '重砲手', main: 'salamander', sub: 'viper', opt: 'escudo', look: { skin: 0xe8c6a4, hair: 0x3a4a6a, hairStyle: 1, height: 1.03, build: 1.05, gender: 'm' } },
+      { name: '白瀬 凪', role: '重砲手', main: 'salamander', sub: 'viper', opt: 'escudo', opt2: 'lead', look: { skin: 0xe8c6a4, hair: 0x3a4a6a, hairStyle: 1, height: 1.03, build: 1.05, gender: 'm' } },
     ],
   },
   ninomiya: {
     key: 'ninomiya', name: '二宮隊', short: '二宮', primary: '#17171d', secondary: '#9a4dff', emblem: 'star',
     members: [
-      { name: '黒崎 透真', role: '射手', main: 'asteroid', sub: 'hound', opt: 'bagworm', look: { skin: 0xd9ab86, hair: 0x241f2e, hairStyle: 1, height: 1.015, build: 1.02, gender: 'm' } },
-      { name: '紫藤 環', role: '攻撃手', main: 'scorpion', sub: 'viper', opt: 'chameleon', look: { skin: 0xeec9ab, hair: 0x6a3a86, hairStyle: 2, height: 0.97, build: 0.93, gender: 'f' } },
-      { name: '夜見 蒼', role: '銃手', main: 'lightning', sub: 'raygust', opt: 'escudo', look: { skin: 0xe2b795, hair: 0x34557a, hairStyle: 0, height: 1.03, build: 1.04, gender: 'm' } },
+      { name: '黒崎 透真', role: '射手', main: 'asteroid', sub: 'hound', opt: 'bagworm', opt2: 'escudo', look: { skin: 0xd9ab86, hair: 0x241f2e, hairStyle: 1, height: 1.015, build: 1.02, gender: 'm' } },
+      { name: '紫藤 環', role: '攻撃手', main: 'scorpion', sub: 'viper', opt: 'chameleon', opt2: 'teleporter', look: { skin: 0xeec9ab, hair: 0x6a3a86, hairStyle: 2, height: 0.97, build: 0.93, gender: 'f' } },
+      { name: '夜見 蒼', role: '銃手', main: 'lightning', sub: 'raygust', opt: 'escudo', opt2: 'grasshopper', look: { skin: 0xe2b795, hair: 0x34557a, hairStyle: 0, height: 1.03, build: 1.04, gender: 'm' } },
       // 4人目（オリジナル）：爆破・重火力の爆破手
-      { name: '久遠 灯', role: '爆破手', main: 'kogetsu', sub: 'meteora', opt: 'grasshopper', look: { skin: 0xf1d0b4, hair: 0x1d1b26, hairStyle: 2, height: 0.97, build: 0.95, gender: 'f' } },
+      { name: '久遠 灯', role: '爆破手', main: 'kogetsu', sub: 'meteora', opt: 'grasshopper', opt2: 'escudo', look: { skin: 0xf1d0b4, hair: 0x1d1b26, hairStyle: 2, height: 0.97, build: 0.95, gender: 'f' } },
     ],
   },
   // 近接・旋空弧月＋狙撃軸。接敵したら一気に詰めてくる
   ikoma: {
     key: 'ikoma', name: '生駒隊', short: '生駒', primary: '#f5f3ea', secondary: '#e0642a', emblem: 'star',
     members: [
-      { name: '生駒 達人', role: '攻撃手（旋空）', main: 'senku', sub: 'scorpion', opt: 'grasshopper', look: { skin: 0xd8a982, hair: 0x9a5a26, hairStyle: 1, height: 1.04, build: 1.05, gender: 'm' } },
-      { name: '隠岐 孝二', role: '狙撃手', main: 'eaglet', sub: 'lightning', opt: 'bagworm', look: { skin: 0xe7c4a3, hair: 0x2e7358, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
-      { name: '水上 敏志', role: '射手', main: 'asteroid', sub: 'hound', opt: 'escudo', look: { skin: 0xe9c6a9, hair: 0xc8a869, hairStyle: 2, height: 0.98, build: 0.94, gender: 'm' } },
+      { name: '生駒 達人', role: '攻撃手（旋空）', main: 'senku', sub: 'scorpion', opt: 'grasshopper', opt2: 'teleporter', look: { skin: 0xd8a982, hair: 0x9a5a26, hairStyle: 1, height: 1.04, build: 1.05, gender: 'm' } },
+      { name: '隠岐 孝二', role: '狙撃手', main: 'eaglet', sub: 'lightning', opt: 'bagworm', opt2: 'escudo', look: { skin: 0xe7c4a3, hair: 0x2e7358, hairStyle: 0, height: 1.0, build: 1.0, gender: 'm' } },
+      { name: '水上 敏志', role: '射手', main: 'asteroid', sub: 'hound', opt: 'escudo', opt2: 'grasshopper', look: { skin: 0xe9c6a9, hair: 0xc8a869, hairStyle: 2, height: 0.98, build: 0.94, gender: 'm' } },
       // 4人目（オリジナル）：曲射＋炸裂の迫撃手
-      { name: '鷹宮 颯', role: '迫撃手', main: 'raygust', sub: 'tomahawk', opt: 'spider', look: { skin: 0xdcae87, hair: 0x6b4a2c, hairStyle: 0, height: 1.01, build: 1.02, gender: 'm' } },
+      { name: '鷹宮 颯', role: '迫撃手', main: 'raygust', sub: 'tomahawk', opt: 'spider', opt2: 'escudo', look: { skin: 0xdcae87, hair: 0x6b4a2c, hairStyle: 0, height: 1.01, build: 1.02, gender: 'm' } },
     ],
   },
   // 機動力・新トリガー軸。テレポーターに加え、千佳のアイビスが遠距離から撃ち抜く
   tamakoma2: {
     key: 'tamakoma2', name: '玉狛第2', short: '玉狛2', primary: '#f7f9ff', secondary: '#25c46a', emblem: 'hawk',
     members: [
-      { name: '空閑 遊真', role: '攻撃手', main: 'kogetsu', sub: 'scorpion', opt: 'teleporter', look: { skin: 0xf3d7bb, hair: 0xe8eef5, hairStyle: 0, height: 0.96, build: 0.92, gender: 'm' } },
-      { name: '三雲 修', role: '射手（戦術）', main: 'asteroid', sub: 'tomahawk', opt: 'spider', look: { skin: 0xe8c3a2, hair: 0x3d4c66, hairStyle: 1, height: 1.0, build: 0.98, gender: 'm' } },
-      { name: '雨取 千佳', role: '狙撃手', main: 'ibis', sub: 'meteora', opt: 'bagworm', look: { skin: 0xf6dcc4, hair: 0x8a4e2e, hairStyle: 2, height: 0.94, build: 0.9, gender: 'f' } },
+      { name: '空閑 遊真', role: '攻撃手', main: 'kogetsu', sub: 'scorpion', opt: 'teleporter', opt2: 'grasshopper', look: { skin: 0xf3d7bb, hair: 0xe8eef5, hairStyle: 0, height: 0.96, build: 0.92, gender: 'm' } },
+      { name: '三雲 修', role: '射手（戦術）', main: 'asteroid', sub: 'tomahawk', opt: 'spider', opt2: 'escudo', look: { skin: 0xe8c3a2, hair: 0x3d4c66, hairStyle: 1, height: 1.0, build: 0.98, gender: 'm' } },
+      { name: '雨取 千佳', role: '狙撃手', main: 'ibis', sub: 'meteora', opt: 'bagworm', opt2: 'escudo', look: { skin: 0xf6dcc4, hair: 0x8a4e2e, hairStyle: 2, height: 0.94, build: 0.9, gender: 'f' } },
       // 4人目（オリジナル）：盾剣で前線を支える重装手
-      { name: '小鳥遊 蓮', role: '重装手', main: 'hound', sub: 'raygust', opt: 'grasshopper', look: { skin: 0xf3d5b8, hair: 0x4a3c5a, hairStyle: 1, height: 1.0, build: 1.08, gender: 'f' } },
+      { name: '小鳥遊 蓮', role: '重装手', main: 'hound', sub: 'raygust', opt: 'grasshopper', opt2: 'escudo', look: { skin: 0xf3d5b8, hair: 0x4a3c5a, hairStyle: 1, height: 1.0, build: 1.08, gender: 'f' } },
     ],
   },
 };

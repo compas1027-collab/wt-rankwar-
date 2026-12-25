@@ -2,8 +2,9 @@
 import * as THREE from 'three';
 import { UI } from './ui.js';
 import { Game, getSpawnSets } from './game.js';
-import { WEAPONS, PRESETS, WEAPON_ORDER, clonePreset, MAP_SIZES, defaultMapSize } from './config.js';
+import { WEAPONS, OPTIONS, PRESETS, WEAPON_ORDER, clonePreset, MAP_SIZES, defaultMapSize } from './config.js';
 import { audio } from './audio.js';
+const HAS_OPTION = (k) => !!OPTIONS[k];
 
 function boot() {
   const loading = document.getElementById('loading');
@@ -62,6 +63,7 @@ function exposeTestAPI(game, ui) {
     i, name: a.name, team: a.team, isPlayer: a.isPlayer, hp: +a.hp.toFixed(1), trion: +a.trion.toFixed(1), dead: a.dead,
     pos: v(a.pos), weapon: a.weaponKey, slot: a.slot, loadout: { ...a.loadout }, ammo: a.mag[a.weaponKey], reloadT: +a.reloadT.toFixed(2),
     bagworm: a.bagworm, chameleon: !!a.chameleon, shield: a.shieldOn, ads: !!a.ads, crouch: !!a.crouch, lod: a.human ? a.human.lod : -1,
+    optCd: +(a.optCd || 0).toFixed(2), optCd2: +(a.optCd2 || 0).toFixed(2),
     slowT: +Math.max(0, a.slowT).toFixed(2), weightT: +Math.max(0, a.weightT).toFixed(2), stats: { ...a.stats },
     invulnT: +(a.invulnT || 0).toFixed(2), respawnT: +(a.respawnT || 0).toFixed(2), spawnCat: a.spawnCat || null,
   });
@@ -204,6 +206,8 @@ function exposeTestAPI(game, ui) {
         if (code === 'KeyR') I.reloadPressed = true;
         if (code === 'KeyF') I.shield = true;
         if (code === 'KeyQ') I.swapPressed = true;
+        if (code === 'KeyE') I.optPressed = true;
+        if (code === 'KeyG') I.opt2Pressed = true;
       } else if (code === 'KeyF') I.shield = false;
       const k = ui.keys;
       const x = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
@@ -242,8 +246,9 @@ function exposeTestAPI(game, ui) {
     },
     setTime(s) { game.matchTime = s; return s; },
     selectWeapon(key) { game.selectWeapon(key); return game.player.weaponKey; },
-    setOption(key) { const p = game.player; if (p) p.loadout.opt = key; return key; },
-    useOption() { const p = game.player; if (!p) return false; game._updateCamera(0); game._playerControl(0); p.optCd = 0; return game.weapons.useOption(p); },
+    setOption(key) { const p = game.player; if (!p || !OPTIONS[key]) return null; if (p.loadout.opt2 === key) p.loadout.opt2 = ''; p.loadout.opt = key; ui._cache = {}; return key; },
+    setOption2(key) { const p = game.player; if (!p) return null; const k = key || ''; p.loadout.opt2 = HAS_OPTION(k) && k !== p.loadout.opt ? k : ''; ui._cache = {}; return p.loadout.opt2; },
+    useOption(slot = 1) { const p = game.player; if (!p) return false; game._updateCamera(0); game._playerControl(0); if (slot === 2) p.optCd2 = 0; else p.optCd = 0; return game.weapons.useOption(p, slot); },
     lock() { game.toggleLock(); return game.player && game.player.lockTarget ? game.player.lockTarget.name : null; },
     doors() {
       return game.city.doors.map((d, i) => ({ i, x: +d.x.toFixed(2), z: +d.z.toFixed(2), side: d.side, type: d.type, bx: +d.b.cx.toFixed(2), bz: +d.b.cz.toFixed(2), floors: d.b.floors }));

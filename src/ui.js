@@ -1,6 +1,6 @@
 // ===== HUD・操作（キーボード/マウス/タッチ）・画面遷移・設定 =====
 import * as THREE from 'three';
-import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset, STAGES, STAGE_ORDER, COMMANDS, COMMAND_ORDER, LOADOUT_PRESETS, DIFFICULTY, DIFFICULTY_ORDER, TEAM_COLORS, MIN_TEAMS, MAX_TEAMS, MIN_MEMBERS, MAX_MEMBERS, MAP_SIZES, MAP_SIZE_ORDER, defaultMapSize, narrowestValidMapSize } from './config.js';
+import { WEAPONS, WEAPON_ORDER, OPTIONS, OPTION_ORDER, PRESETS, PRESET_ORDER, BODY, clonePreset, STAGES, STAGE_ORDER, COMMANDS, COMMAND_ORDER, LOADOUT_PRESETS, DIFFICULTY, DIFFICULTY_ORDER, TEAM_COLORS, MIN_TEAMS, MAX_TEAMS, MIN_MEMBERS, MAX_MEMBERS, MAP_SIZES, MAP_SIZE_ORDER, defaultMapSize, narrowestValidMapSize, resolveOpt2 } from './config.js';
 import { audio } from './audio.js';
 import { WORLD_HALF, FLOOR_H, ROADS, MIDS } from './city.js';
 import { Commentary } from './commentary.js';
@@ -18,6 +18,7 @@ const LAYOUT_ITEMS = [
   { id: 'bLock', name: 'LOCK' },
   { id: 'bSwap', name: 'MAIN/SUB' },
   { id: 'bOpt', name: 'OPT' },
+  { id: 'bOpt2', name: 'OPT2' },
   { id: 'bCrouch', name: 'CROUCH' },
   { id: 'bReload', name: 'RELOAD' },
   { id: 'bViewTouch', name: 'VIEW' },
@@ -27,6 +28,10 @@ const LAYOUT_ITEMS = [
 const LAYOUT_IDS = new Set(LAYOUT_ITEMS.map(i => i.id));
 const LAYOUT_NAME = Object.fromEntries(LAYOUT_ITEMS.map(i => [i.id, i.name]));
 const LAYOUT_FIXED = ['topbar', 'topBtns', 'minimap'];
+// 後から増えたボタン。保存済み配置に無ければ初期位置に出し、他のボタンと重なる時だけ空いている所へずらす
+const LAYOUT_NEW = ['bOpt2'];
+// ずらす時の避け先（重なり警告には使わないが、配置の邪魔になる位置）
+const LAYOUT_AVOID_FIXED = ['status'];
 const LAYOUT_SCALE_MIN = 0.7, LAYOUT_SCALE_MAX = 1.5;
 const LAYOUT_OP_MIN = 0.3, LAYOUT_OP_MAX = 1;
 const _fxV = new THREE.Vector3(), _fxDir = new THREE.Vector3();
@@ -71,7 +76,7 @@ export class UI {
       attack: false, aim: false, aimToggle: false, shield: false, walk: false, crouch: false,
       // attackLatch: 連打・コマ落ち時でも1発は必ず出るように押下を保持する
       attackLatch: false, aimLatch: false,
-      jumpPressed: false, dashPressed: false, lockPressed: false, swapPressed: false, optPressed: false,
+      jumpPressed: false, dashPressed: false, lockPressed: false, swapPressed: false, optPressed: false, opt2Pressed: false,
       reloadPressed: false, weaponPressed: null, commandPressed: null, viewPressed: false,
     };
     this.keys = new Set();
@@ -233,6 +238,94 @@ export class UI {
       if (e) this._applyLayoutEntry(el, e, sr);
       else this._clearLayoutEntry(el);
     }
+    // 保存済み配置に無いボタン（新しく増えた bOpt2 など）は初期位置に出し、保存したボタンと重なる時は空いている所へずらす
+    this._layoutShiftUnsaved(saved, sr);
+  }
+  _rectsOverlap(a, b) { return Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.5 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 0.5; }
+  _layoutFixedRects(extra = false) {
+    const fixed = [];
+    const list = extra ? [...LAYOUT_FIXED, ...LAYOUT_AVOID_FIXED] : LAYOUT_FIXED;
+    for (const id of list) {
+      const el = $(id); if (!el) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      // status はHUDの中身（タグ等）で高さが少し変わるので、上に余白を足して避ける
+      const pad = extra && LAYOUT_AVOID_FIXED.includes(id) ? 14 : 0;
+      fixed.push({ id, l: r.left - pad, t: r.top - pad, r: r.right + pad, b: r.bottom + pad });
+    }
+    return fixed;
+  }
+  // exceptId 以外の表示中のボタン＋固定要素（topbar/topBtns/minimap）の矩形
+  _layoutOccupiedRects(exceptId) {
+    const out = [];
+    for (const { id } of LAYOUT_ITEMS) {
+      if (id === exceptId) continue;
+      const el = $(id); if (!el) continue;
+      const cs = getComputedStyle(el);
+      let hidden = cs.display === 'none' || cs.visibility === 'hidden';
+      // 条件付きで隠れているボタン（近接武器中の AIM など）は、表示された時の場所も占有として扱う
+      if (hidden && el.classList.contains('hide')) {
+        el.classList.remove('hide');
+        const r2 = el.getBoundingClientRect();
+        el.classList.add('hide');
+        if (r2.width >= 1 && r2.height >= 1) out.push({ id, l: r2.left, t: r2.top, r: r2.right, b: r2.bottom });
+        continue;
+      }
+      if (hidden) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      out.push({ id, l: r.left, t: r.top, r: r.right, b: r.bottom });
+    }
+    for (const f of this._layoutFixedRects(true)) out.push(f);
+    return out;
+  }
+  // 安全領域の中で、occupied のどれとも重ならない中心座標を、理想の中心に近い順に探す
+  _layoutFindFreeSpot(w, h, idealCx, idealCy, sr, occupied) {
+    const hw = Math.min(sr.W / 2, w / 2), hh = Math.min(sr.H / 2, h / 2);
+    const minX = sr.sl + hw, maxX = sr.sl + sr.W - hw, minY = sr.st + hh, maxY = sr.st + sr.H - hh;
+    if (maxX < minX || maxY < minY) return null;
+    const fits = (cx, cy) => {
+      const r = { l: cx - w / 2, t: cy - h / 2, r: cx + w / 2, b: cy + h / 2 };
+      for (const o of occupied) if (this._rectsOverlap(r, o)) return false;
+      return true;
+    };
+    const x0 = Math.min(maxX, Math.max(minX, idealCx)), y0 = Math.min(maxY, Math.max(minY, idealCy));
+    if (fits(x0, y0)) return { cx: x0, cy: y0 };
+    let best = null, bd = 1e9;
+    const step = 8;
+    for (let y = minY; y <= maxY + 0.01; y += step) {
+      for (let x = minX; x <= maxX + 0.01; x += step) {
+        const d = Math.hypot(x - idealCx, y - idealCy);
+        if (d >= bd) continue;
+        if (fits(x, y)) { bd = d; best = { cx: x, cy: y }; }
+      }
+    }
+    return best;
+  }
+  _layoutShiftUnsaved(saved, sr) {
+    for (const id of LAYOUT_NEW) {
+      if (saved && saved[id]) continue;
+      const el = $(id); if (!el) continue;
+      if (getComputedStyle(el).display === 'none') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      const own = { l: r.left, t: r.top, r: r.right, b: r.bottom };
+      const occ = this._layoutOccupiedRects(id);
+      const inside = own.l >= sr.sl - 0.5 && own.t >= sr.st - 0.5 && own.r <= sr.sl + sr.W + 0.5 && own.b <= sr.st + sr.H + 0.5;
+      let hit = !inside;
+      if (!hit) for (const o of occ) if (this._rectsOverlap(own, o)) { hit = true; break; }
+      if (!hit) continue;
+      const spot = this._layoutFindFreeSpot(r.width, r.height, r.left + r.width / 2, r.top + r.height / 2, sr, occ);
+      if (!spot) continue;
+      el.classList.add('lay');
+      el.style.setProperty('--ui-s', '1');
+      el.style.setProperty('--ui-o', '1');
+      el.style.right = 'auto'; el.style.bottom = 'auto';
+      el.style.left = spot.cx.toFixed(2) + 'px';
+      el.style.top = spot.cy.toFixed(2) + 'px';
+    }
   }
   _applyLayoutEntry(el, e, sr) {
     el.classList.add('lay');
@@ -358,6 +451,7 @@ export class UI {
     $('layoutConfirm').classList.remove('show');
     const panel = $('layoutPanel');
     panel.style.left = ''; panel.style.top = ''; panel.style.transform = '';
+    this._syncOpt2Btn();   // 編集中も opt2 がある時だけ bOpt2 を出す
     const saved = (this._layoutSaved && this._layoutSaved[this._layoutBreakpoint()]) || {};
     this._layoutBuildWork(saved);
     this._layoutSelect(null);
@@ -416,6 +510,24 @@ export class UI {
       const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
       out[id] = { x: Math.min(1, Math.max(0, (cx - sr.sl) / sr.W)), y: Math.min(1, Math.max(0, (cy - sr.st) / sr.H)) };
     }
+    // 初期位置のまま他のボタンと重なるボタン（新しく増えた bOpt2）は、空いている所を初期位置にする
+    for (const id of LAYOUT_NEW) {
+      if (!out[id]) continue;
+      const el = $(id);
+      if (getComputedStyle(el).display === 'none') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      const own = { l: r.left, t: r.top, r: r.right, b: r.bottom };
+      const occ = this._layoutOccupiedRects(id);
+      let hit = false;
+      for (const o of occ) if (this._rectsOverlap(own, o)) { hit = true; break; }
+      if (!hit) continue;
+      const spot = this._layoutFindFreeSpot(r.width, r.height, r.left + r.width / 2, r.top + r.height / 2, sr, occ);
+      if (!spot) continue;
+      out[id] = { x: Math.min(1, Math.max(0, (spot.cx - sr.sl) / sr.W)), y: Math.min(1, Math.max(0, (spot.cy - sr.st) / sr.H)) };
+      el.classList.add('lay'); el.style.right = 'auto'; el.style.bottom = 'auto';
+      el.style.left = spot.cx.toFixed(2) + 'px'; el.style.top = spot.cy.toFixed(2) + 'px';
+    }
     return out;
   }
   _layoutBuildWork(saved) {
@@ -428,6 +540,22 @@ export class UI {
     }
     this._layoutWork = work;
     for (const { id } of LAYOUT_ITEMS) { this._layoutPlaceWork(id); this._layoutClampWork(id); }
+    // 保存済み配置に無い新ボタンが、保存した配置のボタンと重なるなら空いている所へずらす（modified=false のまま＝保存しない）
+    for (const id of LAYOUT_NEW) {
+      if (saved && saved[id]) continue;
+      const el = $(id); if (!el) continue;
+      if (getComputedStyle(el).display === 'none') continue;
+      const sr = this._layoutSafeRect();
+      const occ = this._layoutOccupiedRects(id);
+      const r = el.getBoundingClientRect(); if (r.width < 1) continue;
+      const own = { l: r.left, t: r.top, r: r.right, b: r.bottom };
+      let hit = false; for (const o of occ) if (this._rectsOverlap(own, o)) { hit = true; break; }
+      if (!hit) continue;
+      const spot = this._layoutFindFreeSpot(r.width, r.height, r.left + r.width / 2, r.top + r.height / 2, sr, occ);
+      if (!spot) continue;
+      work[id].x = (spot.cx - sr.sl) / sr.W; work[id].y = (spot.cy - sr.st) / sr.H;
+      this._layoutPlaceWork(id); this._layoutClampWork(id);
+    }
   }
   _layoutPlaceWork(id) {
     const el = $(id), st = this._layoutWork && this._layoutWork[id]; if (!el || !st) return;
@@ -495,6 +623,19 @@ export class UI {
     st.x = Math.min(1, Math.max(0, (cx - sr.sl) / sr.W)); st.y = Math.min(1, Math.max(0, (cy - sr.st) / sr.H));
     st.s = 1; st.o = 1; st.modified = false;
     this._layoutPlaceWork(id); this._layoutClampWork(id);
+    // 初期位置に戻した結果ほかのボタンと重なるなら（bOpt2 など）、空いている所へずらす
+    if (getComputedStyle(el).display !== 'none') {
+      const occ = this._layoutOccupiedRects(id);
+      const r = el.getBoundingClientRect();
+      if (r.width >= 1) {
+        const own = { l: r.left, t: r.top, r: r.right, b: r.bottom };
+        let hit = false; for (const o of occ) if (this._rectsOverlap(own, o)) { hit = true; break; }
+        if (hit) {
+          const spot = this._layoutFindFreeSpot(r.width, r.height, r.left + r.width / 2, r.top + r.height / 2, sr, occ);
+          if (spot) { st.x = (spot.cx - sr.sl) / sr.W; st.y = (spot.cy - sr.st) / sr.H; this._layoutPlaceWork(id); this._layoutClampWork(id); }
+        }
+      }
+    }
     this._layoutSyncPanel(); this._layoutCheckOverlap();
   }
   _layoutResetAll() {
@@ -825,6 +966,7 @@ export class UI {
     this._buildTeamList(game);
     this._updateCommandUI(game);
     this.syncViewUI(game.viewMode);
+    this._syncOpt2Btn();
     if ($('stageTag')) $('stageTag').textContent = game.stage ? game.stage.short : '';
   }
 
@@ -879,7 +1021,7 @@ export class UI {
       moveX: 0, moveY: 0, lookDX: 0, lookDY: 0, looking: false, attack: false, aim: false, aimToggle: false, shield: false,
       walk: false, crouch: false, attackLatch: false, aimLatch: false,
       jumpPressed: false, dashPressed: false, lockPressed: false,
-      swapPressed: false, optPressed: false, reloadPressed: false, weaponPressed: null, commandPressed: null, viewPressed: false,
+      swapPressed: false, optPressed: false, opt2Pressed: false, reloadPressed: false, weaponPressed: null, commandPressed: null, viewPressed: false,
     });
     this.keys.clear();
     if (this.game && this.game.player) this.game.player.ads = false;
@@ -906,6 +1048,7 @@ export class UI {
       T.color = TEAM_COLORS[i % TEAM_COLORS.length];
       T.count = Math.max(MIN_MEMBERS, Math.min(MAX_MEMBERS, T.count || 3));
       if (!T.members || !T.members.length) T.members = clonePreset(T.key || 'hakuyo').members;
+      T.members.forEach(m => { m.opt2 = resolveOpt2(m); });   // 2枠目（未設定なら役割の初期値・1枠目と同じなら「なし」）
       if (!T.short) T.short = T.name ? T.name.replace(/隊$/, '') : '';
       // チームごとのCPU難易度（'same'＝全体と同じ、それ以外は DIFFICULTY のキー）
       if (T.diff !== 'same' && !DIFFICULTY[T.diff]) T.diff = 'same';
@@ -1147,7 +1290,43 @@ export class UI {
         };
         mkSel('メイン', WEAPON_ORDER, WEAPONS, 'main');
         mkSel('サブ', WEAPON_ORDER, WEAPONS, 'sub');
-        mkSel('OPT', OPTION_ORDER, OPTIONS, 'opt');
+        // OPT（1枠目）と OPT2（2枠目）。2枠目は「なし」も選べ、もう片方で選んだものは選べない（disabled）
+        m.opt2 = resolveOpt2(m);
+        const buildOptSel = (label, isSecond) => {
+          const wrap = document.createElement('label'); wrap.className = 'msel opt' + (isSecond ? ' opt2' : '');
+          wrap.innerHTML = `<span>${label}</span>`;
+          const s = document.createElement('select');
+          s.dataset.slot = isSecond ? 'opt2' : 'opt';
+          if (isSecond) s.add(new Option('なし', ''));
+          for (const k of OPTION_ORDER) {
+            const op = new Option(OPTIONS[k].name, k);
+            if (isSecond ? (k === m.opt) : (!!m.opt2 && k === m.opt2)) op.disabled = true;
+            s.add(op);
+          }
+          s.value = isSecond ? (m.opt2 || '') : m.opt;
+          s.addEventListener('change', () => {
+            audio.play('ui');
+            if (isSecond) m.opt2 = s.value || '';
+            else {
+              m.opt = s.value;
+              if (m.opt2 === m.opt) m.opt2 = '';   // 1枠目と同じになったら2枠目は「なし」へ
+            }
+            team.custom = true;
+            if (!sel.querySelector('option[value="custom"]')) sel.add(new Option('カスタム', 'custom'));
+            sel.value = 'custom';
+            // もう片方の選択肢を更新（重なるものは disabled、2枠目の値も「なし」へ追従）
+            if (opt1Sel && opt2Sel) {
+              opt2Sel.value = m.opt2 || '';
+              for (const o of opt1Sel.options) o.disabled = !!m.opt2 && o.value === m.opt2;
+              for (const o of opt2Sel.options) o.disabled = o.value !== '' && o.value === m.opt;
+            }
+            desc.textContent = this._memberDesc(m);
+          });
+          wrap.appendChild(s); row.appendChild(wrap);
+          return s;
+        };
+        const opt1Sel = buildOptSel('OPT', false);
+        const opt2Sel = buildOptSel('OPT2', true);
         const desc = document.createElement('div'); desc.className = 'mdesc'; desc.textContent = this._memberDesc(m);
         row.appendChild(desc);
         card.appendChild(row);
@@ -1255,17 +1434,21 @@ export class UI {
     sel.addEventListener('change', () => {
       const p = LOADOUT_PRESETS.find(x => x.key === sel.value);
       if (!p) return;
-      me.main = p.main; me.sub = p.sub; me.opt = p.opt;
+      me.main = p.main; me.sub = p.sub; me.opt = p.opt; me.opt2 = p.opt2 || '';
       this.setup.teams[0].custom = true;
       audio.play('ui');
       this.buildFormation();
     });
     row.appendChild(sel);
     const now = document.createElement('span'); now.className = 'stage-desc';
-    now.textContent = `${WEAPONS[me.main].name} ／ ${WEAPONS[me.sub].name} ／ ${OPTIONS[me.opt].name}`;
+    const meO2 = me.opt2 && OPTIONS[me.opt2] ? OPTIONS[me.opt2].name : 'なし';
+    now.textContent = `${WEAPONS[me.main].name} ／ ${WEAPONS[me.sub].name} ／ ${OPTIONS[me.opt].name} ／ OPT2：${meO2}`;
     row.appendChild(now);
   }
-  _memberDesc(m) { return `${WEAPONS[m.main].desc} / ${OPTIONS[m.opt].desc}`; }
+  _memberDesc(m) {
+    const o2 = m.opt2 && OPTIONS[m.opt2] ? m.opt2 : '';
+    return `${WEAPONS[m.main].desc} / ${OPTIONS[m.opt].desc}` + (o2 ? ` / OPT2: ${OPTIONS[o2].desc}` : '');
+  }
 
   // 自軍全滅後の選択パネル（観戦／結果まで早送り）
   showWipeChoice() {
@@ -1502,6 +1685,7 @@ export class UI {
     press('bLock', 'lockPressed');
     press('bSwap', 'swapPressed');
     press('bOpt', 'optPressed');
+    press('bOpt2', 'opt2Pressed');
     press('bReload', 'reloadPressed');
     press('bDash', 'dashPressed');
     press('bViewTouch', 'viewPressed');
@@ -1574,6 +1758,7 @@ export class UI {
           case 'KeyR': I.reloadPressed = true; break;
           case 'KeyQ': I.swapPressed = true; break;
           case 'KeyE': I.optPressed = true; break;
+          case 'KeyG': I.opt2Pressed = true; break;   // オプション2枠目（空いているGキー）
           case 'Tab': I.lockPressed = true; e.preventDefault(); break;
           case 'KeyZ': I.commandPressed = 'gather'; break;
           case 'KeyX': I.commandPressed = 'attack'; break;
@@ -2107,6 +2292,21 @@ export class UI {
     else if (prop === 'class') el.className = val; else if (prop === 'opacity') el.style.opacity = val;
   }
 
+  // OPT2（2枠目）を出してよいか：試合中はプレイヤーの編成、試合前は編成画面の自分の枠（1人目）
+  _opt2Visible() {
+    const p = this.game && this.game.player;
+    if (p && !p.dead) return !!p.loadout.opt2;
+    const me = this.setup && this.setup.teams && this.setup.teams[0] && this.setup.teams[0].members && this.setup.teams[0].members[0];
+    return !!(me && me.opt2);
+  }
+  _syncOpt2Btn() {
+    const show = this._opt2Visible();
+    const b = $('bOpt2'); if (b) b.classList.toggle('hide', !show);
+    const w = $('wOpt2'); if (w) w.classList.toggle('hide', !show);
+    document.body.classList.toggle('has-opt2', show);   // 2枠目がある時だけ、狭い画面でもOPT/OPT2表示を出す
+    if (this._cache) { delete this._cache['bOpt2class']; delete this._cache['wOpt2class']; }
+  }
+
   updateHUD(game, dt) {
     const p = game.player;
     const hud = $('hud');
@@ -2148,17 +2348,30 @@ export class UI {
       this._set('trionText', 'text', String(Math.floor(p.trion)));
       this._set('shieldBar', 'width', Math.max(0, p.shieldHP / BODY.shieldHP * 100).toFixed(1) + '%');
       const wm = WEAPONS[p.loadout.main], ws = WEAPONS[p.loadout.sub], op = OPTIONS[p.loadout.opt];
+      const op2 = p.loadout.opt2 && OPTIONS[p.loadout.opt2] ? OPTIONS[p.loadout.opt2] : null;
       this._set('wMain', 'html', `<small>MAIN</small>${wm.name}`); this._set('wSub', 'html', `<small>SUB</small>${ws.name}`);
       this._set('wMain', 'class', 'wslot' + (p.slot === 'main' ? ' active' : ''));
       this._set('wSub', 'class', 'wslot' + (p.slot === 'sub' ? ' active' : ''));
-      const optState = op.key === 'bagworm' ? (p.bagworm ? ' ON' : '') : op.key === 'chameleon' ? (p.chameleon ? ' ON' : '') : p.optCd > 0 ? ` ${p.optCd.toFixed(1)}` : '';
-      const optActive = p.bagworm || p.chameleon;
+      const optOn = (o) => !!o && ((o.key === 'bagworm' && p.bagworm) || (o.key === 'chameleon' && p.chameleon));
+      const optCdShown = (o, cd) => !!o && cd > 0 && o.key !== 'bagworm' && o.key !== 'chameleon';
+      const optStateOf = (o, cd) => o.key === 'bagworm' ? (p.bagworm ? ' ON' : '') : o.key === 'chameleon' ? (p.chameleon ? ' ON' : '') : cd > 0 ? ` ${cd.toFixed(1)}` : '';
+      const optState = optStateOf(op, p.optCd);
+      const optActive = optOn(op);
       this._set('wOpt', 'html', `<small>OPT</small>${op.name}${optState}`);
-      this._set('wOpt', 'class', 'wslot opt' + (optActive ? ' active' : '') + (p.optCd > 0 && op.key !== 'bagworm' && op.key !== 'chameleon' ? ' cd' : ''));
+      this._set('wOpt', 'class', 'wslot opt' + (optActive ? ' active' : '') + (optCdShown(op, p.optCd) ? ' cd' : ''));
       this._set('bSwapLabel', 'text', p.slot === 'main' ? ws.short : wm.short);
       this._set('bOptLabel', 'text', op.short);
       this._set('bAttackLabel', 'text', p.weapon.kind === 'melee' ? (p.weapon.wave ? '旋空斬' : '斬撃') : p.weapon.kind === 'sniper' ? '狙撃' : '射撃');
-      this._set('bOpt', 'class', 'btn' + (p.optCd > 0 && op.key !== 'bagworm' && op.key !== 'chameleon' ? ' cd' : '') + (optActive ? ' on' : ''));
+      this._set('bOpt', 'class', 'btn' + (optCdShown(op, p.optCd) ? ' cd' : '') + (optActive ? ' on' : ''));
+      // 2枠目（OPT2）：opt2 が「なし」の時は出さない
+      const hasOpt2 = !!op2;
+      if (hasOpt2) {
+        this._set('wOpt2', 'html', `<small>OPT2</small>${op2.name}${optStateOf(op2, p.optCd2)}`);
+        this._set('bOpt2Label', 'text', op2.short);
+      }
+      this._set('wOpt2', 'class', 'wslot opt' + (hasOpt2 ? '' : ' hide') + (hasOpt2 && optOn(op2) ? ' active' : '') + (hasOpt2 && optCdShown(op2, p.optCd2) ? ' cd' : ''));
+      this._set('bOpt2', 'class', 'btn' + (hasOpt2 ? '' : ' hide') + (hasOpt2 && optCdShown(op2, p.optCd2) ? ' cd' : '') + (hasOpt2 && optOn(op2) ? ' on' : ''));
+      if (document.body.classList.contains('has-opt2') !== hasOpt2) document.body.classList.toggle('has-opt2', hasOpt2);
       this._set('bLock', 'class', 'btn' + (p.lockTarget ? ' on' : ''));
       this._set('bCrouch', 'class', 'btn' + (p.crouch ? ' on' : ''));
       // エイムボタン：近接武器では隠す。タップでON/OFF

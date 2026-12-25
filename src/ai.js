@@ -32,6 +32,18 @@ export class AIController {
     this.skill = this.prof.skill;
   }
 
+  // ---- オプション2枠（slot 1＝loadout.opt／optCd、slot 2＝loadout.opt2／optCd2）----
+  optKeyAt(slot) { return slot === 2 ? (this.a.loadout.opt2 || '') : (this.a.loadout.opt || ''); }
+  optCdAt(slot) { return slot === 2 ? (this.a.optCd2 || 0) : (this.a.optCd || 0); }
+  // 2枠のどちらかに持っていれば true（狙撃位置の距離・屋上ジャンプ・隠密・テレポーターの判定用）
+  hasOption(key) { return this.a.loadout.opt === key || this.a.loadout.opt2 === key; }
+  // 撃つ分のトリオンを残す（今持っている武器の消費×2.5、最低8。同じステップのダッシュ分も足す）
+  optReserve() { const w = this.a.weapon; return Math.max(8, (w && w.cost || 0) * 2.5) + (BODY.dashCost || 0); }
+  // その枠のオプションを使えるか（待ち時間なし＋コストと撃つ分のトリオンが残る）
+  optReady(slot, cost) { return this.optCdAt(slot) <= 0 && this.a.trion > (cost || 0) + this.optReserve() + 0.5; }
+  // 選んだ枠だけ入力フラグを立てる（同じ瞬間に両方は使わない）
+  fireOpt(inp, slot) { if (slot === 2) inp.opt2 = true; else inp.opt = true; }
+
   // 味方への指示（集合／突撃／援護）
   setCommand(key) {
     this.command = key;
@@ -131,7 +143,7 @@ export class AIController {
     const a = this.a, g = this.game;
     const inp = a.input;
     const P = this.prof;
-    inp.attack = false; inp.shield = false; inp.jump = false; inp.dash = false; inp.opt = false; inp.mx = 0; inp.mz = 0; inp.speed = 0;
+    inp.attack = false; inp.shield = false; inp.jump = false; inp.dash = false; inp.opt = false; inp.opt2 = false; inp.mx = 0; inp.mz = 0; inp.speed = 0;
     if (a.dead || g.phase !== 'playing') return;
     this.thinkT -= dt;
     if (this.thinkT <= 0) { this.thinkT = (0.2 + Math.random() * 0.1) * P.thinkMul; this.perceive(); }
@@ -263,19 +275,22 @@ export class AIController {
           const moveMul = P.moveMul === undefined ? 1 : P.moveMul;
           inp.mx = mx / l; inp.mz = mz / l; inp.speed = BODY.run * (w.kind === 'sniper' ? 0.5 : 0.9) * moveMul;
         }
-        // オプション（消費トリオンが重いものは、撃つ分を残してから使う）
+        // オプション（2枠のうち、今の状況に合う方を使う。同じ瞬間に両方は使わない。撃つ分のトリオンは残す）
         this.optT -= dt;
         if (this.optT <= 0) {
           this.optT = (1.5 + Math.random() * 3) / Math.max(0.35, P.optMul);
-          const o = a.loadout.opt;
-          const optCost = (OPTIONS[o] && OPTIONS[o].cost) || 0;
-          const optOK = a.trion > optCost + 8;
-          if (optOK && o === 'grasshopper' && ((w.kind === 'melee' && this.targetVisible && dist > 5 && dist < 16) || t.pos.y - a.pos.y > 3)) inp.opt = true;
-          if (optOK && o === 'spider' && dist < 14) inp.opt = true;
-          if (optOK && o === 'lead' && dist < 40 && this.targetVisible) inp.opt = true;
-          // エスクードは自分の射線も塞ぐため、リロード中で低HPの緊急時だけに使う
-          if (optOK && o === 'escudo' && a.reloadT > 0 && a.hp < BODY.hp * 0.4 && recentlyHit && Math.random() < 0.5) inp.opt = true;
-          if (optOK && o === 'teleporter' && w.kind === 'melee' && this.targetVisible && dist > 7 && dist < 19 && Math.random() < 0.65) inp.opt = true;
+          for (const s of [1, 2]) {
+            const o = this.optKeyAt(s), opt = OPTIONS[o];
+            if (!opt || !this.optReady(s, opt.cost || 0)) continue;
+            let want = false;
+            if (o === 'grasshopper' && ((w.kind === 'melee' && this.targetVisible && dist > 5 && dist < 16) || t.pos.y - a.pos.y > 3)) want = true;
+            if (o === 'spider' && dist < 14) want = true;
+            if (o === 'lead' && dist < 40 && this.targetVisible) want = true;
+            // エスクードは自分の射線も塞ぐため、リロード中で低HPの緊急時だけに使う
+            if (o === 'escudo' && a.reloadT > 0 && a.hp < BODY.hp * 0.4 && recentlyHit && Math.random() < 0.5) want = true;
+            if (o === 'teleporter' && w.kind === 'melee' && this.targetVisible && dist > 7 && dist < 19 && Math.random() < 0.65) want = true;
+            if (want) { this.fireOpt(inp, s); break; }
+          }
         }
       } else {
         const enemyClose = this.targetVisible ? dist < 30 : dist < 12;
@@ -383,10 +398,18 @@ export class AIController {
     {
       const endg = g.matchTime <= (g.radarEndTime || 90);
       const searching = endg && (this.mode === 'roam' || g.matchTime <= 25);
-      if (!engage && a.optCd <= 0 && a.trion > ((OPTIONS[a.loadout.opt] && OPTIONS[a.loadout.opt].cost) || 0) + 8) {
-        if (a.loadout.opt === 'bagworm' && a.bagworm && searching) inp.opt = true;
-        if (a.loadout.opt === 'bagworm' && !a.bagworm && !searching && Math.random() < dt * 0.8 * P.bagMul) inp.opt = true;
-        if (a.loadout.opt === 'chameleon' && !a.chameleon && Math.random() < dt * 1.1 * P.optMul) inp.opt = true;
+      if (!engage) {
+        for (const s of [1, 2]) {
+          const o = this.optKeyAt(s), opt = OPTIONS[o];
+          if (!opt || this.optCdAt(s) > 0) continue;
+          // バッグワームの解除はトリオンを消費しないので、待ち時間だけ見る
+          if (o === 'bagworm' && a.bagworm && searching) { this.fireOpt(inp, s); break; }
+          if (!this.optReady(s, opt.cost || 0)) continue;
+          let want = false;
+          if (o === 'bagworm' && !a.bagworm && !searching && Math.random() < dt * 0.8 * P.bagMul) want = true;
+          if (o === 'chameleon' && !a.chameleon && Math.random() < dt * 1.1 * P.optMul) want = true;
+          if (want) { this.fireOpt(inp, s); break; }
+        }
       }
     }
 
@@ -421,8 +444,13 @@ export class AIController {
     if (!engage && t && g.matchTime <= (g.radarEndTime || 90) && a.dashCd <= 0 && a.trion > 12 && (inp.mx || inp.mz) && Math.random() < dt * 1.2) inp.dash = true;
     // 向き
     if (!engage && (inp.mx || inp.mz)) { a.aimYaw = Math.atan2(-inp.mx, -inp.mz); a.aimPitch *= 0.9; a.aimPoint.set(a.pos.x - Math.sin(a.aimYaw) * 20, a.pos.y + 1.4, a.pos.z - Math.cos(a.aimYaw) * 20); }
-    // テレポーター：非交戦中は移動方向へワープして距離を詰める
-    if (!engage && a.loadout.opt === 'teleporter' && a.optCd <= 0 && a.trion > 15 && (inp.mx || inp.mz) && Math.random() < dt * 0.35 * P.optMul) inp.opt = true;
+    // テレポーター：非交戦中は移動方向へワープして距離を詰める（2枠のどちらかに持っていれば働く）
+    if (!engage && !inp.opt && !inp.opt2 && (inp.mx || inp.mz)) {
+      for (const s of [1, 2]) {
+        if (this.optKeyAt(s) !== 'teleporter' || !this.optReady(s, OPTIONS.teleporter.cost || 0)) continue;
+        if (Math.random() < dt * 0.35 * P.optMul) { this.fireOpt(inp, s); break; }
+      }
+    }
     if (this.detourT > 0) {
       this.detourT -= dt;
       const l = Math.hypot(inp.mx, inp.mz);
@@ -469,7 +497,7 @@ export class AIController {
       if (n.kind !== 'roofEdge' && n.kind !== 'window' && n.kind !== 'roof') continue;
       if (n.y < 3.8) continue; // 2F以上の高所だけ
       const d = Math.hypot(n.x - targetPos.x, n.z - targetPos.z);
-      const maxD = this.a.loadout.opt === 'bagworm' || this.isSniper ? 110 : 85;
+      const maxD = this.hasOption('bagworm') || this.isSniper ? 110 : 85;
       if (d < 22 || d > maxD) continue;
       const self = Math.hypot(n.x - this.a.pos.x, n.z - this.a.pos.z);
       // centerBias: 中央から約50mの高所に寄せる（終盤に両軍の狙撃手が顔を合わせやすくする）
@@ -531,8 +559,13 @@ export class AIController {
         this._underT = (this._underT || 0) + dt;
         if (this._underT > 0.4) { this.pi++; this._underT = 0; this.repathT = Math.max(this.repathT, 1.5); }
       } else this._underT = 0;
-      // 高低差が大きい（屋上など）ならグラスホッパー
-      if (a.loadout.opt === 'grasshopper' && ty - a.pos.y > 3 && dh < 6 && a.optCd <= 0 && Math.random() < 0.02) inp.opt = true;
+      // 高低差が大きい（屋上など）ならグラスホッパー（2枠のどちらかに持っていれば働く）
+      if (ty - a.pos.y > 3 && dh < 6 && !inp.opt && !inp.opt2 && Math.random() < 0.02) {
+        for (const s of [1, 2]) {
+          if (this.optKeyAt(s) !== 'grasshopper' || !this.optReady(s, OPTIONS.grasshopper.cost || 0)) continue;
+          this.fireOpt(inp, s); break;
+        }
+      }
     } else { tx = dest.x; ty = dest.y; tz = dest.z; }
     const dx = tx - a.pos.x, dz = tz - a.pos.z, l = Math.hypot(dx, dz);
     if (l > 0.4) { inp.mx = dx / l; inp.mz = dz / l; inp.speed = BODY.run * (this.prof.moveMul === undefined ? 1 : this.prof.moveMul); }

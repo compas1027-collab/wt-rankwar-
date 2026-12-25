@@ -1,6 +1,6 @@
 // ===== 人型キャラクター（Human骨格・アニメーション・状態） =====
 import * as THREE from 'three';
-import { BODY, WEAPONS } from './config.js';
+import { BODY, WEAPONS, resolveOpt2 } from './config.js';
 import { Human } from './human.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -186,7 +186,8 @@ export class Actor {
     this.role = opts.role || '';
     this.team = opts.team;
     this.teamInfo = opts.teamInfo;
-    this.loadout = { main: opts.main, sub: opts.sub, opt: opts.opt };
+    // オプションは2枠（opt＝1枠目、opt2＝2枠目）。opt2 は「なし」('') も可。1枠目と同じものは選ばない
+    this.loadout = { main: opts.main, sub: opts.sub, opt: opts.opt, opt2: resolveOpt2({ main: opts.main, opt: opts.opt, opt2: opts.opt2, role: opts.role }) };
     this.isPlayer = !!opts.isPlayer;
     this.look = opts.look || null;
     this.pos = new THREE.Vector3();
@@ -196,7 +197,7 @@ export class Actor {
     this.yaw = 0; this.aimYaw = 0; this.aimPitch = 0;
     this.aimPoint = new THREE.Vector3();
     this.reset();
-    this.input = { mx: 0, mz: 0, speed: 0, jump: false, dash: false, attack: false, shield: false, opt: false, swap: false };
+    this.input = { mx: 0, mz: 0, speed: 0, jump: false, dash: false, attack: false, shield: false, opt: false, opt2: false, swap: false };
     this._buildModel();
   }
 
@@ -206,7 +207,7 @@ export class Actor {
     this.cooldown = 0; this.meleeCd = 0; this.combo = 0; this.lastMeleeT = -9;
     this.dashT = 0; this.dashCd = 0; this.dashDir = new THREE.Vector3();
     this.lungeT = 0; this.lungeDir = new THREE.Vector3();
-    this.optCd = 0; this.bagworm = false;
+    this.optCd = 0; this.optCd2 = 0; this.bagworm = false;   // 待ち時間は枠ごと（optCd＝1枠目、optCd2＝2枠目）
     this.slowT = 0; this.weightT = 0; this.ghT = 0;
     this.shieldOn = false; this.shieldOffT = 9;
     this.shieldFlashT = 0;       // レイガストの盾で受け止めた瞬間の光（秒）
