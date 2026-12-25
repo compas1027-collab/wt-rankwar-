@@ -126,6 +126,35 @@
 
 <div id="toast"></div>
 
+<!-- ===== ボタン配置編集 ===== -->
+<div id="layoutDim"></div>
+<div id="layoutEdit" aria-hidden="true">
+  <div id="layoutPanel">
+    <div id="layoutPanelHead"><b>≡ ボタン配置</b><span id="layoutSelName">ボタンを選択</span></div>
+    <div class="lp-hint">ボタンをドラッグで移動 ／ 選んだボタンの大きさ・濃さを変更</div>
+    <label class="lp-row">大きさ <input id="layoutSize" type="range" min="70" max="150" step="1" value="100"><span id="layoutSizeVal">100%</span></label>
+    <label class="lp-row">濃さ <input id="layoutOpacity" type="range" min="30" max="100" step="1" value="100"><span id="layoutOpacityVal">100%</span></label>
+    <div class="lp-btns">
+      <button id="layoutResetOne" class="lbtn">選んだボタンだけ戻す</button>
+      <button id="layoutResetAll" class="lbtn">全部初期に戻す</button>
+      <button id="layoutCancel" class="lbtn">やめる</button>
+      <button id="layoutSave" class="lbtn primary">保存</button>
+    </div>
+    <div id="layoutWarn"></div>
+  </div>
+  <div id="layoutConfirm">
+    <div class="lc-box">
+      <b>全部を初期配置に戻しますか？</b>
+      <small>この端末のボタン配置の変更がすべて元に戻ります（「保存」を押すまで保存されません）。</small>
+      <div class="lc-btns">
+        <button id="layoutConfirmNo" class="lbtn">いいえ</button>
+        <button id="layoutConfirmYes" class="lbtn danger">はい、戻す</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="safeProbe"></div>
+
 <!-- ===== タイトル ===== -->
 <div id="title" class="screen">
   <div class="title-wrap">
@@ -208,6 +237,9 @@
     </div>
 
     <div class="tabpane on" data-pane="ctl">
+      <div class="menu-btns row layout-open-row">
+        <button id="btnOpenLayout" class="mbtn">ボタン配置を変更</button>
+      </div>
       <table class="keys">
         <tr><th>W A S D</th><td>移動（前後左右）</td></tr>
         <tr><th>マウス</th><td>視点（クリックでロック／Escで解除）</td></tr>

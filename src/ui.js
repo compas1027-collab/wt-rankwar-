@@ -8,6 +8,27 @@ import { Commentary } from './commentary.js';
 const $ = (id) => document.getElementById(id);
 const SETTINGS_KEY = 'wt3on3_settings_v2';
 const GUIDE_KEY = 'wt3on3_guide_seen_v1';
+const LAYOUT_KEY = 'wt3on3_layout_v1';
+// 位置・大きさ・濃さを変えられるタッチ操作ボタン（cmdPad は集合・突撃・援護の3つで1組）
+const LAYOUT_ITEMS = [
+  { id: 'bAttack', name: '射撃' },
+  { id: 'bAim', name: 'AIM' },
+  { id: 'bShield', name: 'シールド' },
+  { id: 'bJump', name: 'ジャンプ' },
+  { id: 'bLock', name: 'LOCK' },
+  { id: 'bSwap', name: 'MAIN/SUB' },
+  { id: 'bOpt', name: 'OPT' },
+  { id: 'bCrouch', name: 'CROUCH' },
+  { id: 'bReload', name: 'RELOAD' },
+  { id: 'bViewTouch', name: 'VIEW' },
+  { id: 'bDash', name: 'ダッシュ' },
+  { id: 'cmdPad', name: '指示（集合・突撃・援護）' },
+];
+const LAYOUT_IDS = new Set(LAYOUT_ITEMS.map(i => i.id));
+const LAYOUT_NAME = Object.fromEntries(LAYOUT_ITEMS.map(i => [i.id, i.name]));
+const LAYOUT_FIXED = ['topbar', 'topBtns', 'minimap'];
+const LAYOUT_SCALE_MIN = 0.7, LAYOUT_SCALE_MAX = 1.5;
+const LAYOUT_OP_MIN = 0.3, LAYOUT_OP_MAX = 1;
 const _fxV = new THREE.Vector3(), _fxDir = new THREE.Vector3();
 // ダメージ数字の色優先度（合算時に強い表示を残す）
 const DN_RANK = { normal: 0, blocked: 1, head: 2, kill: 3 };
@@ -60,6 +81,15 @@ export class UI {
     this.setup = null;
     this.pausedByUser = false;
     this.commentary = new Commentary();
+    // ボタン配置編集（localStorage の wt3on3_layout_v1・スマホ/タブレット別）
+    this.layoutEditing = false;
+    this._layoutSaved = null;
+    this._layoutWork = {};
+    this._layoutSel = null;
+    this._layoutDrag = null;
+    this._layoutPanelDrag = null;
+    this._layoutHasOverlap = false;
+    this._layoutWasDead = false;
     if (migrated) this.saveSettings();
   }
 
@@ -85,6 +115,7 @@ export class UI {
     audio.setMuted(this.settings.muted);
     audio.setVolume(this.settings.volume);
     this._applyTouchScale();
+    this._initLayout();
     this._syncMute();
     this._syncFullscreenBtn();
     this.syncViewUI();
@@ -138,11 +169,386 @@ export class UI {
     document.documentElement.style.setProperty('--btn-scale', String(s));
   }
 
+  // ---------- ボタン配置の変更 ----------
+  _layoutBreakpoint() {
+    // スマホ用とタブレット用（画面の短い辺が600px以上）で別々に保存
+    return Math.min(window.innerWidth, window.innerHeight) >= 600 ? 'tablet' : 'phone';
+  }
+  _layoutSafeRect() {
+    let sl = 0, sr = 0, st = 0, sb = 0;
+    const p = $('safeProbe');
+    if (p) {
+      const cs = getComputedStyle(p);
+      sl = parseFloat(cs.paddingLeft) || 0; sr = parseFloat(cs.paddingRight) || 0;
+      st = parseFloat(cs.paddingTop) || 0; sb = parseFloat(cs.paddingBottom) || 0;
+    }
+    const W = Math.max(1, window.innerWidth - sl - sr), H = Math.max(1, window.innerHeight - st - sb);
+    return { sl, sr, st, sb, W, H };
+  }
+  _readLayoutStore() {
+    let obj = null;
+    try { obj = JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null'); } catch { obj = null; }
+    const out = { phone: {}, tablet: {} };
+    if (!obj || typeof obj !== 'object') return out;
+    for (const bp of ['phone', 'tablet']) {
+      const src = obj[bp];
+      if (!src || typeof src !== 'object') continue;
+      for (const id of Object.keys(src)) {
+        if (!LAYOUT_IDS.has(id)) continue;            // 知らないボタン名は無視
+        const e = this._sanitizeLayoutEntry(src[id]);
+        if (e) out[bp][id] = e;                        // 壊れた値はそのボタンだけ初期配置
+      }
+    }
+    return out;
+  }
+  _sanitizeLayoutEntry(e) {
+    if (!e || typeof e !== 'object') return null;
+    const { x, y } = e;
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+    const s = e.s;
+    const o = e.o;
+    if (typeof s !== 'number' || !Number.isFinite(s) || s < LAYOUT_SCALE_MIN || s > LAYOUT_SCALE_MAX) return null;
+    if (typeof o !== 'number' || !Number.isFinite(o) || o < LAYOUT_OP_MIN || o > LAYOUT_OP_MAX) return null;
+    return { x, y, s, o };
+  }
+  _initLayout() {
+    this._layoutSaved = this._readLayoutStore();
+    this._bindLayoutEdit();
+    this._applyLayout();
+  }
+  _applyLayout() {
+    if (this.layoutEditing) return;
+    const saved = (this._layoutSaved && this._layoutSaved[this._layoutBreakpoint()]) || {};
+    const sr = this._layoutSafeRect();
+    for (const { id } of LAYOUT_ITEMS) {
+      const el = $(id); if (!el) continue;
+      const e = saved[id];
+      if (e) this._applyLayoutEntry(el, e, sr);
+      else this._clearLayoutEntry(el);
+    }
+  }
+  _applyLayoutEntry(el, e, sr) {
+    el.classList.add('lay');
+    el.style.setProperty('--ui-s', String(e.s));
+    el.style.setProperty('--ui-o', String(e.o));
+    el.style.right = 'auto'; el.style.bottom = 'auto';
+    el.style.left = '0px'; el.style.top = '0px';
+    // スケール後の実寸からはみ出さない範囲で中心をクランプ
+    const r = el.getBoundingClientRect();
+    const hw = Math.min(sr.W / 2, r.width / 2), hh = Math.min(sr.H / 2, r.height / 2);
+    let cx = sr.sl + e.x * sr.W, cy = sr.st + e.y * sr.H;
+    cx = Math.min(sr.sl + sr.W - hw, Math.max(sr.sl + hw, cx));
+    cy = Math.min(sr.st + sr.H - hh, Math.max(sr.st + hh, cy));
+    el.style.left = cx.toFixed(2) + 'px';
+    el.style.top = cy.toFixed(2) + 'px';
+  }
+  _clearLayoutEntry(el) {
+    el.classList.remove('lay', 'sel', 'ov');
+    el.style.removeProperty('--ui-s');
+    el.style.removeProperty('--ui-o');
+    el.style.left = ''; el.style.top = ''; el.style.right = ''; el.style.bottom = '';
+  }
+  _bindLayoutEdit() {
+    const click = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', (e) => { e.preventDefault(); audio.play('ui'); fn(); }); };
+    click('btnOpenLayout', () => this.openLayoutEdit());
+    click('layoutSave', () => this.saveLayoutEdit());
+    click('layoutCancel', () => this.cancelLayoutEdit());
+    click('layoutResetOne', () => this._layoutResetOne());
+    click('layoutResetAll', () => { if (this.layoutEditing) $('layoutConfirm').classList.add('show'); });
+    click('layoutConfirmNo', () => $('layoutConfirm').classList.remove('show'));
+    click('layoutConfirmYes', () => { $('layoutConfirm').classList.remove('show'); this._layoutResetAll(); });
+
+    for (const { id } of LAYOUT_ITEMS) { const el = $(id); if (el) el.dataset.layItem = id; }
+
+    const size = $('layoutSize'), op = $('layoutOpacity');
+    if (size) size.addEventListener('input', () => {
+      if (!this.layoutEditing || !this._layoutSel) return;
+      const st = this._layoutWork[this._layoutSel]; if (!st) return;
+      st.s = Math.min(LAYOUT_SCALE_MAX, Math.max(LAYOUT_SCALE_MIN, (+size.value) / 100));
+      st.modified = true;
+      const el = $(this._layoutSel); if (el) el.style.setProperty('--ui-s', String(st.s));
+      $('layoutSizeVal').textContent = Math.round(st.s * 100) + '%';
+      this._layoutClampWork(this._layoutSel);
+      this._layoutCheckOverlap();
+    });
+    if (op) op.addEventListener('input', () => {
+      if (!this.layoutEditing || !this._layoutSel) return;
+      const st = this._layoutWork[this._layoutSel]; if (!st) return;
+      st.o = Math.min(LAYOUT_OP_MAX, Math.max(LAYOUT_OP_MIN, (+op.value) / 100));
+      st.modified = true;
+      const el = $(this._layoutSel); if (el) el.style.setProperty('--ui-o', String(st.o));
+      $('layoutOpacityVal').textContent = Math.round(st.o * 100) + '%';
+    });
+
+    // 操作パネルはドラッグで動かせる（入力欄・ボタン以外の部分をつかむ）
+    const panel = $('layoutPanel');
+    if (panel) {
+      panel.addEventListener('pointerdown', (e) => {
+        if (!this.layoutEditing) return;
+        if (e.target.closest && e.target.closest('input, button')) return;
+        e.preventDefault(); e.stopPropagation();
+        const r = panel.getBoundingClientRect();
+        this._layoutPanelDrag = { pid: e.pointerId, ox: e.clientX - r.left, oy: e.clientY - r.top };
+        panel.style.transform = 'none';
+        panel.style.left = r.left + 'px'; panel.style.top = r.top + 'px';
+        try { panel.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        audio.unlock();
+      });
+    }
+
+    // 編集中はゲーム側の入力に一切届かないよう、document の capture で受け止める
+    document.addEventListener('pointerdown', (e) => {
+      if (!this.layoutEditing) return;
+      if (e.target.closest && e.target.closest('#layoutEdit')) return;   // パネル・確認はそのまま
+      e.preventDefault(); e.stopPropagation();
+      const itemEl = e.target.closest && e.target.closest('[data-lay-item]');
+      if (!itemEl) return;
+      const id = itemEl.dataset.layItem;
+      this._layoutSelect(id);
+      const r = itemEl.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      this._layoutDrag = { id, pid: e.pointerId, ox: e.clientX - cx, oy: e.clientY - cy };
+      try { itemEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      audio.unlock();
+    }, true);
+
+    const onMove = (e) => {
+      if (!this.layoutEditing) return;
+      if (this._layoutPanelDrag && e.pointerId === this._layoutPanelDrag.pid) {
+        if (e.cancelable) e.preventDefault();
+        const pd = this._layoutPanelDrag, p = $('layoutPanel'); if (!p) return;
+        const r = p.getBoundingClientRect();
+        const x = Math.min(Math.max(4, e.clientX - pd.ox), Math.max(4, window.innerWidth - r.width - 4));
+        const y = Math.min(Math.max(4, e.clientY - pd.oy), Math.max(4, window.innerHeight - r.height - 4));
+        p.style.left = x.toFixed(1) + 'px'; p.style.top = y.toFixed(1) + 'px';
+        return;
+      }
+      if (this._layoutDrag && e.pointerId === this._layoutDrag.pid) {
+        if (e.cancelable) e.preventDefault();
+        this._layoutDragMove(e);
+      }
+    };
+    const onEnd = (e) => {
+      if (!this.layoutEditing) return;
+      if (this._layoutDrag && e.pointerId === this._layoutDrag.pid) this._layoutDrag = null;
+      if (this._layoutPanelDrag && e.pointerId === this._layoutPanelDrag.pid) this._layoutPanelDrag = null;
+    };
+    window.addEventListener('pointermove', onMove, { capture: true, passive: false });
+    window.addEventListener('pointerup', onEnd, true);
+    window.addEventListener('pointercancel', onEnd, true);
+  }
+  openLayoutEdit() {
+    if (this.layoutEditing) return;
+    if (this._resetTouch) this._resetTouch();
+    this.resetInput();
+    this.layoutEditing = true;
+    this._layoutSel = null; this._layoutDrag = null; this._layoutPanelDrag = null;
+    const hud = $('hud');
+    this._layoutWasDead = hud.classList.contains('dead');
+    hud.classList.remove('dead');
+    document.body.classList.add('layout-editing');
+    const le = $('layoutEdit'); if (le) le.setAttribute('aria-hidden', 'false');
+    $('layoutConfirm').classList.remove('show');
+    const panel = $('layoutPanel');
+    panel.style.left = ''; panel.style.top = ''; panel.style.transform = '';
+    const saved = (this._layoutSaved && this._layoutSaved[this._layoutBreakpoint()]) || {};
+    this._layoutBuildWork(saved);
+    this._layoutSelect(null);
+    this._layoutCheckOverlap();
+  }
+  _exitLayoutEdit() {
+    if (!this.layoutEditing) return;
+    this.layoutEditing = false;
+    this._layoutDrag = null; this._layoutPanelDrag = null; this._layoutSel = null;
+    $('layoutConfirm').classList.remove('show');
+    document.body.classList.remove('layout-editing');
+    const le = $('layoutEdit'); if (le) le.setAttribute('aria-hidden', 'true');
+    const panel = $('layoutPanel'); panel.style.left = ''; panel.style.top = ''; panel.style.transform = '';
+    const hud = $('hud');
+    if (this._layoutWasDead) hud.classList.add('dead');
+    this._layoutWasDead = false;
+    for (const { id } of LAYOUT_ITEMS) { const el = $(id); if (el) el.classList.remove('sel', 'ov'); }
+    $('layoutWarn').classList.remove('show'); $('layoutWarn').textContent = '';
+    this._layoutHasOverlap = false;
+    if (this._resetTouch) this._resetTouch();
+    this.resetInput();
+    if (this._resetTouch) this._resetTouch();
+  }
+  saveLayoutEdit() {
+    if (!this.layoutEditing) return;
+    const bp = this._layoutBreakpoint();
+    const out = { phone: {}, tablet: {} };
+    if (this._layoutSaved) for (const b of ['phone', 'tablet']) if (this._layoutSaved[b]) out[b] = { ...this._layoutSaved[b] };
+    const cur = {};
+    for (const { id } of LAYOUT_ITEMS) {
+      const st = this._layoutWork[id]; if (!st || !st.modified) continue;
+      cur[id] = { x: +st.x.toFixed(4), y: +st.y.toFixed(4), s: +st.s.toFixed(2), o: +st.o.toFixed(2) };
+    }
+    out[bp] = cur;
+    this._layoutSaved = out;
+    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify({ v: 1, phone: out.phone, tablet: out.tablet })); } catch { /* ignore */ }
+    const hadOverlap = this._layoutHasOverlap;
+    this._exitLayoutEdit();
+    this._applyLayout();
+    if (hadOverlap) this.toast('重なっているボタンがあります（このまま保存しました）', 3.2);
+    else this.toast('ボタン配置を保存しました', 2.2);
+  }
+  cancelLayoutEdit() {
+    if (!this.layoutEditing) return;
+    this._exitLayoutEdit();
+    this._applyLayout();
+  }
+  _layoutReadDefaults() {
+    for (const { id } of LAYOUT_ITEMS) { const el = $(id); if (el) this._clearLayoutEntry(el); }
+    void document.body.offsetWidth;
+    const sr = this._layoutSafeRect();
+    const out = {};
+    for (const { id } of LAYOUT_ITEMS) {
+      const el = $(id); if (!el) continue;
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      out[id] = { x: Math.min(1, Math.max(0, (cx - sr.sl) / sr.W)), y: Math.min(1, Math.max(0, (cy - sr.st) / sr.H)) };
+    }
+    return out;
+  }
+  _layoutBuildWork(saved) {
+    const defs = this._layoutReadDefaults();
+    const work = {};
+    for (const { id } of LAYOUT_ITEMS) {
+      const e = saved && saved[id];
+      if (e) work[id] = { x: e.x, y: e.y, s: e.s, o: e.o, modified: true };
+      else { const d = defs[id] || { x: 0.5, y: 0.5 }; work[id] = { x: d.x, y: d.y, s: 1, o: 1, modified: false }; }
+    }
+    this._layoutWork = work;
+    for (const { id } of LAYOUT_ITEMS) { this._layoutPlaceWork(id); this._layoutClampWork(id); }
+  }
+  _layoutPlaceWork(id) {
+    const el = $(id), st = this._layoutWork && this._layoutWork[id]; if (!el || !st) return;
+    const sr = this._layoutSafeRect();
+    el.classList.add('lay');
+    el.classList.toggle('sel', id === this._layoutSel);
+    el.style.setProperty('--ui-s', String(st.s));
+    el.style.setProperty('--ui-o', String(st.o));
+    el.style.right = 'auto'; el.style.bottom = 'auto';
+    el.style.left = (sr.sl + st.x * sr.W).toFixed(2) + 'px';
+    el.style.top = (sr.st + st.y * sr.H).toFixed(2) + 'px';
+  }
+  _layoutClampWork(id) {
+    const el = $(id), st = this._layoutWork[id]; if (!el || !st) return;
+    const sr = this._layoutSafeRect();
+    const r = el.getBoundingClientRect();
+    const hw = Math.min(sr.W / 2, r.width / 2), hh = Math.min(sr.H / 2, r.height / 2);
+    let cx = sr.sl + st.x * sr.W, cy = sr.st + st.y * sr.H;
+    cx = Math.min(sr.sl + sr.W - hw, Math.max(sr.sl + hw, cx));
+    cy = Math.min(sr.st + sr.H - hh, Math.max(sr.st + hh, cy));
+    st.x = (cx - sr.sl) / sr.W; st.y = (cy - sr.st) / sr.H;
+    el.style.left = cx.toFixed(2) + 'px'; el.style.top = cy.toFixed(2) + 'px';
+  }
+  _layoutSelect(id) {
+    this._layoutSel = id || null;
+    for (const { id: iid } of LAYOUT_ITEMS) { const el = $(iid); if (el) el.classList.toggle('sel', iid === this._layoutSel); }
+    this._layoutSyncPanel();
+  }
+  _layoutSyncPanel() {
+    const st = this._layoutSel ? this._layoutWork[this._layoutSel] : null;
+    const nm = LAYOUT_NAME[this._layoutSel];
+    if ($('layoutSelName')) $('layoutSelName').textContent = nm || 'ボタンを選択';
+    const size = $('layoutSize'), op = $('layoutOpacity');
+    const sPct = st ? Math.round(st.s * 100) : 100, oPct = st ? Math.round(st.o * 100) : 100;
+    if (size) { size.value = String(sPct); size.disabled = !st; }
+    if (op) { op.value = String(oPct); op.disabled = !st; }
+    if ($('layoutSizeVal')) $('layoutSizeVal').textContent = sPct + '%';
+    if ($('layoutOpacityVal')) $('layoutOpacityVal').textContent = oPct + '%';
+    if ($('layoutResetOne')) $('layoutResetOne').disabled = !st;
+    if (size) size.closest('.lp-row').classList.toggle('off', !st);
+    if (op) op.closest('.lp-row').classList.toggle('off', !st);
+  }
+  _layoutDragMove(e) {
+    const d = this._layoutDrag; if (!d) return;
+    const el = $(d.id), st = this._layoutWork[d.id]; if (!el || !st) return;
+    const sr = this._layoutSafeRect();
+    const r = el.getBoundingClientRect();
+    const hw = Math.min(sr.W / 2, r.width / 2), hh = Math.min(sr.H / 2, r.height / 2);
+    let cx = e.clientX - d.ox, cy = e.clientY - d.oy;
+    cx = Math.min(sr.sl + sr.W - hw, Math.max(sr.sl + hw, cx));
+    cy = Math.min(sr.st + sr.H - hh, Math.max(sr.st + hh, cy));
+    st.x = (cx - sr.sl) / sr.W; st.y = (cy - sr.st) / sr.H; st.modified = true;
+    el.style.left = cx.toFixed(2) + 'px'; el.style.top = cy.toFixed(2) + 'px';
+    this._layoutCheckOverlap();
+  }
+  _layoutResetOne() {
+    if (!this.layoutEditing) return;
+    const id = this._layoutSel;
+    if (!id) { this.toast('先に戻したいボタンを選んでください', 2.2); return; }
+    const el = $(id); this._clearLayoutEntry(el);
+    void document.body.offsetWidth;
+    const r = el.getBoundingClientRect(); const sr = this._layoutSafeRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const st = this._layoutWork[id];
+    st.x = Math.min(1, Math.max(0, (cx - sr.sl) / sr.W)); st.y = Math.min(1, Math.max(0, (cy - sr.st) / sr.H));
+    st.s = 1; st.o = 1; st.modified = false;
+    this._layoutPlaceWork(id); this._layoutClampWork(id);
+    this._layoutSyncPanel(); this._layoutCheckOverlap();
+  }
+  _layoutResetAll() {
+    if (!this.layoutEditing) return;
+    const defs = this._layoutReadDefaults();
+    for (const { id } of LAYOUT_ITEMS) {
+      const st = this._layoutWork[id]; if (!st) continue;
+      st.x = defs[id].x; st.y = defs[id].y; st.s = 1; st.o = 1; st.modified = false;
+    }
+    for (const { id } of LAYOUT_ITEMS) { this._layoutPlaceWork(id); this._layoutClampWork(id); }
+    this._layoutSyncPanel(); this._layoutCheckOverlap();
+  }
+  _layoutCheckOverlap() {
+    const rects = new Map();
+    for (const { id } of LAYOUT_ITEMS) {
+      const el = $(id); if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      rects.set(id, { l: r.left, t: r.top, r: r.right, b: r.bottom });
+    }
+    const fixed = [];
+    for (const id of LAYOUT_FIXED) {
+      const el = $(id); if (!el) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      fixed.push({ id, l: r.left, t: r.top, r: r.right, b: r.bottom });
+    }
+    const inter = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.5 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 0.5;
+    const ov = new Set();
+    const ids = [...rects.keys()];
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+      if (inter(rects.get(ids[i]), rects.get(ids[j]))) { ov.add(ids[i]); ov.add(ids[j]); }
+    }
+    for (const id of ids) for (const f of fixed) if (inter(rects.get(id), f)) ov.add(id);
+    for (const { id } of LAYOUT_ITEMS) { const el = $(id); if (el) el.classList.toggle('ov', ov.has(id)); }
+    this._layoutHasOverlap = ov.size > 0;
+    const warn = $('layoutWarn');
+    if (warn) {
+      warn.textContent = ov.size ? `重なっています（赤く表示）：${[...ov].map(id => LAYOUT_NAME[id]).join('・')}。このままでも保存できますが、押しにくくなります。` : '';
+      warn.classList.toggle('show', ov.size > 0);
+    }
+    return ov;
+  }
+  _onLayoutResize() {
+    if (this.layoutEditing) {
+      for (const { id } of LAYOUT_ITEMS) { this._layoutPlaceWork(id); this._layoutClampWork(id); }
+      this._layoutCheckOverlap();
+    } else {
+      this._applyLayout();
+    }
+  }
+
   // ---------- 画面 ----------
   showScreen(name) {
     for (const id of ['title', 'formation', 'result']) $(id).classList.toggle('show', id === name);
     document.body.classList.toggle('in-menu', name !== null);
     $('hud').classList.toggle('show', name === null);
+    if (name === null) this._applyLayout();   // HUD表示後にサイズを測って保存位置を画面内に収める
     if (name !== null) this._exitLock();
   }
 
@@ -419,6 +825,7 @@ export class UI {
     for (const el of document.querySelectorAll('[data-cmd]')) {
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault(); e.stopPropagation(); audio.unlock();
+        if (this.layoutEditing) return;
         if (this.game) this.game.issueCommand(el.dataset.cmd);
         el.classList.add('down');
         setTimeout(() => el.classList.remove('down'), 120);
@@ -893,6 +1300,7 @@ export class UI {
       base.style.top = (y - zr.top) + 'px';
     };
     const stickDown = (e) => {
+      if (this.layoutEditing) return;
       if (!isTouchPointer(e)) return;
       e.preventDefault();
       // 前の指の pointerup を取りこぼしていても、ここで必ず乗り換えて操作を受け付ける
@@ -927,6 +1335,7 @@ export class UI {
 
     // 視点（スワイプ）＋タップでの射撃（指ごとに原点を持つので2本指で触れても暴れない）
     const lookDown = (e) => {
+      if (this.layoutEditing) return;
       if (!isTouchPointer(e)) return;
       if (lookPts.has(e.pointerId)) return;
       e.preventDefault();
@@ -965,6 +1374,7 @@ export class UI {
       holds.push(h);
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault(); e.stopPropagation();
+        if (this.layoutEditing) return;
         // 古い指の解放を取りこぼしていても、押し直しで必ず戻せるようにする
         if (h.ids.size && !h.ids.has(e.pointerId)) h.ids.clear();
         h.ids.add(e.pointerId);
@@ -999,6 +1409,7 @@ export class UI {
       if (!el) return;
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault(); e.stopPropagation(); audio.unlock();
+        if (this.layoutEditing) return;
         I[key] = true; el.classList.add('down');
         clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('down'), 130);
       });
@@ -1017,6 +1428,7 @@ export class UI {
     const aimBtn = $('bAim');
     if (aimBtn) aimBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation(); audio.unlock();
+      if (this.layoutEditing) return;
       const p = this.game ? this.game.player : null;
       if (p && p.weapon.kind === 'melee') { I.aimToggle = false; return; }
       I.aimToggle = !I.aimToggle;
@@ -1027,8 +1439,8 @@ export class UI {
 
     // ---- 要素に届かなかった move / up / cancel を window 側で拾う ----
     // （内部では pointerId を照合するので、要素側と二重に適用されることはない）
-    const onAnyMove = (e) => { if (!isTouchPointer(e)) return; stickMove(e); lookMove(e); holdMove(e); };
-    const onAnyEnd = (e) => { if (!isTouchPointer(e)) return; stickEnd(e); lookEnd(e); holdEnd(e); };
+    const onAnyMove = (e) => { if (this.layoutEditing) return; if (!isTouchPointer(e)) return; stickMove(e); lookMove(e); holdMove(e); };
+    const onAnyEnd = (e) => { if (this.layoutEditing) return; if (!isTouchPointer(e)) return; stickEnd(e); lookEnd(e); holdEnd(e); };
     window.addEventListener('pointermove', onAnyMove, { passive: false });
     window.addEventListener('pointerup', onAnyEnd, true);
     window.addEventListener('pointercancel', onAnyEnd, true);
@@ -1068,6 +1480,10 @@ export class UI {
     window.addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
       audio.unlock();
+      if (this.layoutEditing) {
+        if (e.code === 'Escape') { e.preventDefault(); this.cancelLayoutEdit(); }
+        return;
+      }
       this.keys.add(e.code);
       if (!e.repeat) {
         switch (e.code) {
@@ -1113,6 +1529,7 @@ export class UI {
     const canvas = this.game.renderer.domElement;
     const isUI = (el) => !!(el && el.closest && el.closest('button, .screen, #pause, #guide, .mbtn, select, input, .scrollable'));
     document.addEventListener('mousedown', (e) => {
+      if (this.layoutEditing) return;
       if (isUI(e.target)) return;
       // タッチから合成されたマウスイベントは無視（タップ射撃と二重になるため）
       if (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return;
@@ -1156,8 +1573,8 @@ export class UI {
   }
 
   _bindGlobal() {
-    window.addEventListener('resize', () => { this.game.resize(); this.checkOrientation(); });
-    window.addEventListener('orientationchange', () => setTimeout(() => { this.game.resize(); this.checkOrientation(); }, 250));
+    window.addEventListener('resize', () => { this.game.resize(); this.checkOrientation(); this._onLayoutResize(); });
+    window.addEventListener('orientationchange', () => setTimeout(() => { this.game.resize(); this.checkOrientation(); this._onLayoutResize(); }, 250));
     // スクロール防止はCSS（touch-action）で行う。touchmove の preventDefault は
     // スクロール中に cancelable=false で失敗し、コンソールに警告が出るので使わない
     document.addEventListener('gesturestart', (e) => e.preventDefault());

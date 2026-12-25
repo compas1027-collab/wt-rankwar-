@@ -250,12 +250,13 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
   border: 2px solid rgba(160, 220, 255, 0.55); background: radial-gradient(circle at 40% 35%, rgba(60, 100, 150, 0.55), rgba(10, 20, 40, 0.6));
   color: #e8f6ff; font-size: 11px; font-weight: 700; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15;
   box-shadow: 0 0 10px rgba(0, 0, 0, 0.4); padding: 0;
-  transform: scale(var(--btn-scale, 1));
+  transform: scale(calc(var(--btn-scale, 1) * var(--ui-s, 1)));
+  opacity: var(--ui-o, 1);
 }
 .btn .sm { font-size: 8px; color: #a8c4e0; }
-.btn.down { transform: scale(calc(var(--btn-scale, 1) * 0.92)); background: radial-gradient(circle, rgba(143, 224, 255, 0.6), rgba(40, 80, 120, 0.6)); }
+.btn.down { transform: scale(calc(var(--btn-scale, 1) * var(--ui-s, 1) * 0.92)); background: radial-gradient(circle, rgba(143, 224, 255, 0.6), rgba(40, 80, 120, 0.6)); }
 .btn.on { border-color: #ffdd33; box-shadow: 0 0 12px rgba(255, 221, 51, 0.6); }
-.btn.cd { opacity: 0.5; }
+.btn.cd { opacity: calc(0.5 * var(--ui-o, 1)); }
 .btn.big { width: 96px; height: 96px; font-size: 15px; border-color: rgba(255, 150, 120, 0.8); background: radial-gradient(circle at 40% 35%, rgba(170, 70, 60, 0.6), rgba(50, 10, 10, 0.6)); }
 #bAttack { right: calc(22px + var(--sr)); bottom: calc(24px + var(--sb)); }
 #bJump { right: calc(134px + var(--sr)); bottom: calc(18px + var(--sb)); }
@@ -269,7 +270,7 @@ body:not(.touch) #controls, body:not(.touch) #bDash, body:not(.touch) #stickZone
 body:not(.touch) #keyHelp { display: block; }
 
 /* 味方への指示パッド */
-#cmdPad { position: absolute; left: calc(14px + var(--sl)); bottom: calc(250px + var(--sb)); z-index: 5; pointer-events: auto; transform: scale(var(--btn-scale, 1)); transform-origin: left bottom; }
+#cmdPad { position: absolute; left: calc(14px + var(--sl)); bottom: calc(250px + var(--sb)); z-index: 5; pointer-events: auto; transform: scale(calc(var(--btn-scale, 1) * var(--ui-s, 1))); transform-origin: left bottom; opacity: var(--ui-o, 1); }
 #cmdState { font-size: 10px; color: #9fd8ff; text-shadow: 0 0 3px #000; margin-bottom: 3px; }
 .cmd-btns { display: flex; gap: 5px; }
 .cbtn { width: 50px; height: 40px; border-radius: 9px; border: 1px solid rgba(140, 200, 255, 0.45); background: rgba(10, 20, 36, 0.72); color: #dff0ff; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; padding: 0; }
@@ -455,6 +456,92 @@ body.touch #killfeed .kf:nth-child(n+2) { display: none; }
   body.touch #bFull { display: none; }
   /* 中央の大きな文字（「撃破」等）も右のVIEWボタンに重ならない位置へ寄せる */
   #bigMsg { left: 43%; }
+}
+
+/* ---------- ボタン配置の変更（保存した配置はメディア条件より優先） ---------- */
+/* 保存済みのボタンは中心座標（left/top）＋ translate(-50%,-50%) で置く。--btn-scale と --ui-s を掛け合わせる */
+.btn.lay {
+  transform: translate(-50%, -50%) scale(calc(var(--btn-scale, 1) * var(--ui-s, 1)));
+}
+.btn.lay.down {
+  transform: translate(-50%, -50%) scale(calc(var(--btn-scale, 1) * var(--ui-s, 1) * 0.92));
+}
+#cmdPad.lay {
+  transform: translate(-50%, -50%) scale(calc(var(--btn-scale, 1) * var(--ui-s, 1)));
+  transform-origin: center center !important;
+}
+
+#safeProbe { position: fixed; left: 0; top: 0; width: 0; height: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); pointer-events: none; visibility: hidden; }
+
+#layoutDim { position: fixed; inset: 0; z-index: 50; display: none; background: rgba(4, 8, 16, 0.6); pointer-events: none; }
+#layoutEdit { position: fixed; inset: 0; z-index: 60; display: none; pointer-events: none; }
+body.layout-editing #layoutDim { display: block; }
+body.layout-editing #layoutEdit { display: block; }
+
+/* 編集中は HUD を出し、操作ボタンだけを操作できるようにする */
+body.layout-editing #hud { display: block; z-index: 55; }
+body.layout-editing .screen, body.layout-editing #rotate { display: none !important; }
+body.layout-editing #controls { display: block !important; }
+body.layout-editing #cmdPad { display: block !important; }
+body.layout-editing #bDash { display: flex !important; }
+body.layout-editing #bAim.hide { display: flex !important; }
+body.layout-editing #status, body.layout-editing #teamList, body.layout-editing #killfeed, body.layout-editing #bailoutFeed,
+body.layout-editing #commentary, body.layout-editing #crosshair, body.layout-editing #hitmarker, body.layout-editing #lockBox,
+body.layout-editing #keyHelp, body.layout-editing #spectateBar, body.layout-editing #bigMsg, body.layout-editing #flash,
+body.layout-editing #dmgVignette, body.layout-editing #dmgArrow, body.layout-editing #dmgNums, body.layout-editing #enemyHpBars,
+body.layout-editing #fpsScope, body.layout-editing #fpsShield, body.layout-editing #fps, body.layout-editing #perf,
+body.layout-editing #wipeChoice, body.layout-editing #stickZone .hint { display: none !important; }
+body.layout-editing #lookZone, body.layout-editing #stickZone, body.layout-editing #topBtns { pointer-events: none !important; }
+body.layout-editing #controls .btn, body.layout-editing #bDash, body.layout-editing #cmdPad { touch-action: none; cursor: grab; }
+body.layout-editing #controls .btn.sel, body.layout-editing #bDash.sel, body.layout-editing #cmdPad.sel {
+  outline: 3px solid #ffe24a; outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(255, 226, 74, 0.28), 0 0 18px rgba(255, 226, 74, 0.85);
+}
+body.layout-editing #controls .btn.ov, body.layout-editing #bDash.ov, body.layout-editing #cmdPad.ov {
+  border-color: #ff3b3b !important;
+  box-shadow: 0 0 0 4px rgba(255, 60, 60, 0.5), 0 0 16px rgba(255, 60, 60, 0.85) !important;
+  background-color: rgba(255, 60, 60, 0.14);
+}
+body.layout-editing #cmdPad.ov { background: rgba(255, 60, 60, 0.14); border-radius: 8px; }
+
+#layoutPanel {
+  position: absolute; left: calc(50% - 6px); top: calc(46px + var(--st)); transform: translateX(-50%);
+  width: 250px; padding: 5px 8px 6px; border-radius: 10px;
+  background: rgba(8, 14, 28, 0.95); border: 1px solid var(--line);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); pointer-events: auto;
+  color: #e8f1ff; font-size: 11px;
+}
+#layoutPanelHead { display: flex; align-items: center; gap: 6px; padding: 1px 0 2px; cursor: move; touch-action: none; }
+#layoutPanelHead b { font-size: 12px; letter-spacing: 1px; color: #8fe0ff; white-space: nowrap; }
+#layoutSelName { margin-left: auto; color: #ffd36a; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 128px; }
+.lp-hint { font-size: 9.5px; color: #8fa0ba; line-height: 1.35; margin-bottom: 2px; }
+.lp-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; font-size: 10.5px; color: #cfe0f6; }
+.lp-row input[type=range] { flex: 1; min-width: 0; height: 18px; margin: 0; }
+.lp-row span { width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
+.lp-row.off { opacity: 0.45; }
+.lp-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 3px; }
+.lbtn { padding: 5px 4px; font-size: 10.5px; font-weight: 700; color: #e8f6ff; background: rgba(30, 50, 90, 0.85); border: 1px solid rgba(140, 200, 255, 0.4); border-radius: 6px; white-space: nowrap; cursor: pointer; }
+.lbtn.primary { background: linear-gradient(180deg, #2e7dff, #164ab0); border-color: #8fe0ff; }
+.lbtn.danger { background: linear-gradient(180deg, #c23a3a, #7a1f1f); border-color: #ff8a8a; }
+.lbtn:disabled { opacity: 0.45; }
+#layoutWarn { display: none; font-size: 9.5px; line-height: 1.3; color: #ff8f8f; margin-top: 2px; }
+#layoutWarn.show { display: block; }
+#layoutConfirm { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(4, 8, 16, 0.55); pointer-events: auto; }
+#layoutConfirm.show { display: flex; }
+.lc-box { width: min(320px, 86vw); padding: 12px 14px; border-radius: 10px; background: rgba(8, 14, 28, 0.97); border: 1px solid var(--line); text-align: center; }
+.lc-box b { display: block; font-size: 14px; margin-bottom: 4px; }
+.lc-box small { display: block; font-size: 10.5px; color: #9fc0e0; line-height: 1.45; margin-bottom: 8px; }
+.lc-btns { display: flex; gap: 8px; justify-content: center; }
+.lc-btns .lbtn { min-width: 110px; padding: 7px 10px; font-size: 12px; }
+.layout-open-row { margin: 0 0 8px; }
+.layout-open-row .mbtn { min-width: 200px; padding: 8px 16px; font-size: 13.5px; }
+
+@media (max-height: 460px) {
+  #layoutPanel { top: calc(46px + var(--st)); width: 246px; padding: 4px 7px 5px; font-size: 10.5px; }
+  #layoutPanelHead b { font-size: 11.5px; }
+  .lp-hint { font-size: 9px; }
+  .lp-row { padding: 1px 0; font-size: 10px; }
+  .lbtn { padding: 4px 3px; font-size: 10px; }
 }
 
 /* ---------- 低い横画面（iPhoneのブラウザでバーが出ている時など） ---------- */
