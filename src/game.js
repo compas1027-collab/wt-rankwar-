@@ -1244,8 +1244,19 @@ export class Game {
       const members = src.length ? src : clonePreset('hakuyo').members.slice(0, 1);
       const count = Math.max(MIN_MEMBERS, Math.min(members.length, T.count || members.length || DEFAULT_MEMBERS));
       const color = teamColorAt(i);
-      return { ...T, members, count, color, colorHex: parseInt(color.replace('#', ''), 16), short: T.short || String(T.name || '').replace(/隊$/, '') };
+      // diff: チームごとのCPU難易度（'same'＝全体の難易度に追従、'novice'〜'expert'＝そのチームだけ固定）
+      const diff = T.diff === 'same' || DIFFICULTY[T.diff] ? T.diff : 'same';
+      return { ...T, members, count, color, colorHex: parseInt(color.replace('#', ''), 16), short: T.short || String(T.name || '').replace(/隊$/, ''), diff };
     });
+  }
+
+  // チームごとのCPUプロファイル。チーム0（自軍の味方AI）は「全体と同じ」なら従来の ALLY_AI を維持し、
+  // 明示的に難易度を選んだ時だけその難易度で動く。敵チームは「全体と同じ」で全体難易度に追従する。
+  profileForTeam(teamIdx) {
+    const T = this.teams && this.teams[teamIdx];
+    const k = T && T.diff !== 'same' && DIFFICULTY[T.diff] ? T.diff : null;
+    if (teamIdx === 0) return k ? DIFFICULTY[k] : ALLY_AI;
+    return DIFFICULTY[k || this.difficulty] || DIFFICULTY.normal;
   }
 
   _spawnMember(c, team, i) {
@@ -1348,8 +1359,8 @@ export class Game {
           if (this.vmRingMat && teamCol) this.vmRingMat.color.set(teamCol).multiplyScalar(2.2);
         }
         else {
-          // 自軍以外は選択中の難易度プロファイル、自軍AIは固定の支援AI
-          const prof = team !== 0 ? DIFFICULTY[this.difficulty] : ALLY_AI;
+          // チームごとの難易度設定（'same' は全体難易度に追従。自軍AIの 'same' は従来の支援AI）
+          const prof = this.profileForTeam(team);
           a.ai = new AIController(this, a, prof);
           this.ais.push(a.ai);
         }
@@ -1670,8 +1681,13 @@ export class Game {
   setDifficulty(key) {
     if (!DIFFICULTY[key]) return this.difficulty;
     this.difficulty = key;
-    const prof = DIFFICULTY[key];
-    for (const ai of this.ais) if (ai.a.team !== 0) ai.setProfile(prof);
+    for (const ai of this.ais) {
+      // チーム別に明示指定されたAIはそのまま（'same' のチームだけ全体難易度に追従）
+      const T = ai.a.teamInfo;
+      const d = T && T.diff;
+      if (d && d !== 'same' && DIFFICULTY[d]) continue;
+      ai.setProfile(this.profileForTeam(ai.a.team));
+    }
     return key;
   }
 

@@ -117,6 +117,11 @@ export class UI {
     if ($('sDifficulty')) $('sDifficulty').value = key;
     const sel = $('diffSel');
     if (sel) { sel.value = key; if ($('diffDesc')) $('diffDesc').textContent = D.desc; }
+    // チーム別難易度の「全体と同じ」の表示を今の全体難易度に追従させる
+    for (const ds of document.querySelectorAll('.diff-sel')) {
+      const opt = ds.querySelector('option[value="same"]');
+      if (opt) opt.textContent = ds.dataset.ally === '1' ? '全体と同じ（味方AI）' : `全体と同じ（${D.name}）`;
+    }
   }
   onViewModeChanged(mode) { this.syncViewUI(mode); }
   syncViewUI(mode) {
@@ -487,6 +492,8 @@ export class UI {
       T.count = Math.max(MIN_MEMBERS, Math.min(MAX_MEMBERS, T.count || 3));
       if (!T.members || !T.members.length) T.members = clonePreset(T.key || 'hakuyo').members;
       if (!T.short) T.short = T.name ? T.name.replace(/隊$/, '') : '';
+      // チームごとのCPU難易度（'same'＝全体と同じ、それ以外は DIFFICULTY のキー）
+      if (T.diff !== 'same' && !DIFFICULTY[T.diff]) T.diff = 'same';
     });
   }
 
@@ -553,10 +560,12 @@ export class UI {
   }
 
   _setAuto4() {
-    // 自分が選んでいる部隊はそのまま自軍に置く
+    // 自分が選んでいる部隊はそのまま自軍に置く（チームごとのCPU難易度は枠ごとに引き継ぐ）
+    const prev = this.setup.teams;
     const mine = PRESETS[this.setup.teams[0].key] ? this.setup.teams[0].key : PRESET_ORDER[0];
     this.setup.teams = [mine, ...PRESET_ORDER.filter(k => k !== mine)].map((k, i) => {
-      const T = clonePreset(k); T.count = MAX_MEMBERS; T.custom = false; T.color = TEAM_COLORS[i]; return T;
+      const T = clonePreset(k); T.count = MAX_MEMBERS; T.custom = false; T.color = TEAM_COLORS[i];
+      T.diff = (prev[i] && prev[i].diff) || 'same'; return T;
     });
     this.buildFormation(false);
     this.toast('おまかせ4チーム戦（4チーム×4人）をセットしました', 2.0);
@@ -596,6 +605,7 @@ export class UI {
           return;
         }
         const np = clonePreset(sel.value); np.count = team.count; np.color = TEAM_COLORS[ti]; np.custom = false;
+        np.diff = team.diff || 'same';
         teams[ti] = np;
         this.buildFormation();
       });
@@ -609,6 +619,24 @@ export class UI {
       cs.value = String(team.count);
       cs.addEventListener('change', () => { audio.play('ui'); team.count = +cs.value; this.buildFormation(); });
       cntWrap.appendChild(cs); head.appendChild(cntWrap);
+      // チームごとのCPU難易度（「全体と同じ」または5段階から選択）
+      const dw = document.createElement('label'); dw.className = 'tdiff';
+      dw.title = ti === 0
+        ? '自軍の味方CPUの強さ。「全体と同じ」は従来の味方AI（標準相当）、選ぶとその難易度で動きます'
+        : 'このチームのCPU難易度。「全体と同じ」は上の全体難易度に追従します';
+      const dl = document.createElement('span'); dl.textContent = 'CPU難易度'; dw.appendChild(dl);
+      const ds = document.createElement('select'); ds.className = 'diff-sel';
+      ds.dataset.team = String(ti); ds.dataset.ally = ti === 0 ? '1' : '0';
+      const curDiff = team.diff === 'same' || DIFFICULTY[team.diff] ? team.diff : 'same';
+      const overallName = (DIFFICULTY[this.settings.difficulty] || DIFFICULTY.normal).name;
+      ds.add(new Option(ti === 0 ? '全体と同じ（味方AI）' : `全体と同じ（${overallName}）`, 'same'));
+      for (const k of DIFFICULTY_ORDER) ds.add(new Option(DIFFICULTY[k].name, k));
+      ds.value = curDiff;
+      ds.addEventListener('change', () => {
+        audio.play('ui');
+        team.diff = ds.value === 'same' || DIFFICULTY[ds.value] ? ds.value : 'same';
+      });
+      dw.appendChild(ds); head.appendChild(dw);
       card.appendChild(head);
       team.members.slice(0, team.count).forEach((m, i) => {
         const row = document.createElement('div'); row.className = 'member' + (ti === 0 && i === 0 ? ' me' : '');
@@ -638,6 +666,10 @@ export class UI {
       });
       root.appendChild(card);
     });
+    const hint = document.createElement('div');
+    hint.className = 'teams-hint';
+    hint.textContent = 'CPU難易度：「全体と同じ」の敵チームは上の全体難易度に追従します。自軍の味方は「全体と同じ」で従来の味方AI（標準相当）を維持し、選ぶとその難易度で動きます。';
+    root.appendChild(hint);
   }
 
   _buildDiffRow() {
