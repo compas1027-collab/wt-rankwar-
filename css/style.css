@@ -484,6 +484,7 @@ body.layout-editing .screen, body.layout-editing #rotate { display: none !import
 body.layout-editing #controls { display: block !important; }
 body.layout-editing #cmdPad { display: block !important; }
 body.layout-editing #bDash { display: flex !important; }
+body.layout-editing #bViewTouch { display: flex !important; }
 body.layout-editing #bAim.hide { display: flex !important; }
 body.layout-editing #status, body.layout-editing #teamList, body.layout-editing #killfeed, body.layout-editing #bailoutFeed,
 body.layout-editing #commentary, body.layout-editing #crosshair, body.layout-editing #hitmarker, body.layout-editing #lockBox,
