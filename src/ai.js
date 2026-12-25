@@ -523,7 +523,12 @@ export class AIController {
       const n = this.path[this.pi];
       tx = n.x; ty = n.y; tz = n.z;
       const dh = Math.hypot(tx - a.pos.x, tz - a.pos.z);
-      if (dh < 1.0 && Math.abs(ty - a.pos.y) < 2.2) { this.pi++; }
+      if (dh < 1.0 && Math.abs(ty - a.pos.y) < 2.2) { this.pi++; this._underT = 0; }
+      else if (dh <= 0.45) {
+        // 経路点の真下（真上）に来たが階が違う：入力が0になって止まり続けるので、少し待って次の点へ進む
+        this._underT = (this._underT || 0) + dt;
+        if (this._underT > 0.4) { this.pi++; this._underT = 0; this.repathT = Math.max(this.repathT, 1.5); }
+      } else this._underT = 0;
       // 高低差が大きい（屋上など）ならグラスホッパー
       if (a.loadout.opt === 'grasshopper' && ty - a.pos.y > 3 && dh < 6 && a.optCd <= 0 && Math.random() < 0.02) inp.opt = true;
     } else { tx = dest.x; ty = dest.y; tz = dest.z; }
