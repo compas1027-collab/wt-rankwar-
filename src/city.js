@@ -5312,6 +5312,24 @@ export class City {
       if (t.door) { t.door.broken = true; if (!b._collapseDoors) b._collapseDoors = new Set(); b._collapseDoors.add(t.door); }
     }
   }
+  // 残った壁・柱・窓・屋上の設備を、描画プールの中でそのまま下へ動かす準備（元の行列は書き換えない）
+  _prepSinkWalls(b) {
+    const list = [];
+    const put = (pool, h) => { if (!pool || !h || h.idx < 0) return; h.m = h.m.clone(); list.push({ pool, h, y0: h.m.elements[13] }); };
+    for (const t of (b._tiles || [])) {
+      if (!t.alive || t.escudo) continue;
+      for (const p of t.parts) { if (p.pool) put(p.pool, p.h); else if (p.mesh) p.mesh.visible = false; }
+    }
+    for (const pp of (b._poolParts || [])) put(pp.pool, pp.h);
+    b._sinkParts = list;
+  }
+  _moveSinkWalls(b, drop) {
+    for (const q of (b._sinkParts || [])) {
+      if (q.h.idx < 0) continue;
+      q.h.m.elements[13] = q.y0 - drop;
+      q.pool.meshes[q.h.s].setMatrixAt(q.h.idx, q.h.m); q.pool.dirty.add(q.h.s);
+    }
+  }
   _removePoolParts(b) {
     for (const pp of (b._poolParts || [])) if (pp.h && pp.h.idx >= 0) pp.pool.remove(pp.h);
   }
@@ -5373,11 +5391,9 @@ export class City {
     this._collapseActive = b;
     c.state = 'warning'; c.timer = COLLAPSE.warningSec; c.sinkT = 0; c.hidden = true; c.dustAcc = 0; c.warnT = 0;
     this._collapseVersion++;
-    // 付属物（小物・看板・明かり・屋根の設備・残った壁）を消し、建物全体を一時メッシュへ移す
+    // 屋根・床・階段・小物・看板・明かりを一時メッシュへ移す。残った壁は予告の間そのまま残し、崩れる時に屋根と一緒に沈める
     this._buildSinkMesh(b);
     this._hideRanges(b, true);
-    this._killBuildingTiles(b);
-    this._removePoolParts(b);
     for (const s of this.lightSpots) if (s.b === b) s.off = true;
     c.fleePoints = this._computeFleePoints(b);
     this.flush();
@@ -5389,6 +5405,8 @@ export class City {
     c.state = 'sinking'; c.sinkT = 0; c.timer = 0; c.dustAcc = 0;
     // 屋根・床・階段・外階段・残った壁の当たり判定を無効にする
     for (const col of (b._bCols || [])) if (!col.rubble) col.active = false;
+    for (const t of (b._tiles || [])) for (const col of t.colliders) col.active = false;
+    this._prepSinkWalls(b);
     for (let i = 0; i < 70; i++) this._emitBurstDust(b);
     this._collapseVersion++;
     this.flush();
@@ -5399,6 +5417,9 @@ export class City {
     const c = b.collapse;
     c.state = 'rubble'; c.sinkT = COLLAPSE.sinkSec; c.timer = 0;
     this._disposeSinkMesh();
+    b._sinkParts = null;
+    this._killBuildingTiles(b);
+    this._removePoolParts(b);
     this._makeRubble(b);
     for (let i = 0; i < 18; i++) this._emitBurstDust(b);
     this._removeCollapseNodesAndAddRubbleNode(b);
@@ -5430,6 +5451,7 @@ export class City {
       if (grp) { grp.position.x = 0; grp.position.z = 0; grp.position.y = -(b.height + 0.7) * p * p; }
       c.dustAcc += dt;
       while (c.dustAcc >= 0.03) { c.dustAcc -= 0.03; this._emitSinkDust(b, p); }
+      this._moveSinkWalls(b, (b.height + 0.7) * p * p);
       if (c.sinkT >= COLLAPSE.sinkSec) this._finishCollapse(b);
     }
     this._updateDust(dt);
@@ -5632,6 +5654,10 @@ export class City {
       const st = c.state;
       if (st !== 'idle') any = true;
       if (c.hidden) { this._hideRanges(b, false); c.hidden = false; }
+      if (b._sinkParts) {   // 沈んでいる途中で再戦した時：壁の高さと当たり判定を戻す
+        this._moveSinkWalls(b, 0); b._sinkParts = null;
+        for (const t of (b._tiles || [])) if (t.alive) { for (const col of t.colliders) col.active = true; for (const p of t.parts) if (!p.pool && p.mesh) p.mesh.visible = true; }
+      }
       if (st !== 'idle') {
         if (st === 'rubble') hadRubble = true;
         // 崩壊時に消した残りのタイル（壁・窓・ドアなど）も戻す

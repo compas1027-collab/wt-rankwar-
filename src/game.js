@@ -1905,7 +1905,6 @@ export class Game {
     const pos = { x: b.cx, y: 1.6, z: b.cz };
     audio.play('creak', pos);
     this._creakT = 0.55;
-    if (this.phase === 'playing') this._say('collapse');
     const p = this.player;
     if (!p || p.dead) return;
     const inside = p.pos.x >= b.x0 - 0.4 && p.pos.x <= b.x1 + 0.4 && p.pos.z >= b.z0 - 0.4 && p.pos.z <= b.z1 + 0.4 && p.pos.y >= -0.5 && p.pos.y <= b.height + 2.6;
@@ -1920,6 +1919,7 @@ export class Game {
     const pos = { x: b.cx, y: 1.6, z: b.cz };
     audio.play('collapse', pos);
     this.shake(0.4, pos);
+    if (this.phase === 'playing') this._say('collapse');   // 「崩壊！」の実況は、実際に崩れる瞬間に出す
     const c = b.collapse;
     const inZone = (a) => a.pos.x >= b.x0 - 0.08 && a.pos.x <= b.x1 + 0.08 && a.pos.z >= b.z0 - 0.08 && a.pos.z <= b.z1 + 0.08 && a.pos.y >= -0.5 && a.pos.y <= b.height + 2.5;
     for (const a of this.actors.slice()) {
