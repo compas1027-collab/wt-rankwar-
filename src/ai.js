@@ -165,6 +165,8 @@ export class AIController {
       } else if (w.hitscan && P.leadMul > 0.05) {
         c.addScaledVector(t.vel, (dist / 300) * P.leadMul);
       }
+      // まっすぐ飛ぶ炸裂弾は足元を狙う（体を外しても地面で爆発して当たる）
+      if (w.explosive && !w.homing && !w.curve) c.y = t.pos.y + 0.25;
       const errBase = (w.kind === 'sniper' ? 2.6 : 1.7) / this.skill * P.aimErrMul;
       const errK = errBase / (1 + this.seenT * 0.9);
       const aimDistMul = P.aimDistMul === undefined ? 1 : P.aimDistMul;

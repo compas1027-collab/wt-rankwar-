@@ -83,8 +83,8 @@ export const WEAPONS = {
   viper: {
     key: 'viper', name: 'バイパー', short: 'バイパ', kind: 'shooter', model: 'cube',
     color: 0xd77bff, moveMul: 1.0,
-    dmg: 8.5, rate: 6, speed: 64, range: 85, spread: 0.01, size: 0.13,
-    curve: true, wallDmg: 6, cost: 1.1, sound: 'viper', aiRange: [6, 45], mag: 15, reload: 1.6, gun: 'cube',
+    dmg: 12, rate: 7, speed: 110, range: 85, spread: 0.01, size: 0.13,
+    curve: true, curveOff: 0.18, wallDmg: 6, cost: 1.1, sound: 'viper', aiRange: [6, 45], mag: 15, reload: 1.6, gun: 'cube',
     desc: '急角度に曲がる変則弾道。遮蔽物の陰を狙える。',
   },
   eaglet: {
@@ -121,16 +121,16 @@ export const WEAPONS = {
   tomahawk: {
     key: 'tomahawk', name: 'トマホーク', short: 'トマホ', kind: 'shooter', model: 'launcher',
     color: 0xffa23c, moveMul: 0.95,
-    dmg: 38, rate: 1.3, speed: 48, range: 80, spread: 0.008, size: 0.28,
-    curve: true, curveOff: 0.42, explosive: true, radius: 5.2, wallDmg: 210, cost: 5.5, sound: 'tomahawk',
+    dmg: 44, rate: 1.5, speed: 80, range: 80, spread: 0.008, size: 0.28,
+    curve: true, curveOff: 0.2, explosive: true, radius: 5.2, wallDmg: 210, cost: 5.5, sound: 'tomahawk',
     aiRange: [8, 48], mag: 6, reload: 2.0, gun: 'launcher',
     desc: 'バイパー＋メテオラの合成弾。弧を描いて曲がり、着弾で大爆発する。',
   },
   salamander: {
     key: 'salamander', name: 'サラマンダー', short: 'サラマ', kind: 'shooter', model: 'launcher',
     color: 0xff6a3a, moveMul: 0.9,
-    dmg: 48, rate: 1.1, speed: 36, range: 78, spread: 0.01, size: 0.32,
-    homing: true, turn: 2.6, explosive: true, radius: 5.8, wallDmg: 230, cost: 7, sound: 'salamander',
+    dmg: 27, rate: 1.1, speed: 36, range: 78, spread: 0.01, size: 0.32,
+    homing: true, turn: 2.6, explosive: true, radius: 4.5, wallDmg: 230, cost: 7, sound: 'salamander',
     aiRange: [8, 52], mag: 4, reload: 2.3, gun: 'launcher',
     desc: '誘導＋炸裂の重砲弾。弧を描いて敵を追い、着弾で大爆発する。',
   },

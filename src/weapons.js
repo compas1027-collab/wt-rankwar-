@@ -265,18 +265,35 @@ export class WeaponSystem {
       color: lead ? new THREE.Color(0.05, 0.05, 0.05) : new THREE.Color(w.color).multiplyScalar(1.8), size: lead ? 0.2 : w.size, lead,
       target: null, curve: null, gravity: lead ? 4 : (w.gravity || 0),
     };
+    if (!lead && w.gravity && !w.homing) {
+      // 落ちる分だけ少し上へ撃ち、狙った所に届くようにする（遠いと手前の地面に落ちていた）
+      const tf = Math.min(o.distanceTo(a.aimPoint), w.range) / w.speed;
+      p.vel.y += 0.5 * w.gravity * tf;
+    }
     if (!lead && w.homing) {
       p.target = a.lockTarget && !a.lockTarget.dead ? a.lockTarget : this._coneTarget(a, dir, 0.75, 95);
       // 打ち上げて弧を描く
-      p.vel.addScaledVector(UP, w.speed * (0.25 + Math.random() * 0.25));
+      // 近い相手には弧を小さくする（曲がりきれずに飛び越えるのを防ぐ）。25m以上は従来通り
+      const near = p.target ? Math.min(1, Math.max(0.08, o.distanceTo(p.target.pos) / 25)) : 1;
+      p.arc = near;
+      p.vel.addScaledVector(UP, w.speed * (0.25 + Math.random() * 0.25) * near);
       const r = _v1.crossVectors(dir, UP).normalize();
-      p.vel.addScaledVector(r, (Math.random() - 0.5) * w.speed * 0.7);
+      p.vel.addScaledVector(r, (Math.random() - 0.5) * w.speed * 0.7 * near);
       p.vel.setLength(w.speed);
     }
     if (!lead && w.curve) {
       // 二次ベジェ。遮蔽物の陰に回り込む側を選ぶ
       const tgt = a.lockTarget && !a.lockTarget.dead ? a.lockTarget.center(new THREE.Vector3()) : a.aimPoint.clone();
-      const dist = o.distanceTo(tgt);
+      let dist = o.distanceTo(tgt);
+      const lk = a.lockTarget && !a.lockTarget.dead ? a.lockTarget : null;
+      if (lk) {
+        // 着弾までに動く分だけ先を狙う（AIは難易度の偏差精度に従う）
+        const off0 = Math.min(14, Math.max(3.5, dist * (w.curveOff || 0.38)));
+        const lead0 = a.isPlayer ? 0.9 : 0.9 * (a.ai && a.ai.prof ? a.ai.prof.leadMul : 0.7);
+        const tf = Math.min(1.2, (dist * 1.25 + off0 * 0.5) / w.speed);
+        tgt.x += lk.vel.x * tf * lead0; tgt.z += lk.vel.z * tf * lead0;
+        dist = o.distanceTo(tgt);
+      }
       const mid = new THREE.Vector3().addVectors(o, tgt).multiplyScalar(0.5);
       const side = new THREE.Vector3().crossVectors(dir, UP).normalize();
       const off = Math.min(14, Math.max(3.5, dist * (w.curveOff || 0.38)));
@@ -862,7 +879,7 @@ export class WeaponSystem {
           p.vel.set(2 * it * (cv.c.x - cv.s.x) + 2 * t * (cv.e.x - cv.c.x), 2 * it * (cv.c.y - cv.s.y) + 2 * t * (cv.e.y - cv.c.y), 2 * it * (cv.c.z - cv.s.z) + 2 * t * (cv.e.z - cv.c.z)).setLength(p.w.speed);
         } else p.pos.addScaledVector(p.vel, dt);
       } else {
-        if (p.target && !p.target.dead && p.age > 0.1) {
+        if (p.target && !p.target.dead && p.age > 0.1 * (p.arc || 1)) {
           const desired = p.target.center(_v1).sub(p.pos).normalize();
           const cur = _v3.copy(p.vel).normalize();
           const ang = cur.angleTo(desired);
