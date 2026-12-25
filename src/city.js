@@ -2723,6 +2723,8 @@ export class City {
     const dEdge = H - Math.max(Math.abs(px), Math.abs(pz));
     const show = dEdge <= 8.0;
     if (grp.visible !== show) grp.visible = show;
+    // 遠いうちは薄く、近づくほど濃く（外周の道路にいる間ずっと濃い壁で景色がさえぎられるのを防ぐ）
+    if (show && this.boundaryWallMat) { const k = 1 - Math.max(0, dEdge) / 8; this.boundaryWallMat.opacity = 0.06 + 0.5 * k * k; }
   }
 
   // 最低画質(off)では細かい装飾を省いて三角形数を抑える。mobile でも細かい装飾（給水塔・街灯アーム・灯器・庇・信号板）は省く
