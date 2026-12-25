@@ -161,6 +161,38 @@ class AudioSys {
     this._noise(0.8, 0.9, o, 'lowpass', 5000, 120, 0.8);
     this._osc('sine', 1800, 300, 0.3, 0.25, o);
   }
+  // ---- 狙撃3種の着弾音（発射音と対になる音色。3種で聞き分けられるよう別々） ----
+  // イーグレット：鋭く澄んだ「カァンッ」（高く抜ける金属音＋空気の抜け）
+  _s_impactEaglet(v) {
+    if (this._throttle('impE', 45)) return;
+    const o = this._out(v * 0.5, 0.3);
+    this._osc('triangle', 2600, 1500, 0.16, 0.5, o);
+    this._osc('sine', 3900, 2800, 0.1, 0.28, o, 0.015);
+    this._noise(0.07, 0.36, o, 'highpass', 6500, 3000);
+  }
+  // ライトニング：電気が走る「バチッ」（ごく短い高域のパルスを2つ）
+  _s_impactLightning(v) {
+    if (this._throttle('impL', 35)) return;
+    const o = this._out(v * 0.42, 0.14);
+    this._osc('square', 4400, 3200, 0.03, 0.3, o);
+    this._osc('sawtooth', 2600, 4100, 0.03, 0.26, o, 0.028);
+    this._noise(0.05, 0.36, o, 'highpass', 8200, 4800);
+  }
+  // アイビス：重く沈む「ドン」（低い胴に響く一撃）
+  _s_impactIbis(v) {
+    const o = this._out(v * 0.95, 0.55);
+    this._osc('sine', 135, 38, 0.42, 0.9, o);
+    this._osc('triangle', 300, 72, 0.22, 0.32, o, 0.01);
+    this._noise(0.3, 0.55, o, 'lowpass', 1500, 90);
+  }
+  // 頭に当てた時だけ鳴る専用の短い音（頭部命中を知らせる「キィンッ」）
+  _s_headshot(v) {
+    if (this._throttle('hs', 30)) return;
+    const o = this._out(v * 0.55, 0.12);
+    this._osc('sine', 2100, 3150, 0.09, 0.5, o);
+    this._osc('triangle', 3150, 4200, 0.06, 0.26, o, 0.02);
+    this._noise(0.03, 0.25, o, 'highpass', 7000, 5000);
+  }
   _s_lead(v) {
     const o = this._out(v * 0.6, 0.3);
     this._osc('square', 260, 60, 0.2, 0.4, o);

@@ -1497,7 +1497,7 @@ export class Game {
       this.ui.hitMarker(blocked, t.hp <= 0, !!head);
       this.ui.damageNumber(t, dmg, blocked, !!head, point, absorbed);
       this.ui.enemyHpHit(t);
-      audio.play(blocked ? 'shieldHit' : 'hit', null, 0.8);
+      audio.play(blocked ? 'shieldHit' : (head ? 'headshot' : 'hit'), null, 0.8);
       this.hitstop = Math.max(this.hitstop, blocked ? 0.012 : 0.028);
     }
     if (t.isPlayer && dmg > 0) {

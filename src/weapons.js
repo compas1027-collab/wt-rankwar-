@@ -263,7 +263,10 @@ export class WeaponSystem {
     this.particles.burst(o, 4, _c.set(w.color).multiplyScalar(1.5), 2, 0.12, 0.25);
     if (w.beam) this._beamShot(a, w, o, dir);
     else if (w.hitscan) this._hitscan(a, w, o, dir);
-    else this._spawnProj(a, w, o, dir);
+    else {
+      this._spawnProj(a, w, o, dir);
+      if (w.tracerDur) this._tracerFlash(o, dir, w);
+    }
     if (w.mag && !force && (a.mag[key] || 0) <= 0) this.startReload(a);
     return true;
   }
@@ -383,12 +386,13 @@ export class WeaponSystem {
       if (ah) {
         end = origin.clone().addScaledVector(dir, ah.t);
         const hm = this._headshotMul(w, end.y, ah.actor);
+        audio.play(w.impactSound || 'impact', end);
         this.hitActor(ah.actor, w.dmg * hm, a, dir, { pierce: w.shieldPierce || 0, point: end, head: hm > 1 });
         break;
       }
       if (!wh) { end = origin.clone().addScaledVector(dir, remain); break; }
       end = wh.point;
-      this._impactFx(wh.point, w.color, dir);
+      this._impactFx(wh.point, w.color, dir, 6, w.impactSound);
       if (wh.tile) {
         const broke = this.city.damageTile(wh.tile, w.wallDmg, wh.point, a);
         // ガラスや軽い物は貫通して進む
@@ -398,7 +402,16 @@ export class WeaponSystem {
       }
       break;
     }
-    this._beamFx(o, end, w.color, 0.045, 0.28);
+    // イーグレット：細い弾道の線を0.2秒残す（tracerWidth/tracerDur）
+    this._beamFx(o, end, w.color, w.tracerWidth || 0.035, w.tracerDur || 0.2);
+  }
+
+  // ライトニング：短く光る弾道（発射方向へ短い直線を一瞬だけ出す。連射しても重ならないよう短命）
+  _tracerFlash(o, dir, w) {
+    const len = w.tracerLen || 14;
+    const hit = this.city.raycast(o, dir, len);
+    const end = o.clone().addScaledVector(dir, hit ? hit.t : len);
+    this._beamFx(o, end, w.color, w.tracerWidth || 0.04, w.tracerDur || 0.09);
   }
 
   _beamShot(a, w, o, dir) {
@@ -411,7 +424,7 @@ export class WeaponSystem {
         // 市街地の床スラブ・階段など（static）は従来通り貫通させる
         if (h.col && h.col.kind === 'staticWall') {
           endT = h.t;
-          this._impactFx(o.clone().addScaledVector(dir, h.t), w.color, dir, 10);
+          this._impactFx(o.clone().addScaledVector(dir, h.t), w.color, dir, 10, w.impactSound);
           break;
         }
         continue;
@@ -419,7 +432,7 @@ export class WeaponSystem {
       if (!h.tile.alive) continue;
       const pt = o.clone().addScaledVector(dir, h.t);
       this.city.damageTile(h.tile, w.wallDmg, pt, a);
-      this._impactFx(pt, w.color, dir, 10);
+      this._impactFx(pt, w.color, dir, 10, w.impactSound);
       pierced++;
       if (pierced >= w.pierceWalls) { endT = h.t; break; }
     }
@@ -430,11 +443,14 @@ export class WeaponSystem {
       if (h === null) continue;
       const pt = o.clone().addScaledVector(dir, h);
       const hm = this._headshotMul(w, pt.y, e);
+      audio.play(w.impactSound || 'impact', pt);
       this.hitActor(e, w.dmg * hm, a, dir, { pierce: w.shieldPierce, point: pt, head: hm > 1 });
     }
     const end = o.clone().addScaledVector(dir, endT);
-    this._beamFx(o, end, w.color, 0.32, 0.55);
-    this._beamFx(o, end, 0xffffff, 0.1, 0.4);
+    // 見た目の太さを新しい当たり判定（beamRadius）に合わせる
+    const bw = w.beamRadius || 0.32;
+    this._beamFx(o, end, w.color, bw, 0.55);
+    this._beamFx(o, end, 0xffffff, bw * 0.32, 0.4);
     for (let k = 0; k < 30; k++) {
       const t = Math.random();
       _v1.lerpVectors(o, end, t);
@@ -844,9 +860,11 @@ export class WeaponSystem {
     }
     this._updateProjs(dt);
     for (const b of this.beams) if (b.t > 0) {
-      b.t -= dt; const k = Math.max(0, b.t / b.dur);
+      b.t -= dt;
+      // 浮動小数の端数を切り上げて、指定時間（イーグレットは0.2秒=12ステップ）で消す
+      if (b.t <= 1e-4) { b.t = 0; b.mesh.material.opacity = 0; b.mesh.visible = false; continue; }
+      const k = Math.max(0, b.t / b.dur);
       b.mesh.material.opacity = k; b.mesh.scale.x = b.mesh.scale.z = b.w * (0.4 + 0.6 * k);
-      if (b.t <= 0) b.mesh.visible = false;
     }
     for (const s of this.slashes) if (s.t > 0) {
       s.t -= dt; const k = Math.max(0, s.t / s.dur);
@@ -980,10 +998,13 @@ export class WeaponSystem {
         _m.makeScale(p.size, p.size, p.size).setPosition(p.pos);
         this.coreMesh.setMatrixAt(n, _m); this.coreMesh.setColorAt(n, p.color);
         const sp = p.vel.length();
-        const tl = Math.min(p.wave ? 1.5 : (p.lead ? 1 : 6), sp * 0.035) + 0.2;
+        // ライトニングだけ短く光る弾道（トレイルを短く・少し太く）
+        const lightTracer = p.w.key === 'lightning';
+        const tl = Math.min(p.wave ? 1.5 : (p.lead ? 1 : (lightTracer ? 2.2 : 6)), sp * 0.035) + 0.2;
         _v3.copy(p.vel).negate().normalize();
         _q.setFromUnitVectors(UP, _v3);
-        _m.compose(p.pos, _q, _s.set(p.size * 1.6, tl, p.size * 1.6));
+        const tw = p.size * (lightTracer ? 2.4 : 1.6);
+        _m.compose(p.pos, _q, _s.set(tw, tl, tw));
         this.trailMesh.setMatrixAt(n, _m); this.trailMesh.setColorAt(n, p.color);
         n++;
       }
