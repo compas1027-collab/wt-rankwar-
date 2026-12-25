@@ -88,6 +88,25 @@ export const COMMENTARY_SCENES = {
       '残り30秒を切りました！',
     ],
   },
+  // 建物の崩壊（市街地の1〜2階建て）。名前は倒された人（{name}）
+  collapse: {
+    priority: 45, label: '建物の崩壊',
+    lines: [
+      '建物が崩壊！砂煙が上がる',
+      '激しい音を立てて建物が崩れた！',
+      '建物が崩れ落ちた！',
+      '崩壊！瓦礫の山と化した',
+    ],
+  },
+  collapse_kill: {
+    priority: 65, label: '崩壊によるベイルアウト',
+    lines: [
+      '{name}、崩壊に巻き込まれた！',
+      '建物の崩壊で{name}がベイルアウト！',
+      '{name}、瓦礫の下敷きに！',
+      '崩壊が{name}を飲み込んだ！',
+    ],
+  },
   match_end: {
     priority: 100, label: '試合終了',
     lines: [

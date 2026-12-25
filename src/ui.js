@@ -52,6 +52,7 @@ const DEFAULTS = {
   damageNumbers: true, enemyHpBars: true,
   randomSpawn: true,
   mapSize: null, mapSizeManual: false,   // 市街地の広さ（狭い／ふつう／広い）。null＝チーム数に合わせる
+  buildingCollapse: true,                // 建物の崩壊（市街地の1〜2階建て）：あり／なし（初期値あり・保存する）
   _v: SETTINGS_VERSION,
 };
 
@@ -998,7 +999,7 @@ export class UI {
     if (label) label.textContent = cur ? `指示：${COMMANDS[cur].name}` : '指示：なし';
   }
 
-  bailoutNotice(victim, killer, voluntary = false) {
+  bailoutNotice(victim, killer, voluntary = false, cause = null) {
     const feed = $('bailoutFeed');
     if (!feed) return;
     const el = document.createElement('div');
@@ -1009,7 +1010,9 @@ export class UI {
     if (vc) el.style.borderLeftColor = vc;
     const who = victim.isPlayer ? 'あなた' : `${victim.name}隊員`;
     el.innerHTML = voluntary ? `<b>${who}</b> 自発的ベイルアウト！<small>／ 得点なし</small>`
-      : `<b>${who}</b> ベイルアウト！${killer ? `<small>／ <span style="color:${kc || '#9fc0e0'}">${killer.name}</span> の攻撃</small>` : ''}`;
+      : cause === 'collapse'
+        ? `<b>${who}</b> 崩壊に巻き込まれた！${killer ? `<small>／ <span style="color:${kc || '#9fc0e0'}">${killer.name}</span> の破壊工作</small>` : '<small>／ 得点なし</small>'}`
+        : `<b>${who}</b> ベイルアウト！${killer ? `<small>／ <span style="color:${kc || '#9fc0e0'}">${killer.name}</span> の攻撃</small>` : ''}`;
     feed.prepend(el);
     while (feed.children.length > 4) feed.lastChild.remove();
     setTimeout(() => el.classList.add('out'), 4200);
@@ -1067,6 +1070,7 @@ export class UI {
     this._buildDiffRow();
     this._buildStageRow();
     this._buildMapSizeRow();
+    this._buildCollapseRow();
     this._buildRuleRow();
     this._buildTimeRow();
     this._buildTeamCountRow();
@@ -1169,6 +1173,41 @@ export class UI {
     this.settings.mapSize = this.setup.mapSize;
     this.settings.mapSizeManual = !!this.setup.mapSizeManual;
     this.saveSettings();
+  }
+
+  // ---------- 建物の崩壊（あり／なし） ----------
+  // ステージが市街地（昼・夜・霧雪）のときだけ表示。河川敷・モールでは隠す。初期値あり・保存する
+  _buildCollapseRow() {
+    const row = $('formCollapse');
+    if (!row) return;
+    const stage = STAGES[this.setup.stage || 'city_day'];
+    if (!stage || stage.layout !== 'city') { row.style.display = 'none'; row.innerHTML = ''; return; }
+    row.style.display = '';
+    row.innerHTML = '';
+    const on = this.settings.buildingCollapse !== false;
+    const label = document.createElement('span'); label.className = 'form-label'; label.textContent = '建物の崩壊';
+    row.appendChild(label);
+    const wrap = document.createElement('div'); wrap.className = 'seg-btns'; wrap.id = 'collapseBtns';
+    for (const [val, name] of [[true, 'あり'], [false, 'なし']]) {
+      const b = document.createElement('button'); b.type = 'button';
+      b.dataset.collapse = val ? 'on' : 'off'; b.id = 'collapse_' + (val ? 'on' : 'off');
+      b.className = 'seg' + (on === val ? ' on' : ''); b.textContent = name;
+      b.addEventListener('click', () => { if (on === val) return; audio.play('ui'); this._setBuildingCollapse(val); });
+      wrap.appendChild(b);
+    }
+    row.appendChild(wrap);
+    const desc = document.createElement('span'); desc.id = 'collapseDesc'; desc.className = 'stage-desc';
+    desc.textContent = on
+      ? '市街地の1〜2階建ての建物は、1階の壁・柱が半分以上（または柱4本のうち3本）壊れると、予告のあと崩れ落ちる。'
+      : '建物は崩れない（今までどおり）。';
+    row.appendChild(desc);
+  }
+
+  _setBuildingCollapse(on) {
+    this.settings.buildingCollapse = !!on;
+    this.saveSettings();
+    if (this.game && this.game.city && this.game.city.setCollapseEnabled) this.game.city.setCollapseEnabled(!!on);
+    this._buildCollapseRow();
   }
 
   _buildAutoRow() {
@@ -1366,7 +1405,7 @@ export class UI {
     sel.id = 'stageSel'; sel.className = 'preset-sel';
     for (const k of STAGE_ORDER) sel.add(new Option(STAGES[k].name, k));
     sel.value = this.setup.stage || 'city_day';
-    sel.addEventListener('change', () => { this.setup.stage = sel.value; this._syncStageDesc(); this._buildMapSizeRow(); audio.play('ui'); });
+    sel.addEventListener('change', () => { this.setup.stage = sel.value; this._syncStageDesc(); this._buildMapSizeRow(); this._buildCollapseRow(); audio.play('ui'); });
     row.appendChild(sel);
     const desc = document.createElement('span'); desc.id = 'stageDesc'; desc.className = 'stage-desc';
     desc.textContent = STAGES[sel.value].desc;
@@ -2180,6 +2219,32 @@ export class UI {
     const mh = this.mmHalf != null ? this.mmHalf : 130;
     ctx.translate(-(p.pos.x + mh) * this.mmScale, -(p.pos.z + mh) * this.mmScale);
     ctx.drawImage(this.mmBase, 0, 0);
+    // 崩れ落ちた建物は、ミニマップの印を「がれき」に変える（建物の四角と階数を上書き）
+    if (city.collapseBuildings && city.collapseBuildings.length) {
+      const ms = this.mmScale;
+      for (const b of city.collapseBuildings) {
+        if (b.collapse.state !== 'rubble') continue;
+        const px0 = (b.x0 + mh) * ms, pz0 = (b.z0 + mh) * ms, pw = (b.x1 - b.x0) * ms, pd = (b.z1 - b.z0) * ms;
+        ctx.fillStyle = '#262c36';
+        ctx.fillRect(px0 - 3, pz0 - 3, pw + 6, pd + 6);
+        // がれきの山（不規則な影＋山の盛り上がり）
+        const cxr = px0 + pw / 2, czr = pz0 + pd / 2, R = Math.max(8, Math.min(pw, pd) * 0.48);
+        ctx.fillStyle = '#8a7862'; ctx.strokeStyle = '#e0d0ae'; ctx.lineWidth = Math.max(1.5, R * 0.09);
+        ctx.beginPath();
+        const n = 9;
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2;
+          const rad = R * (0.72 + 0.34 * Math.abs(Math.sin(i * 2.3 + b.id * 1.7)));
+          const x = cxr + Math.cos(a) * rad * 1.08, z = czr + Math.sin(a) * rad * 0.92;
+          i ? ctx.lineTo(x, z) : ctx.moveTo(x, z);
+        }
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#b8a688';
+        ctx.beginPath(); ctx.moveTo(cxr, czr - R * 0.62); ctx.lineTo(cxr + R * 0.52, czr + R * 0.38); ctx.lineTo(cxr - R * 0.52, czr + R * 0.38); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#5d5142';
+        for (let i = 0; i < 4; i++) { const a = i * 1.7 + b.id; const x = cxr + Math.cos(a) * R * 0.5, z = czr + Math.sin(a) * R * 0.42; ctx.fillRect(x - R * 0.12, z - R * 0.1, R * 0.24, R * 0.2); }
+      }
+    }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const cy = Math.cos(game.camYaw), sy = Math.sin(game.camYaw);
     const toMM = (x, z) => { const dx = (x - p.pos.x) * k, dz = (z - p.pos.z) * k; return [W / 2 + dx * cy - dz * sy, H / 2 + dx * sy + dz * cy]; };

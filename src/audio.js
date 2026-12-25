@@ -479,6 +479,23 @@ class AudioSys {
     this._noise(0.7, 0.8, o, 'lowpass', 1200, 90, 0.8);
     this._osc('sine', 80, 35, 0.4, 0.5, o);
   }
+  // 建物の崩撞：予告中のきしむ音（低いうなり＋金属のきしみ）
+  _s_creak(v) {
+    if (this._throttle('creak', 140)) return;
+    const o = this._out(v * 0.6, 0.6);
+    this._noise(0.45, 0.55, o, 'bandpass', 420, 170, 7);
+    this._osc('sawtooth', 95, 60, 0.5, 0.22, o);
+    this._osc('square', 290, 185, 0.28, 0.07, o, 0.12);
+  }
+  // 崩れ落ちる瞬間の大きな地鳴り
+  _s_collapse(v) {
+    if (this._throttle('clp', 250)) return;
+    const o = this._out(v * 0.95, 0.7);
+    this._noise(1.5, 0.95, o, 'lowpass', 900, 45, 0.8);
+    this._noise(0.9, 0.5, o, 'bandpass', 700, 160, 1.2, 0.15);
+    this._osc('sine', 62, 24, 1.1, 0.55, o);
+    this._osc('triangle', 140, 48, 0.8, 0.22, o, 0.05);
+  }
   _s_impact(v) {
     if (this._throttle('imp', 35)) return;
     const o = this._out(v * 0.3, 0.1);

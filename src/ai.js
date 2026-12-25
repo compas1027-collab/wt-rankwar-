@@ -24,6 +24,8 @@ export class AIController {
     this.isSniper = actor.loadout.main !== 'lightning' && WEAPONS[actor.loadout.main].kind === 'sniper';
     // 近接武器がメインのAI（攻撃手）：間合いへ詰める接近行動を使う
     this.meleeMain = WEAPONS[actor.loadout.main].kind === 'melee';
+    // 建物の崩壊：予告から逃げる状態（_fleeB：逃げる対象の建物、_fleeT：気づくまでの残り秒）
+    this._fleeB = null; this._fleeT = 0; this._seenCollapseV = -1;
   }
 
   // 難易度の切り替え（ポーズ中に変更しても即反映）
@@ -58,7 +60,7 @@ export class AIController {
     return best;
   }
 
-  reset() { this.path = []; this.pi = 0; this.target = null; this.seenT = 0; this.perch = null; this.mode = 'roam'; this.shieldT = 0; this.shieldRestT = 0; this.adsT = 0; this.adsCoolT = 0; this._huntT = 0; this._huntDest = null; this.searchGoal = null; this.lastKnownT = 0; }
+  reset() { this.path = []; this.pi = 0; this.target = null; this.seenT = 0; this.perch = null; this.mode = 'roam'; this.shieldT = 0; this.shieldRestT = 0; this.adsT = 0; this.adsCoolT = 0; this._huntT = 0; this._huntDest = null; this.searchGoal = null; this.lastKnownT = 0; this._fleeB = null; this._fleeT = 0; this._seenCollapseV = -1; this.stuckT = 0; this._dest = null; this.goal = null; }
 
   enemies() { return this.game.actors.filter(e => !e.dead && e.team !== this.a.team); }
 
@@ -145,6 +147,53 @@ export class AIController {
     const P = this.prof;
     inp.attack = false; inp.shield = false; inp.jump = false; inp.dash = false; inp.opt = false; inp.opt2 = false; inp.mx = 0; inp.mz = 0; inp.speed = 0;
     if (a.dead || g.phase !== 'playing') return;
+    // ---- 建物の崩壊：予告が出た建物（中・屋上）にいるAIは外へ逃げる。難易度が低いほど気づくのが遅い ----
+    const city = g.city;
+    const warnB = city.warnBuildingAt ? city.warnBuildingAt(a.pos.x, a.pos.y, a.pos.z) : null;
+    if (warnB) {
+      if (this._fleeB !== warnB) {
+        this._fleeB = warnB;
+        this._fleeT = Math.max(0.06, Math.min(2.2, (this.prof.reactMul === undefined ? 1.8 : this.prof.reactMul) * 0.45));
+        this.path = []; this.pi = 0; this.repathT = 0; this._dest = null;
+      }
+      this._fleeT -= dt;
+      if (this._fleeT <= 0) {
+        this.mode = 'flee'; a.lockTarget = null; a.ads = false;
+        // 屋上・上の階（高いところ）にいる時は、階段を降りるより近い縁へ走って飛び降りる（落下ダメージなし）
+        if (a.pos.y > 2.2 && a.onGround) {
+          const dL = a.pos.x - warnB.x0, dR = warnB.x1 - a.pos.x, dN = a.pos.z - warnB.z0, dS = warnB.z1 - a.pos.z;
+          const m = Math.min(dL, dR, dN, dS);
+          let tx = a.pos.x, tz = a.pos.z;
+          if (m === dL) tx = warnB.x0 - 1.3; else if (m === dR) tx = warnB.x1 + 1.3; else if (m === dN) tz = warnB.z0 - 1.3; else tz = warnB.z1 + 1.3;
+          const ddx = tx - a.pos.x, ddz = tz - a.pos.z, ll = Math.hypot(ddx, ddz) || 1;
+          inp.mx = ddx / ll; inp.mz = ddz / ll; inp.speed = BODY.run * (this.prof.moveMul === undefined ? 1 : this.prof.moveMul);
+          this.lastPos.copy(a.pos);
+          return;
+        }
+        const dest = city.fleePointFor(warnB, a.pos);
+        if (dest) {
+          this.followPath(dest, dt);
+          if (Math.hypot(dest.x - a.pos.x, dest.z - a.pos.z) < 0.7 && Math.abs(dest.y - a.pos.y) < 1.5) { inp.mx = 0; inp.mz = 0; inp.speed = 0; }
+        }
+        this.lastPos.copy(a.pos);
+        return;
+      }
+    } else if (this._fleeB) { this._fleeB = null; this._fleeT = 0; this.path = []; this.pi = 0; this.repathT = 0; this._dest = null; }
+    // ---- 崩れた・崩れそうな建物を目的地にしていたら、すぐに目的地を選び直す ----
+    if (city._collapseVersion !== this._seenCollapseV) {
+      this._seenCollapseV = city._collapseVersion;
+      const badB = (b) => !!(b && b.collapse && (b.collapse.state === 'warning' || b.collapse.state === 'sinking' || b.collapse.state === 'rubble'));
+      const nodeBad = (n) => !!(n && (n._dead || badB(n.b)));
+      const posBad = (p) => { if (!p) return false; return badB(city.buildingAt(p.x, p.y, p.z)) || (p.y > 0.5 && badB(city.buildingAt(p.x, 0, p.z))); };
+      let dirt = false;
+      if (this.path && this.path.some(nodeBad)) { this.path = []; this.pi = 0; dirt = true; }
+      if (this._dest && posBad(this._dest)) { this._dest = null; this.path = []; this.pi = 0; dirt = true; }
+      if (this.goal && posBad(this.goal)) { this.goal = null; dirt = true; }
+      if (this.searchGoal && posBad(this.searchGoal)) { this.searchGoal = null; dirt = true; }
+      if (this._huntDest && (nodeBad(this._huntDest) || posBad(this._huntDest))) { this._huntDest = null; this._huntT = 0; dirt = true; }
+      if (this.perch && (this.perch._dead || badB(this.perch.b) || posBad(this.perch))) { this.perch = null; this.perchT = 0; dirt = true; }
+      if (dirt) { this.repathT = 0; this.stuckT = 0; this.detourT = 0; }
+    }
     this.thinkT -= dt;
     if (this.thinkT <= 0) { this.thinkT = (0.2 + Math.random() * 0.1) * P.thinkMul; this.perceive(); }
     // バッグワーム・カメレオンの相手は見失いやすい
@@ -495,6 +544,7 @@ export class AIController {
     let best = null, bs = 1e9;
     for (const n of city.nodes) {
       if (n.kind !== 'roofEdge' && n.kind !== 'window' && n.kind !== 'roof') continue;
+      if (n.b && n.b.collapse && (n.b.collapse.state === 'warning' || n.b.collapse.state === 'sinking' || n.b.collapse.state === 'rubble')) continue;
       if (n.y < 3.8) continue; // 2F以上の高所だけ
       const d = Math.hypot(n.x - targetPos.x, n.z - targetPos.z);
       const maxD = this.hasOption('bagworm') || this.isSniper ? 110 : 85;
@@ -509,6 +559,7 @@ export class AIController {
       let bd = 1e9;
       for (const n of city.nodes) {
         if (n.kind !== 'window' && n.kind !== 'roofEdge' && n.kind !== 'approach') continue;
+        if (n.b && n.b.collapse && (n.b.collapse.state === 'warning' || n.b.collapse.state === 'sinking' || n.b.collapse.state === 'rubble')) continue;
         if (n.y < 3.8) continue;
         const d = Math.hypot(n.x - this.a.pos.x, n.z - this.a.pos.z);
         if (d < bd) { bd = d; best = n; }
@@ -522,7 +573,9 @@ export class AIController {
   _navTarget(p) {
     const city = this.game.city;
     let nd = null, bd = 1e9;
-    const bAt = city.buildingAt(p.x, p.y, p.z);
+    let bAt = city.buildingAt(p.x, p.y, p.z);
+    // 崩れそう・崩れた建物の中へは経路点を取らない（外の最寄りに使う）
+    if (bAt && bAt.collapse && (bAt.collapse.state === 'warning' || bAt.collapse.state === 'sinking' || bAt.collapse.state === 'rubble')) bAt = null;
     for (const n of city.nodes) {
       if (Math.abs(n.y - p.y) > 2.6) continue;
       if ((n.b || null) !== (bAt || null)) continue;

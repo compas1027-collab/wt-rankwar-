@@ -1202,6 +1202,7 @@ class PropCellBatch {
       const b = this.cells[j * this.n + i]; if (!b.pos.length) continue;
       const m = new THREE.Mesh(b.build(), mat.clone());
       m.castShadow = false; m.receiveShadow = true; scene.add(m);
+      b._mesh = m;   // 建物ごとの面の範囲を隠すとき、このバッチのジオメトリを引くために使う
       const x0 = -this.half + i * this.size, z0 = -this.half + j * this.size;
       out.push({ mesh: m, mat: m.material, x0, z0, x1: x0 + this.size, z1: z0 + this.size, op: 1, hidden: false });
     }
@@ -1254,6 +1255,21 @@ const OUTER_ZONE_PLAN = {
 };
 const OUTER_SECTORS = ['N', 'E', 'S', 'W'];
 
+// ===== 建物の崩壊（市街地の1〜2階建てのみ） =====
+// ・1階の壁・柱・枠（ガラス・ドア・棚・照明は数えない）の50%以上が壊れた、または1階の柱4本のうち3本が壊れた
+// ・条件を満たしたら2.5秒の予告（きしむ音・砂ぼこり・小さな揺れ）→約1.2秒で屋根と床が沈む→高さ1m以下のがれき
+// ・同時に崩れるのは1棟だけ（続けて起きた分は順番待ち）
+export const COLLAPSE = {
+  wallRatio: 0.5, pillarsToTrip: 3, pillarCount: 4,
+  warningSec: 2.5, sinkSec: 1.2,
+  damage: 60, shieldedMul: 0.5,
+  rubbleInnerH: 1.0, rubbleMidH: 0.72, rubbleOuterH: 0.4, rubbleOuterMargin: 1.0, rubbleInnerInset: 1.0,
+  nearMsgDist: 12, fleeMargin: 2.6,
+  eligibleMaxFloors: 2,
+};
+// 建物に付かない（通り・区画の）小物かどうか。建物の付属物は _captureRanges で記録する
+const COLLAPSE_ROLES = ['floor', 'roof', 'prop', 'glow', 'light', 'sign', 'neon'];
+
 const _v = new THREE.Vector3();
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -1299,6 +1315,16 @@ export class City {
     this._stamp = 1;
     this.onTileBreak = null; // (tile, point) => {}
     this.stats = { broken: 0 };
+    // 建物の崩壊（市街地の1〜2階建て）。collapseEnabled=false のときは今までの動きのまま何もしない
+    this.collapseEnabled = opts.collapse !== undefined ? !!opts.collapse : true;
+    this.collapseBuildings = [];
+    this._collapseActive = null; this._collapseQueue = []; this._collapseVersion = 0;
+    this._collapseGroup = null; this._collapseTempGeos = [];
+    this.rubbleBatch = null; this.rubbleMesh = null; this.rubbleMat = null;
+    this._rubbleNodes = []; this._nodeSerial = 0; this._baseNodes = null;
+    this._dust = null;
+    this._curB = null;
+    this.onCollapseWarning = null; this.onCollapseSink = null; this.onCollapseDone = null; this.onCollapseChange = null;
     // 看板・シャッターのアトラスUV（cell 0-7: 看板、8-9: シャッター）
     this._uv = [];
     for (let i = 0; i < 8; i++) this._uv.push({ u0: 0, u1: 1, v0: 1 - (i + 1) * 64 / 1024, v1: 1 - i * 64 / 1024 });
@@ -1330,6 +1356,10 @@ export class City {
     this.debrisMesh = null;
     this.mall = null; this._extraPools = null;
     this.allNodes = null; this.allStreetNodes = null; this.boundaryWall = null; this.boundaryWallTex = null; this.boundaryWallMat = null; this.boundaryWallMeshes = null;
+    this.collapseBuildings = []; this._collapseActive = null; this._collapseQueue.length = 0; this._collapseTempGeos.length = 0;
+    this._collapseGroup = null; this.rubbleBatch = null; this.rubbleMesh = null; this.rubbleMat = null; this._dust = null;
+    this._rubbleNodes = []; this._baseNodes = null; this._curB = null;
+    for (const b of this.buildings) if (b.collapse) { b.collapse = null; }
   }
 
   // ====== 構築 ======
@@ -1448,10 +1478,12 @@ export class City {
     const floorMat = this.floorMat = new THREE.MeshStandardMaterial({ map: floorTexture(), roughness: 0.82, metalness: 0.02, envMapIntensity: 0.35 });
     const stat = new THREE.Mesh(this.batch.build(), floorMat);
     stat.castShadow = false; stat.receiveShadow = true; s.add(stat);
+    this.batch._mesh = stat;
     // 屋上の防水面
     const roofMat = this.roofMat = new THREE.MeshStandardMaterial({ map: roofTexture(), roughness: 0.9, metalness: 0.03, envMapIntensity: 0.4 });
     const roof = new THREE.Mesh(this.roofBatch.build(), roofMat);
     roof.castShadow = false; roof.receiveShadow = true; s.add(roof);
+    this.roofBatch._mesh = roof;
     // 街プロップ（信号機・ガードレール・自販機・屋上手すり等）を区画ごとに結合描画。影は落とさない
     const propMat = this.propMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.28, envMapIntensity: 0.7 });
     this.propCells = this.propBatch.buildCells(s, propMat);
@@ -1465,9 +1497,11 @@ export class City {
     const glowMat = this.glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
     const glows = new THREE.Mesh(this.glowBatch.build(), glowMat);
     s.add(glows);
+    this.glowBatch._mesh = glows;
     const lightMat = this.lightMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.5, 1.3) });
     const lights = new THREE.Mesh(this.lightBatch.build(), lightMat);
     s.add(lights);
+    this.lightBatch._mesh = lights;
     // 店舗看板・シャッター（アトラス1枚にまとめて描画）
     if (this.signBatch.pos.length) {
       const signTex = shopAtlasTexture();
@@ -1476,6 +1510,7 @@ export class City {
       signMesh.castShadow = false; signMesh.receiveShadow = false;
       s.add(signMesh);
       this.signMesh = signMesh;
+      this.signBatch._mesh = signMesh;
     }
     if (this.neonBatch.pos.length) {
       const na = neonAtlas();
@@ -1483,6 +1518,7 @@ export class City {
       const neonMesh = new THREE.Mesh(this.neonBatch.build(), this.neonMat);
       neonMesh.castShadow = false; neonMesh.receiveShadow = false; neonMesh.renderOrder = 3;
       s.add(neonMesh); this.neonMesh = neonMesh;
+      this.neonBatch._mesh = neonMesh;
     }
     // 外周セクターのメッシュを生成（市街地のみ）
     if (this.layout === 'city') this._finalizeSectorMeshes();
@@ -1490,6 +1526,7 @@ export class City {
     this._initDebris();
     this._initEscudoPool();
     this.flush();
+    if (this.layout === 'city') this._initCollapse();
     this._bindAssets();
   }
 
@@ -1517,11 +1554,17 @@ export class City {
   _buildShadowProxy() {
     if (!this.buildings.length) return;
     const bb = new BoxBatch();
-    for (const b of this.buildings) bb.box(b.x0 - 0.15, 0, b.z0 - 0.15, b.x1 + 0.15, b.height + 1.1, b.z1 + 0.15, 0.5);
+    for (const b of this.buildings) {
+      const v0 = bb.pos.length / 3, i0 = bb.idx.length;
+      bb.box(b.x0 - 0.15, 0, b.z0 - 0.15, b.x1 + 0.15, b.height + 1.1, b.z1 + 0.15, 0.5);
+      // 崩壊した建物の影だけ消せるよう、影プロキシの箱の範囲も覚えておく
+      b._shadowRanges = [{ batch: bb, role: 'shadow', vStart: v0, vCount: bb.pos.length / 3 - v0, idxStart: i0, idxCount: bb.idx.length - i0 }];
+    }
     const mat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false });
     const mesh = new THREE.Mesh(bb.build(), mat);
     mesh.castShadow = true; mesh.receiveShadow = false; mesh.frustumCulled = false; mesh.renderOrder = -10;
     this.scene.add(mesh);
+    bb._mesh = mesh;
     this.shadowProxy = mesh;
   }
 
@@ -1817,12 +1860,13 @@ export class City {
       }
       sec.mats = mut;
       const addM = (mesh, mat, small = false) => sec.meshes.push({ mesh, mat, baseOp: mat.opacity, baseTr: mat.transparent, baseDW: mat.depthWrite, small });
-      if (mut.floor) addM(mk(B.floor.build(), mut.floor, false, true), mut.floor);
-      if (mut.roof) addM(mk(B.roof.build(), mut.roof, false, true), mut.roof);
-      if (mut.prop) addM(mk(B.prop.build(), mut.prop, false, true), mut.prop, true);
-      if (mut.glow) addM(mk(B.glow.build(), mut.glow, false, false), mut.glow, true);
-      if (mut.light) addM(mk(B.light.build(), mut.light, false, false), mut.light, true);
-      if (mut.sign) addM(mk(B.sign.build(), mut.sign, false, false), mut.sign, true);
+      const mkB = (batch, geo, mat, cast, recv, small) => { const m = mk(geo, mat, cast, recv); batch._mesh = m; addM(m, mat, small); return m; };
+      if (mut.floor) mkB(B.floor, B.floor.build(), mut.floor, false, true);
+      if (mut.roof) mkB(B.roof, B.roof.build(), mut.roof, false, true);
+      if (mut.prop) mkB(B.prop, B.prop.build(), mut.prop, false, true, true);
+      if (mut.glow) mkB(B.glow, B.glow.build(), mut.glow, false, false, true);
+      if (mut.light) mkB(B.light, B.light.build(), mut.light, false, false, true);
+      if (mut.sign) mkB(B.sign, B.sign.build(), mut.sign, false, false, true);
       // 外周の壁・ガラスプールも距離フェードの対象にする（遠いセクターの建物ごと透明化→非表示）
       for (const mesh of sec.pools.wall.meshes) addM(mesh, mesh.material);
       for (const mesh of sec.pools.glass.meshes) addM(mesh, mesh.material);
@@ -2222,39 +2266,52 @@ export class City {
     const blockPlan = specs.map((s, k) => ({ ...s, bi: this.buildings.length + k }));
     const all = [...others, ...blockPlan];
     const tints = [C(0.94, 0.87, 0.8), C(0.84, 0.86, 0.9), C(0.92, 0.84, 0.78), C(0.86, 0.89, 0.84)];
+    const built = [];
     specs.forEach((s, k) => {
       const b = this._addBuilding({
         ...s, style: 'concrete', kind: 'alley', entType: (k % 5 === 0 ? 'shutter' : 'atrium'),
         outer: true, sector: z.sector, tint: tints[(k + z.i) % 4], others: all, bi: s.bi,
       });
+      built[k] = b;
       z.buildingIds.push(b.id);
       others.push({ x0: b.x0, z0: b.z0, w: b.w, d: b.d, bi: b.id });
     });
     // 細い路地（x = cx-4.875 と cx+4.875）の壁際の小物：室外機・木箱・縦配管・提灯（上）・ACダクト
+    // 建物が崩れた時に一緒に消えるよう、左右の棟の付属物として記録する
     const acC = C(0.82, 0.84, 0.87), crateC = C(0.55, 0.4, 0.26), pipeC = C(0.35, 0.38, 0.42), lampC = C(0.9, 0.35, 0.25);
     for (const ax of [cx - 4.875, cx + 4.875]) {
+      const leftCol = ax < cx ? 0 : 1;
       for (const az of [cz - 11.0, cz - 7.2, cz + 7.4, cz + 11.0]) {
+        const row = az < cz ? 0 : 1;
+        const bLeft = built[row * 3 + leftCol], bRight = built[row * 3 + leftCol + 1];
         const kk = r();
         if (kk < 0.4) {
           // 壁付け室外機（路地の片側に寄せて幅0.55）
-          pb.boxC(ax - 0.95, 0.15, az - 0.55, ax - 0.4, 0.95, az + 0.55, acC, 0.5);
-          pb.boxC(ax - 0.98, 0.35, az - 0.4, ax - 0.95, 0.8, az + 0.4, C(0.25, 0.28, 0.32), 0.5);
-          this._addCollider(ax - 0.95, 0.15, az - 0.55, ax - 0.4, 0.95, az + 0.55, null, 'static');
+          this._captureRanges(bLeft, () => {
+            pb.boxC(ax - 0.95, 0.15, az - 0.55, ax - 0.4, 0.95, az + 0.55, acC, 0.5);
+            pb.boxC(ax - 0.98, 0.35, az - 0.4, ax - 0.95, 0.8, az + 0.4, C(0.25, 0.28, 0.32), 0.5);
+            this._addCollider(ax - 0.95, 0.15, az - 0.55, ax - 0.4, 0.95, az + 0.55, null, 'static');
+          });
         } else if (kk < 0.7) {
-          pb.boxC(ax + 0.3, 0, az - 0.3, ax + 0.88, 0.62, az + 0.3, crateC, 0.5);
-          pb.boxC(ax + 0.36, 0.62, az - 0.24, ax + 0.82, 0.9, az + 0.24, crateC.clone().multiplyScalar(1.15), 0.5);
-          this._addCollider(ax + 0.3, 0, az - 0.3, ax + 0.88, 0.9, az + 0.3, null, 'static');
+          this._captureRanges(bRight, () => {
+            pb.boxC(ax + 0.3, 0, az - 0.3, ax + 0.88, 0.62, az + 0.3, crateC, 0.5);
+            pb.boxC(ax + 0.36, 0.62, az - 0.24, ax + 0.82, 0.9, az + 0.24, crateC.clone().multiplyScalar(1.15), 0.5);
+            this._addCollider(ax + 0.3, 0, az - 0.3, ax + 0.88, 0.9, az + 0.3, null, 'static');
+          });
         }
         // 壁の縦配管（当たり判定なし）
-        pb.boxC(ax - 1.02, 0, az + 1.6, ax - 0.95, 4.2, az + 1.7, pipeC, 0.5);
+        this._captureRanges(bLeft, () => { pb.boxC(ax - 1.02, 0, az + 1.6, ax - 0.95, 4.2, az + 1.7, pipeC, 0.5); });
       }
       // 路地に渡した提灯ひも（頭上・当たり判定なし）
       for (const az of [cz - 9.2, cz + 8.8]) {
-        pb.boxC(ax - 1.1, 2.9, az - 0.02, ax + 1.1, 2.95, az + 0.02, C(0.15, 0.15, 0.17), 0.5);
-        for (const off of [-0.6, 0, 0.6]) {
-          pb.boxC(ax + off - 0.14, 2.5, az - 0.14, ax + off + 0.14, 2.9, az + 0.14, lampC, 0.5);
-          this.glowBatch.boxC(ax + off - 0.11, 2.53, az - 0.15, ax + off + 0.11, 2.86, az + 0.15, C(1.6, 0.5, 0.3), 0.5);
-        }
+        const bLan = built[(az < cz ? 0 : 1) * 3 + leftCol];
+        this._captureRanges(bLan, () => {
+          pb.boxC(ax - 1.1, 2.9, az - 0.02, ax + 1.1, 2.95, az + 0.02, C(0.15, 0.15, 0.17), 0.5);
+          for (const off of [-0.6, 0, 0.6]) {
+            pb.boxC(ax + off - 0.14, 2.5, az - 0.14, ax + off + 0.14, 2.9, az + 0.14, lampC, 0.5);
+            this.glowBatch.boxC(ax + off - 0.11, 2.53, az - 0.15, ax + off + 0.11, 2.86, az + 0.15, C(1.6, 0.5, 0.3), 0.5);
+          }
+        });
       }
     }
     // 中央の広い路地の両端に小さな植え込み（奥側・コリドー外）
@@ -2614,8 +2671,11 @@ export class City {
   setPlayHalf(half) {
     if (this.layout !== 'city') { this.playHalf = this.worldHalf; return this.playHalf; }
     const H = Math.max(30, Math.min(this.worldHalf, Number.isFinite(+half) ? +half : this.worldHalf));
+    const changed = this.playHalf != null && Math.abs(this.playHalf - H) > 0.001;
     this.playHalf = H;
     this._playCullProps = H < this.worldHalf - 0.001;
+    // 広さを変えたら、崩れた建物も元に戻す（見た目・当たり判定・経路点・ミニマップのすべて）
+    if (changed) this._resetCollapse();
     if (this.onPlayHalfChange) this.onPlayHalfChange(H);   // game 側で開始位置の候補・視線キャッシュを作り直す
     this._applyPlayHalfNodes();
     if (this.boundaryWall) this._layoutBoundaryWall();
@@ -2645,23 +2705,18 @@ export class City {
   }
 
   _applyPlayHalfNodes() {
+    // allNodes は「生きている建物の経路点＋がれきの点」。崩れた建物の点は _dead でリンクからも外れている
     const all = this.allNodes || this.nodes;
-    if (this.playHalf >= this.worldHalf - 0.001) {
-      // 広い：元の全体へ完全に戻す（リンクの配列も元のものをそのまま使う）
-      for (const n of all) if (n._allLinks) n.links = n._allLinks;
-      this.nodes = this.allNodes || this.nodes;
-      this.streetNodes = this.allStreetNodes || this.streetNodes;
-      return;
-    }
+    const wide = this.playHalf >= this.worldHalf - 0.001;
     const lim = this.playHalf - 1.5;
     const inSet = new Set();
-    for (const n of all) if (Math.abs(n.x) <= lim && Math.abs(n.z) <= lim) inSet.add(n);
+    for (const n of all) if (wide || (Math.abs(n.x) <= lim && Math.abs(n.z) <= lim)) inSet.add(n);
     for (const n of all) {
       const src = n._allLinks || n.links;
-      n.links = inSet.has(n) ? src.filter(m => inSet.has(m)) : [];
+      n.links = inSet.has(n) ? src.filter(m => inSet.has(m) && !m._dead) : [];
     }
     this.nodes = all.filter(n => inSet.has(n));
-    this.streetNodes = (this.allStreetNodes || []).filter(n => inSet.has(n));
+    this.streetNodes = (this.allStreetNodes || this.streetNodes || []).filter(n => inSet.has(n));
   }
 
   // 戦場の境界の青い半透明の格子の壁（境界に近づいた時だけ出す。広いときは出さない）
@@ -2821,8 +2876,10 @@ export class City {
 
   // ---- コライダー ----
   _addCollider(x0, y0, z0, x1, y1, z1, tile = null, kind = 'static') {
-    const c = { minX: Math.min(x0, x1), minY: Math.min(y0, y1), minZ: Math.min(z0, z1), maxX: Math.max(x0, x1), maxY: Math.max(y0, y1), maxZ: Math.max(z0, z1), active: true, tile, kind, _s: 0 };
+    const b = this._curB;
+    const c = { minX: Math.min(x0, x1), minY: Math.min(y0, y1), minZ: Math.min(z0, z1), maxX: Math.max(x0, x1), maxY: Math.max(y0, y1), maxZ: Math.max(z0, z1), active: true, tile, kind, _s: 0, bId: b ? b.id : -1 };
     this.colliders.push(c);
+    if (b) { if (!b._bCols) b._bCols = []; b._bCols.push(c); }
     const cs = this.cell, g0 = this.gmin;
     const ix0 = Math.max(0, Math.floor((c.minX - g0) / cs)), ix1 = Math.min(this.gn - 1, Math.floor((c.maxX - g0) / cs));
     const iz0 = Math.max(0, Math.floor((c.minZ - g0) / cs)), iz1 = Math.min(this.gn - 1, Math.floor((c.maxZ - g0) / cs));
@@ -2852,6 +2909,7 @@ export class City {
     const t = { id: this.tiles.length, type, hp: def.hp, maxHp: def.hp, stage: 0, alive: true, parts: [], colliders: [], children: [], building,
       min: new THREE.Vector3(1e9, 1e9, 1e9), max: new THREE.Vector3(-1e9, -1e9, -1e9), center: new THREE.Vector3(), color: null };
     this.tiles.push(t);
+    if (building) { if (!building._tiles) building._tiles = []; building._tiles.push(t); }
     return t;
   }
   _tilePart(tile, pool, x0, y0, z0, x1, y1, z1, color, collide = true) {
@@ -2882,23 +2940,16 @@ export class City {
         continue;
       }
       if (t.alive && t.stage === 0 && t.hp === t.maxHp) continue;
-      t.alive = true; t.hp = t.maxHp; t.stage = 0;
-      for (const c of t.colliders) c.active = true;
-      for (const p of t.parts) {
-        if (p.pool) {
-          if (p.h && p.h.idx >= 0) p.pool.remove(p.h);
-          if (p.m0) p.h = p.pool.add(p.m0, p.c0 ? p.c0.clone() : null, 0);
-        } else if (p.mesh) {
-          p.mesh.visible = true;
-          if (p.col0 && p.mesh.material) p.mesh.material.color.copy(p.col0);
-        }
-      }
+      this._restoreTile(t);
     }
     for (const d of this.doors) { d.open = 0; d.broken = false; d._init = false; }
     for (let i = 0; i < this.debris.length; i++) { this.debris[i].on = false; this.debrisMesh.setMatrixAt(i, ZERO_M); }
     this.debrisMesh.count = 0;
     this.debrisMesh.instanceMatrix.needsUpdate = true;
     this.stats.broken = 0;
+    // 崩壊している建物・予告中・がれき・経路点・ミニマップの印をすべて元に戻す
+    const collapseWasActive = this._resetCollapse();
+    if (collapseWasActive) { this._applyPlayHalfNodes(); if (this.onCollapseChange) this.onCollapseChange(); }
     this.flush();
   }
 
@@ -2925,6 +2976,7 @@ export class City {
       kind: opt.kind || 'office', outer: !!opt.outer, sector: opt.sector || null,
       nodes: [],
       facade1: { S: [], N: [], W: [], E: [] },
+      _ranges: [], _shadowRanges: [], _poolParts: [], _tiles: [], _bCols: [],
     };
     b.cx = (b.x0 + b.x1) / 2; b.cz = (b.z0 + b.z1) / 2;
     b.height = b.floors * FLOOR_H;
@@ -2953,14 +3005,75 @@ export class City {
         b.fireEscape = { side, alongX, wallC, outSgn, start, len, floors: b.floors, nodeOut: 0.85 };
       }
     }
-    this.buildings.push(b);
-    this._buildShell(b);
-    this._buildFacadeDetails(b);
-    this._buildFireEscape(b);
-    this._buildScaffold(b);
-    this._buildInterior(b);
-    this._buildBuildingNodes(b);
+    // 建物の付属物（屋根・床・階段・小物・看板・明かり）を、まとめて描いているバッチの範囲として記録する
+    // （建物ごとに別メッシュへは分けず、崩れた時にその範囲のインデックスだけ無効化する）
+    const track = this._collapseTrackBatches();
+    const snap = track.map(q => [q.bt.pos.length / 3, q.bt.idx.length]);
+    const poolSnap = this._collapsePoolSnap();
+    this._curB = b;
+    try {
+      this.buildings.push(b);
+      this._buildShell(b);
+      this._buildFacadeDetails(b);
+      this._buildFireEscape(b);
+      this._buildScaffold(b);
+      this._buildInterior(b);
+      this._buildBuildingNodes(b);
+    } finally {
+      this._curB = null;
+    }
+    this._collapseRecordRanges(b, track, snap);
+    this._collapseCollectPools(b, poolSnap);
     return b;
+  }
+
+  // バッチに追加された範囲（頂点・面）を建物へ記録する
+  _collapseRecordRanges(b, track, snap) {
+    for (let i = 0; i < track.length; i++) {
+      const bt = track[i].bt, v0 = snap[i][0], i0 = snap[i][1];
+      const v1 = bt.pos.length / 3, i1 = bt.idx.length;
+      if (i1 > i0) b._ranges.push({ batch: bt, role: track[i].role, vStart: v0, vCount: v1 - v0, idxStart: i0, idxCount: i1 - i0 });
+    }
+  }
+  // fn の中で追加した分を建物の付属物として b._ranges に記録する（自販機・路地の室外機など、建物の外で作る付属物用）
+  _captureRanges(b, fn) {
+    if (!b) return fn();
+    const track = this._collapseTrackBatches();
+    const snap = track.map(q => [q.bt.pos.length / 3, q.bt.idx.length]);
+    const prevB = this._curB; this._curB = b;   // 中で作る当たり判定も、この建物の付属物として記録する
+    let ret;
+    try { ret = fn(); } finally { this._curB = prevB; }
+    this._collapseRecordRanges(b, track, snap);
+    return ret;
+  }
+  _collapseTrackBatches() {
+    const out = [];
+    const add = (bt, role) => { if (!bt) return; if (bt.cells) { for (const c of bt.cells) out.push({ bt: c, role }); } else out.push({ bt, role }); };
+    for (let i = 0; i < COLLAPSE_ROLES.length; i++) {
+      const role = COLLAPSE_ROLES[i];
+      add(role === 'floor' ? this.batch : role === 'roof' ? this.roofBatch : role === 'prop' ? this.propBatch : role === 'glow' ? this.glowBatch : role === 'light' ? this.lightBatch : role === 'sign' ? this.signBatch : this.neonBatch, role);
+    }
+    return out;
+  }
+  _collapsePoolSnap() {
+    const res = [];
+    for (const pool of [this.pTank, this.pMetalCyl]) {
+      if (!pool) { res.push(null); continue; }
+      const set = new Set();
+      for (let s = 0; s < pool.used.length; s++) for (const idx of pool.used[s]) set.add(pool.slotH[s][idx]);
+      res.push({ pool, set });
+    }
+    return res;
+  }
+  _collapseCollectPools(b, snap) {
+    for (const q of snap) {
+      if (!q) continue;
+      const pool = q.pool;
+      for (let s = 0; s < pool.used.length; s++) for (const idx of pool.used[s]) {
+        const h = pool.slotH[s][idx];
+        if (h && !q.set.has(h)) b._poolParts.push({ pool, h, m: h.m.clone(), c: h.c ? h.c.clone() : null });
+      }
+    }
   }
 
   // 建物の外側に付ける鉄骨階段（屋上への屋外ルート）
@@ -3763,17 +3876,20 @@ export class City {
       if (!within) continue;
       if (alongX ? this._corridorHit(vx - 0.6, vz - 0.45, vx + 0.6, vz + 0.45) : this._corridorHit(vx - 0.45, vz - 0.6, vx + 0.45, vz + 0.6)) continue;
       const body = vendCols[(r() * vendCols.length) | 0];
-      if (alongX) {
-        this.propBatch.boxC(vx - 0.52, 0, vz - 0.38, vx + 0.52, 1.86, vz + 0.38, body, 0.5);
-        const gz = vz > b.z0 ? vz + 0.38 : vz - 0.38;
-        const sf = gz > vz ? 0.02 : -0.02;
-        this.glowBatch.boxC(vx - 0.42, 0.95, Math.min(gz, gz + sf) - 0.01, vx + 0.42, 1.7, Math.max(gz, gz + sf) + 0.01, gz > vz ? new THREE.Color(1.3, 1.35, 1.25) : new THREE.Color(1.3, 1.35, 1.25), 0.5);
-      } else {
-        this.propBatch.boxC(vx - 0.38, 0, vz - 0.52, vx + 0.38, 1.86, vz + 0.52, body, 0.5);
-        const gx = vx > b.x1 ? vx + 0.38 : vx - 0.38;
-        const sf = gx > vx ? 0.02 : -0.02;
-        this.glowBatch.boxC(Math.min(gx, gx + sf) - 0.01, 0.95, vz - 0.42, Math.max(gx, gx + sf) + 0.01, 1.7, vz + 0.42, new THREE.Color(1.3, 1.35, 1.25), 0.5);
-      }
+      // 建物が崩れた時に一緒に消えるよう、店舗の付属物として記録する
+      this._captureRanges(b, () => {
+        if (alongX) {
+          this.propBatch.boxC(vx - 0.52, 0, vz - 0.38, vx + 0.52, 1.86, vz + 0.38, body, 0.5);
+          const gz = vz > b.z0 ? vz + 0.38 : vz - 0.38;
+          const sf = gz > vz ? 0.02 : -0.02;
+          this.glowBatch.boxC(vx - 0.42, 0.95, Math.min(gz, gz + sf) - 0.01, vx + 0.42, 1.7, Math.max(gz, gz + sf) + 0.01, gz > vz ? new THREE.Color(1.3, 1.35, 1.25) : new THREE.Color(1.3, 1.35, 1.25), 0.5);
+        } else {
+          this.propBatch.boxC(vx - 0.38, 0, vz - 0.52, vx + 0.38, 1.86, vz + 0.52, body, 0.5);
+          const gx = vx > b.x1 ? vx + 0.38 : vx - 0.38;
+          const sf = gx > vx ? 0.02 : -0.02;
+          this.glowBatch.boxC(Math.min(gx, gx + sf) - 0.01, 0.95, vz - 0.42, Math.max(gx, gx + sf) + 0.01, 1.7, vz + 0.42, new THREE.Color(1.3, 1.35, 1.25), 0.5);
+        }
+      });
     }
     // 広場まわりのベンチ（見た目）
     for (let i = 0; i < 8; i++) {
@@ -4553,6 +4669,7 @@ export class City {
 
   buildingAt(x, y, z) {
     for (const b of this.buildings) {
+      if (b.collapse && b.collapse.state === 'rubble') continue;   // 崩れ落ちた建物はもう建物ではない
       if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && y < b.height + 0.5) return b;
     }
     return null;
@@ -4804,7 +4921,24 @@ export class City {
           this.damageTile(col.tile, 90, null, attacker);
       });
     }
+    this._onCollapseTileBreak(tile, attacker);
     if (this.onTileBreak) this.onTileBreak(tile, at, attacker);
+  }
+
+  // 崩れる条件の数え直しは、1階の壁・柱・枠が壊れた時だけ（毎フレーム数えない）
+  _onCollapseTileBreak(tile, attacker = null) {
+    if (!this.collapseEnabled) return;
+    const b = tile.building; if (!b || !b.collapse || !b.collapse.eligible) return;
+    const c = b.collapse;
+    const counted = (tile.type === 'wall' || tile.type === 'frame' || tile.type === 'pillar') && tile.min.y < FLOOR_H - 0.5;
+    if (counted && attacker) c.lastBreaker = attacker;
+    if (c.state !== 'idle') return;
+    if (!counted) return;
+    let broken = 0; for (const t of c.counted) if (!t.alive) broken++;
+    let pb = 0; for (const t of c.pillars) if (!t.alive) pb++;
+    const byWalls = c.total > 0 && broken >= c.total * COLLAPSE.wallRatio - 1e-6;
+    const byPillars = c.pillars.length >= COLLAPSE.pillarCount && pb >= COLLAPSE.pillarsToTrip;
+    if (byWalls || byPillars) this._queueCollapse(b, byWalls && byPillars ? 'wall+pillar' : byWalls ? 'wall' : 'pillar');
   }
 
   explode(point, radius, dmg, attacker = null) {
@@ -4953,7 +5087,589 @@ export class City {
       }
     }
     this._updateDebris(dt);
+    this._updateCollapse(dt);
     this.flush();
+  }
+
+  // ====== 建物の崩壊 ======
+  setCollapseEnabled(on) {
+    this.collapseEnabled = !!on;
+    if (!this.collapseEnabled) {
+      const busy = this._collapseActive || this._collapseQueue.length || this.collapseBuildings.some(b => b.collapse.state !== 'idle');
+      if (busy) this.reset();   // 予告中・崩落済みがあれば街ごと元に戻す
+    }
+    return this.collapseEnabled;
+  }
+
+  _initCollapse() {
+    this.collapseBuildings = [];
+    this._nodeSerial = 0; for (const n of this.nodes) if (n.id >= this._nodeSerial) this._nodeSerial = n.id + 1;
+    this._baseNodes = this.allNodes ? this.allNodes.slice() : this.nodes.slice();
+    for (const n of this._baseNodes) n._baseLinks = (n._allLinks || n.links).slice();
+    this._collapseQueue.length = 0; this._collapseActive = null; this._rubbleNodes.length = 0; this._collapseVersion++;
+    for (const b of this.buildings) {
+      const eligible = this.layout === 'city' && b.floors <= COLLAPSE.eligibleMaxFloors && b.kind !== 'school';
+      if (!eligible) { b.collapse = { eligible: false, state: 'none' }; continue; }
+      const counted = [], pillars = [];
+      for (const t of (b._tiles || [])) {
+        if (t.min.y > 0.5) continue;
+        if (t.type === 'wall' || t.type === 'frame' || t.type === 'pillar') counted.push(t);
+        if (t.type === 'pillar') pillars.push(t);
+      }
+      b.collapse = { eligible: true, state: 'idle', timer: 0, sinkT: 0, reason: null, lastBreaker: null, hidden: false, fleePoints: null, dustAcc: 0, warnT: 0, rubbleNode: null,
+        counted, pillars, total: counted.length };
+      b._rubbleCols = [];
+      this.collapseBuildings.push(b);
+      // まとめ描きバッチの元のインデックスを控える（崩れた建物の範囲だけ無効化→元に戻すため）
+      for (const r of b._ranges) { const mesh = r.batch && r.batch._mesh; if (mesh && mesh.geometry.index && !r.batch._origIdx) r.batch._origIdx = mesh.geometry.index.array.slice(); }
+      for (const r of b._shadowRanges || []) { const mesh = r.batch && r.batch._mesh; if (mesh && mesh.geometry.index && !r.batch._origIdx) r.batch._origIdx = mesh.geometry.index.array.slice(); }
+    }
+    // がれき（頂点カラーの結合メッシュ1つ。最初は空・非表示で描画回数を増やさない）
+    this.rubbleBatch = new BoxBatch(true);
+    this.rubbleMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.3 });
+    this.rubbleMesh = new THREE.Mesh(this.rubbleBatch.build(), this.rubbleMat);
+    this.rubbleMesh.frustumCulled = false; this.rubbleMesh.castShadow = false; this.rubbleMesh.receiveShadow = true; this.rubbleMesh.visible = false;
+    this.scene.add(this.rubbleMesh);
+    // 崩壊の一時メッシュ置き場（同時に崩れるのは1棟だけなので、ここを使い回す）
+    this._collapseGroup = new THREE.Group(); this._collapseGroup.name = 'collapse-temp'; this._collapseGroup.visible = false; this.scene.add(this._collapseGroup);
+    this._collapseTempGeos = [];
+    this._initCollapseDust();
+  }
+
+  setDustScale(v) { if (this._dust && this._dust.mat) this._dust.mat.uniforms.uScale.value = v; }
+
+  // 崩壊時に初めて出るメッシュ・シェーダー（一時メッシュ・砂ぼこり・がれき）を試合前に一度通しておき、
+  // 崩れる瞬間のカクつき（初回のシェーダーコンパイル・JIT）を防ぐ
+  warmCollapseShaders(renderer, camera) {
+    if (!this._dust || !this.rubbleMesh || !renderer || !camera) return;
+    const d = this._dust.pts, r = this.rubbleMesh;
+    const b0 = this.collapseBuildings[0];
+    const dv = d.visible, rv = r.visible, gv = this._collapseGroup.visible;
+    let hadTemp = false, hadRubble = false;
+    try {
+      if (b0) {
+        try { this._buildSinkMesh(b0); hadTemp = true; } catch (e1) { this._warmErr = 'sink:' + (e1 && e1.message); }
+        try { this._makeRubble(b0); hadRubble = true; } catch (e1) { this._warmErr = (this._warmErr || '') + ' rubble:' + (e1 && e1.message); }
+        d.visible = true; r.visible = true; this._collapseGroup.visible = true;
+        renderer.compile(this.scene, camera);
+        // 小さなオフスクリーンへ一度本当に描画して、シェーダー・頂点バッフの初回準備をここで終わらせる
+        try {
+          const rt = new THREE.WebGLRenderTarget(8, 8);
+          const sm = renderer.shadowMap.needsUpdate; renderer.shadowMap.needsUpdate = true;   // 影ありのシェーダーもここで用意
+          renderer.setRenderTarget(rt); renderer.render(this.scene, camera); renderer.setRenderTarget(null);
+          renderer.shadowMap.needsUpdate = sm; rt.dispose(); renderer.info.reset();
+        } catch (e2) { this._warmErr = (this._warmErr || '') + ' rt:' + (e2 && e2.message); try { renderer.setRenderTarget(null); } catch (e3) { /* 無視 */ } }
+      }
+    } catch (e) { this._warmErr = (this._warmErr || '') + ' outer:' + (e && e.message); }
+    if (hadTemp) this._disposeSinkMesh();
+    if (hadRubble) {
+      for (const col of (b0._rubbleCols || [])) this._removeCollider(col);
+      if (b0._rubbleCols) b0._rubbleCols.length = 0;
+      this._clearRubble();
+    }
+    d.visible = dv; r.visible = rv; this._collapseGroup.visible = gv;
+  }
+
+  _initCollapseDust() {
+    const cap = 480;
+    this._dustPos = new Float32Array(cap * 3); this._dustCol = new Float32Array(cap * 3);
+    this._dustSize = new Float32Array(cap); this._dustAlpha = new Float32Array(cap);
+    this._dustVel = new Float32Array(cap * 3); this._dustLife = new Float32Array(cap); this._dustMax = new Float32Array(cap);
+    this._dustS0 = new Float32Array(cap); this._dustGrow = new Float32Array(cap); this._dustDrag = new Float32Array(cap);
+    const g = new THREE.BufferGeometry();
+    const aPos = new THREE.BufferAttribute(this._dustPos, 3).setUsage(THREE.DynamicDrawUsage);
+    const aCol = new THREE.BufferAttribute(this._dustCol, 3).setUsage(THREE.DynamicDrawUsage);
+    const aSize = new THREE.BufferAttribute(this._dustSize, 1).setUsage(THREE.DynamicDrawUsage);
+    const aAlpha = new THREE.BufferAttribute(this._dustAlpha, 1).setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('position', aPos); g.setAttribute('pcolor', aCol); g.setAttribute('size', aSize); g.setAttribute('alpha', aAlpha);
+    g.setDrawRange(0, 0);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uScale: { value: (window.innerHeight || 390) * Math.min(2, window.devicePixelRatio || 1) * 0.6 } },
+      vertexShader: `attribute float size; attribute vec3 pcolor; attribute float alpha; varying vec3 vC; varying float vA; uniform float uScale;
+        void main(){ vC=pcolor; vA=alpha; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_PointSize=clamp(size*uScale/max(0.1,-mv.z), 1.0, 150.0); gl_Position=projectionMatrix*mv; }`,
+      fragmentShader: `varying vec3 vC; varying float vA; void main(){ vec2 d=gl_PointCoord-0.5; float r=sqrt(dot(d,d)*4.0); if(r>1.0) discard; gl_FragColor=vec4(vC, vA*(1.0-r*0.82)); }`,
+      transparent: true, depthWrite: false, blending: THREE.NormalBlending,
+    });
+    const pts = new THREE.Points(g, mat); pts.frustumCulled = false; pts.renderOrder = 4; pts.visible = false;
+    this.scene.add(pts);
+    this._dust = { cap, n: 0, pts, mat, aPos, aCol, aSize, aAlpha };
+  }
+
+  _emitDust(x, y, z, vx, vy, vz, life, s0, grow, drag, tint) {
+    const d = this._dust; if (!d) return;
+    let i = d.n; if (i >= d.cap) i = (Math.random() * d.cap) | 0; else d.n++;
+    this._dustPos[i * 3] = x; this._dustPos[i * 3 + 1] = y; this._dustPos[i * 3 + 2] = z;
+    this._dustVel[i * 3] = vx; this._dustVel[i * 3 + 1] = vy; this._dustVel[i * 3 + 2] = vz;
+    const t = tint === undefined ? 1 : tint, k = (0.86 + Math.random() * 0.22) * t;
+    this._dustCol[i * 3] = 0.95 * k; this._dustCol[i * 3 + 1] = 0.84 * k; this._dustCol[i * 3 + 2] = 0.66 * k;
+    this._dustLife[i] = life; this._dustMax[i] = life; this._dustS0[i] = s0; this._dustGrow[i] = grow; this._dustDrag[i] = drag;
+    this._dustSize[i] = s0; this._dustAlpha[i] = 0;
+  }
+  _emitWarnDust(b) {
+    const side = Math.random(); let x, z, nx = 0, nz = 0;
+    if (side < 0.18) { x = b.x0 + Math.random() * (b.x1 - b.x0); z = b.z0 - 0.1; nz = -1; }
+    else if (side < 0.36) { x = b.x0 + Math.random() * (b.x1 - b.x0); z = b.z1 + 0.1; nz = 1; }
+    else if (side < 0.54) { x = b.x0 - 0.1; z = b.z0 + Math.random() * (b.z1 - b.z0); nx = -1; }
+    else if (side < 0.72) { x = b.x1 + 0.1; z = b.z0 + Math.random() * (b.z1 - b.z0); nx = 1; }
+    else { x = b.x0 + 0.5 + Math.random() * (b.x1 - b.x0 - 1); z = b.z0 + 0.5 + Math.random() * (b.z1 - b.z0 - 1); }   // 建物の内側・屋根からも砂ぼこりが立ち昇る
+    const y0 = 0.2 + Math.random() * (b.height * 0.8);
+    for (let k = 0; k < 2; k++) {
+      const sp = 0.5 + Math.random() * 1.0;
+      this._emitDust(x + (Math.random() - 0.5) * 1.4, y0 + k * (0.4 + Math.random() * 0.8), z + (Math.random() - 0.5) * 1.4,
+        nx * sp + (Math.random() - 0.5) * 0.8, 0.4 + Math.random() * 1.0, nz * sp + (Math.random() - 0.5) * 0.8,
+        2.2 + Math.random() * 1.2, 3.8 + Math.random() * 3.2, 2.0, 1.1, 0.95);
+    }
+  }
+  _emitSinkDust(b, p) {
+    for (let k = 0; k < 2; k++) {
+      const x = b.x0 + Math.random() * (b.x1 - b.x0), z = b.z0 + Math.random() * (b.z1 - b.z0);
+      const a = Math.random() * Math.PI * 2, sp = 1.2 + Math.random() * 2.2;
+      this._emitDust(x, 0.4 + Math.random() * b.height * 0.6 * (1 - p), z, Math.cos(a) * sp, 0.8 + Math.random() * 1.6, Math.sin(a) * sp,
+        1.9 + Math.random() * 1.4, 2.8 + Math.random() * 2.4, 2.4, 1.0, 1.0);
+    }
+  }
+  _emitBurstDust(b) {
+    const x = b.x0 + Math.random() * (b.x1 - b.x0), z = b.z0 + Math.random() * (b.z1 - b.z0);
+    const a = Math.random() * Math.PI * 2, sp = 1.5 + Math.random() * 3.2;
+    this._emitDust(x, 0.3 + Math.random() * b.height * 0.7, z, Math.cos(a) * sp, 0.8 + Math.random() * 2.4, Math.sin(a) * sp,
+      1.7 + Math.random() * 1.6, 2.0 + Math.random() * 2.2, 2.6, 1.0, 1.0);
+  }
+  _updateDust(dt) {
+    const d = this._dust; if (!d) return;
+    if (d.n === 0) { if (d.pts.visible) d.pts.visible = false; return; }
+    let i = 0;
+    while (i < d.n) {
+      this._dustLife[i] -= dt;
+      if (this._dustLife[i] <= 0) {
+        const j = --d.n;
+        if (i !== j) {
+          for (let k = 0; k < 3; k++) { this._dustPos[i * 3 + k] = this._dustPos[j * 3 + k]; this._dustCol[i * 3 + k] = this._dustCol[j * 3 + k]; this._dustVel[i * 3 + k] = this._dustVel[j * 3 + k]; }
+          this._dustLife[i] = this._dustLife[j]; this._dustMax[i] = this._dustMax[j]; this._dustS0[i] = this._dustS0[j]; this._dustGrow[i] = this._dustGrow[j]; this._dustDrag[i] = this._dustDrag[j];
+        }
+        continue;
+      }
+      const dr = Math.max(0, 1 - this._dustDrag[i] * dt);
+      this._dustVel[i * 3] *= dr; this._dustVel[i * 3 + 1] = this._dustVel[i * 3 + 1] * dr + 0.25 * dt; this._dustVel[i * 3 + 2] *= dr;
+      this._dustPos[i * 3] += this._dustVel[i * 3] * dt; this._dustPos[i * 3 + 1] += this._dustVel[i * 3 + 1] * dt; this._dustPos[i * 3 + 2] += this._dustVel[i * 3 + 2] * dt;
+      const t = this._dustLife[i] / this._dustMax[i];
+      this._dustAlpha[i] = 0.72 * Math.min(1, t * 2.6);
+      this._dustSize[i] = this._dustS0[i] * (1 + (1 - t) * this._dustGrow[i]);
+      i++;
+    }
+    d.pts.geometry.setDrawRange(0, d.n);
+    d.pts.visible = d.n > 0;
+    if (d.n > 0) { d.aPos.needsUpdate = true; d.aCol.needsUpdate = true; d.aSize.needsUpdate = true; d.aAlpha.needsUpdate = true; }
+  }
+  _clearDust() {
+    const d = this._dust; if (!d) return;
+    d.n = 0; d.pts.visible = false; d.pts.geometry.setDrawRange(0, 0);
+  }
+
+  // まとめ描きのバッチのうち、この建物の範囲だけを無効化（インデックスを同じ頂点に潰して面積0の三角形にする）／元に戻す
+  _hideRanges(b, hide) {
+    this._applyRangeHide(b._ranges, hide);
+    this._applyRangeHide(b._shadowRanges || [], hide);
+  }
+  _applyRangeHide(ranges, hide) {
+    for (const r of ranges) {
+      const bt = r.batch, mesh = bt && bt._mesh; if (!mesh) continue;
+      const geo = mesh.geometry, idx = geo && geo.index; if (!idx) continue;
+      if (!bt._origIdx) bt._origIdx = idx.array.slice();
+      const arr = idx.array, o = bt._origIdx;
+      const end = Math.min(arr.length, r.idxStart + r.idxCount);
+      if (hide) { const base = o[r.idxStart] !== undefined ? o[r.idxStart] : 0; for (let i = r.idxStart; i < end; i++) arr[i] = base; }
+      else { for (let i = r.idxStart; i < end; i++) arr[i] = o[i]; }
+      idx.needsUpdate = true;
+    }
+  }
+
+  // 1枚のタイルを壊す前の状態に戻す（再戦・広さ変更の復元で共通）
+  _restoreTile(t) {
+    if (t.escudo) return;
+    t.alive = true; t.hp = t.maxHp; t.stage = 0;
+    for (const c of t.colliders) c.active = true;
+    for (const p of t.parts) {
+      if (p.pool) {
+        if (p.h && p.h.idx >= 0) p.pool.remove(p.h);
+        if (p.m0) p.h = p.pool.add(p.m0, p.c0 ? p.c0.clone() : null, 0);
+      } else if (p.mesh) {
+        p.mesh.visible = true;
+        if (p.col0 && p.mesh.material) p.mesh.material.color.copy(p.col0);
+      }
+    }
+  }
+
+  // 建物の残ったタイル（壁・柱・窓・ドア・屋上設備・足場など）を、破片や得点に数えずに消す（reset() で戻る）
+  _killBuildingTiles(b) {
+    for (const t of (b._tiles || [])) {
+      if (!t.alive || t.escudo) continue;
+      t.alive = false; t.hp = 0;
+      for (const c of t.colliders) c.active = false;
+      for (const p of t.parts) {
+        if (p.pool) { if (p.h && p.h.idx >= 0 && p.pool.remove) p.pool.remove(p.h); }
+        else if (p.mesh) p.mesh.visible = false;
+      }
+      if (t.door) { t.door.broken = true; if (!b._collapseDoors) b._collapseDoors = new Set(); b._collapseDoors.add(t.door); }
+    }
+  }
+  _removePoolParts(b) {
+    for (const pp of (b._poolParts || [])) if (pp.h && pp.h.idx >= 0) pp.pool.remove(pp.h);
+  }
+
+  // 崩壊の一時メッシュ（屋根・床・階段・小物・看板・明かりを、記録した範囲から切り出して1棟ぶんだけ作る）
+  _buildSinkMesh(b) {
+    this._disposeSinkMesh();
+    const grp = this._collapseGroup; if (!grp) return;
+    const matOf = (role) => role === 'floor' ? this.floorMat : role === 'roof' ? this.roofMat : role === 'prop' ? this.propMat : role === 'glow' ? this.glowMat : role === 'light' ? this.lightMat : role === 'sign' ? (this.signMat || null) : role === 'neon' ? (this.neonMat || null) : null;
+    const buckets = new Map();
+    for (const r of b._ranges) {
+      const mat = matOf(r.role); if (!mat) continue;
+      const bt = r.batch, mesh = bt && bt._mesh; if (!mesh) continue;
+      const geo = mesh.geometry, pa = geo.attributes.position; if (!pa) continue;
+      let acc = buckets.get(r.role);
+      if (!acc) { acc = { role: r.role, mat, hasColor: !!geo.attributes.color, pos: [], nor: [], uv: [], col: [], idx: [], vCount: 0 }; buckets.set(r.role, acc); }
+      const oi = bt._origIdx || geo.index.array;
+      const srcPos = pa.array, srcNor = geo.attributes.normal ? geo.attributes.normal.array : null, srcUv = geo.attributes.uv ? geo.attributes.uv.array : null, srcCol = geo.attributes.color ? geo.attributes.color.array : null;
+      const v0 = r.vStart, v1 = r.vStart + r.vCount, base = acc.vCount;
+      for (let i = v0 * 3; i < v1 * 3; i++) acc.pos.push(srcPos[i]);
+      for (let i = v0 * 2; i < v1 * 2; i++) acc.uv.push(srcUv ? srcUv[i] : 0);
+      if (srcNor) for (let i = v0 * 3; i < v1 * 3; i++) acc.nor.push(srcNor[i]);
+      if (acc.hasColor && srcCol) for (let i = v0 * 3; i < v1 * 3; i++) acc.col.push(srcCol[i]);
+      for (let i = r.idxStart; i < r.idxStart + r.idxCount; i++) acc.idx.push(oi[i] - v0 + base);
+      acc.vCount += r.vCount;
+    }
+    for (const acc of buckets.values()) {
+      if (!acc.idx.length) continue;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(acc.pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(acc.nor.length ? acc.nor : new Float32Array(acc.pos.length), 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(acc.uv.length ? acc.uv : new Float32Array(acc.vCount * 2), 2));
+      if (acc.hasColor) g.setAttribute('color', new THREE.Float32BufferAttribute(acc.col, 3));
+      g.setIndex(acc.idx);
+      const m = new THREE.Mesh(g, acc.mat);
+      m.frustumCulled = false; m.castShadow = false; m.receiveShadow = acc.role === 'floor' || acc.role === 'roof' || acc.role === 'prop';
+      if (acc.role === 'neon') m.renderOrder = 3;
+      grp.add(m); this._collapseTempGeos.push(g);
+    }
+    grp.visible = true; grp.position.set(0, 0, 0);
+  }
+  _disposeSinkMesh() {
+    const grp = this._collapseGroup; if (!grp) return;
+    for (const ch of grp.children.slice()) grp.remove(ch);
+    for (const g of this._collapseTempGeos) g.dispose();
+    this._collapseTempGeos.length = 0;
+    grp.visible = false; grp.position.set(0, 0, 0);
+  }
+
+  _queueCollapse(b, reason) {
+    const c = b.collapse; if (!c || !c.eligible || c.state !== 'idle') return;
+    c.state = 'queued'; c.reason = reason;
+    this._collapseVersion++;
+    if (!this._collapseActive) this._startCollapse(b); else this._collapseQueue.push(b);
+  }
+
+  _startCollapse(b) {
+    const c = b.collapse;
+    this._collapseActive = b;
+    c.state = 'warning'; c.timer = COLLAPSE.warningSec; c.sinkT = 0; c.hidden = true; c.dustAcc = 0; c.warnT = 0;
+    this._collapseVersion++;
+    // 付属物（小物・看板・明かり・屋根の設備・残った壁）を消し、建物全体を一時メッシュへ移す
+    this._buildSinkMesh(b);
+    this._hideRanges(b, true);
+    this._killBuildingTiles(b);
+    this._removePoolParts(b);
+    for (const s of this.lightSpots) if (s.b === b) s.off = true;
+    c.fleePoints = this._computeFleePoints(b);
+    this.flush();
+    if (this.onCollapseWarning) this.onCollapseWarning(b, c.reason);
+  }
+
+  _beginSink(b) {
+    const c = b.collapse;
+    c.state = 'sinking'; c.sinkT = 0; c.timer = 0; c.dustAcc = 0;
+    // 屋根・床・階段・外階段・残った壁の当たり判定を無効にする
+    for (const col of (b._bCols || [])) if (!col.rubble) col.active = false;
+    for (let i = 0; i < 70; i++) this._emitBurstDust(b);
+    this._collapseVersion++;
+    this.flush();
+    if (this.onCollapseSink) this.onCollapseSink(b);
+  }
+
+  _finishCollapse(b) {
+    const c = b.collapse;
+    c.state = 'rubble'; c.sinkT = COLLAPSE.sinkSec; c.timer = 0;
+    this._disposeSinkMesh();
+    this._makeRubble(b);
+    for (let i = 0; i < 18; i++) this._emitBurstDust(b);
+    this._removeCollapseNodesAndAddRubbleNode(b);
+    this._applyPlayHalfNodes();
+    this._collapseVersion++;
+    this._collapseActive = null;
+    if (this._collapseQueue.length) this._startCollapse(this._collapseQueue.shift());
+    if (this.onCollapseDone) this.onCollapseDone(b);
+    if (this.onCollapseChange) this.onCollapseChange(b, 'rubble');
+  }
+
+  _updateCollapse(dt) {
+    if (!this._collapseActive) {
+      if (this._collapseQueue.length) this._startCollapse(this._collapseQueue.shift());
+      if (this._dust && this._dust.n) this._updateDust(dt);
+      return;
+    }
+    const b = this._collapseActive, c = b.collapse, grp = this._collapseGroup;
+    c.warnT += dt;
+    if (c.state === 'warning') {
+      c.timer -= dt;
+      if (grp) grp.position.set(Math.sin(c.warnT * 47.0) * 0.035, Math.abs(Math.sin(c.warnT * 63.0)) * 0.012, Math.cos(c.warnT * 53.0) * 0.035);
+      c.dustAcc += dt;
+      while (c.dustAcc >= 0.03) { c.dustAcc -= 0.03; this._emitWarnDust(b); }
+      if (c.timer <= 0) this._beginSink(b);
+    } else if (c.state === 'sinking') {
+      c.sinkT += dt;
+      const p = Math.min(1, c.sinkT / COLLAPSE.sinkSec);
+      if (grp) { grp.position.x = 0; grp.position.z = 0; grp.position.y = -(b.height + 0.7) * p * p; }
+      c.dustAcc += dt;
+      while (c.dustAcc >= 0.03) { c.dustAcc -= 0.03; this._emitSinkDust(b, p); }
+      if (c.sinkT >= COLLAPSE.sinkSec) this._finishCollapse(b);
+    }
+    this._updateDust(dt);
+  }
+
+  // がれきの山（高さ：外側0.4m→足元の帯0.72m→内側1.0mの3段＝段差0.5m以内なので歩いて登れる。最大でも1m以下）
+  _makeRubble(b) {
+    const C = COLLAPSE, rb = this.rubbleBatch; if (!rb) return;
+    const ox0 = b.x0 - C.rubbleOuterMargin, ox1 = b.x1 + C.rubbleOuterMargin, oz0 = b.z0 - C.rubbleOuterMargin, oz1 = b.z1 + C.rubbleOuterMargin;
+    const mx0 = b.x0, mx1 = b.x1, mz0 = b.z0, mz1 = b.z1;
+    const ix0 = b.x0 + C.rubbleInnerInset, ix1 = b.x1 - C.rubbleInnerInset, iz0 = b.z0 + C.rubbleInnerInset, iz1 = b.z1 - C.rubbleInnerInset;
+    const addCol = (x0, z0, x1, z1, h) => {
+      const c = this._addCollider(x0, 0, z0, x1, h, z1, null, 'rubble');
+      c.bId = b.id; c.rubble = true;
+      if (!b._rubbleCols) b._rubbleCols = [];
+      b._rubbleCols.push(c);
+    };
+    // 外側の帯（0.4m）
+    addCol(ox0, oz0, ox1, mz0, C.rubbleOuterH); addCol(ox0, mz1, ox1, oz1, C.rubbleOuterH);
+    addCol(ox0, mz0, mx0, mz1, C.rubbleOuterH); addCol(mx1, mz0, ox1, mz1, C.rubbleOuterH);
+    // 建物の足元の帯（0.72m）
+    addCol(mx0, mz0, mx1, iz0, C.rubbleMidH); addCol(mx0, iz1, mx1, mz1, C.rubbleMidH);
+    addCol(mx0, iz0, ix0, iz1, C.rubbleMidH); addCol(ix1, iz0, mx1, iz1, C.rubbleMidH);
+    // 内側（1.0m）
+    addCol(ix0, iz0, ix1, iz1, C.rubbleInnerH);
+    const rnd = mulberry32(9173 + b.id * 7919);
+    const base = b.tint || new THREE.Color(0.72, 0.72, 0.7);
+    const colAt = (dark = 1) => {
+      const g = (rnd() - 0.5) * 0.24;
+      return new THREE.Color(Math.max(0.1, (0.27 + 0.13 * base.r + g * 0.8) * dark), Math.max(0.1, (0.25 + 0.12 * base.g + g * 0.76) * dark), Math.max(0.1, (0.22 + 0.10 * base.b + g * 0.7) * dark));
+    };
+    const addChunk = (x0, z0, x1, z1, y1, col) => rb.boxC(x0, 0, z0, x1, y1, z1, col, 0.5);
+    // 下地＋塊（帯ごとに高さの上限を守る）
+    const fillRect = (x0, z0, x1, z1, hMax, baseH, density) => {
+      const area = Math.max(0.01, (x1 - x0) * (z1 - z0));
+      const nx = Math.max(1, Math.round((x1 - x0) / 2.6)), nz = Math.max(1, Math.round((z1 - z0) / 2.6));
+      for (let a = 0; a < nx; a++) for (let c = 0; c < nz; c++) {
+        if (x1 - x0 < 0.05 || z1 - z0 < 0.05) continue;
+        const xa = x0 + (x1 - x0) * a / nx, xb = x0 + (x1 - x0) * (a + 1) / nx, za = z0 + (z1 - z0) * c / nz, zb = z0 + (z1 - z0) * (c + 1) / nz;
+        addChunk(xa, za, xb, zb, Math.min(hMax, baseH * (0.8 + rnd() * 0.4)), colAt(0.8));
+      }
+      const n = Math.max(2, Math.round(area * density));
+      for (let i = 0; i < n; i++) {
+        const sx = 0.5 + rnd() * 1.1, sz = 0.5 + rnd() * 1.1;
+        const xa = x0 + rnd() * Math.max(0.001, (x1 - x0) - Math.min(sx, x1 - x0)), za = z0 + rnd() * Math.max(0.001, (z1 - z0) - Math.min(sz, z1 - z0));
+        const xb = Math.min(x1, xa + sx), zb = Math.min(z1, za + sz);
+        addChunk(xa, za, xb, zb, Math.min(hMax, baseH + 0.1 + rnd() * (hMax - baseH)), colAt(0.9 + rnd() * 0.25));
+      }
+    };
+    fillRect(ox0, oz0, ox1, mz0, C.rubbleOuterH, 0.16, 0.3);
+    fillRect(ox0, mz1, ox1, oz1, C.rubbleOuterH, 0.16, 0.3);
+    fillRect(ox0, mz0, mx0, mz1, C.rubbleOuterH, 0.16, 0.3);
+    fillRect(mx1, mz0, ox1, mz1, C.rubbleOuterH, 0.16, 0.3);
+    fillRect(mx0, mz0, mx1, iz0, C.rubbleMidH, 0.34, 0.28);
+    fillRect(mx0, iz1, mx1, mz1, C.rubbleMidH, 0.34, 0.28);
+    fillRect(mx0, iz0, ix0, iz1, C.rubbleMidH, 0.34, 0.28);
+    fillRect(ix1, iz0, mx1, iz1, C.rubbleMidH, 0.34, 0.28);
+    const w = Math.max(1, ix1 - ix0), d = Math.max(1, iz1 - iz0);
+    // 内側の下地（2×2の低い板）
+    for (let a = 0; a < 2; a++) for (let c = 0; c < 2; c++) {
+      addChunk(ix0 + w * a / 2, iz0 + d * c / 2, ix0 + w * (a + 1) / 2, iz0 + d * (c + 1) / 2, 0.42 + rnd() * 0.14, colAt(0.78));
+    }
+    const nIn = Math.max(10, Math.round(w * d * 0.3));
+    for (let i = 0; i < nIn; i++) {
+      const sx = 0.6 + rnd() * 1.5, sz = 0.6 + rnd() * 1.5;
+      const xa = ix0 + rnd() * Math.max(0.001, w - Math.min(sx, w)), za = iz0 + rnd() * Math.max(0.001, d - Math.min(sz, d));
+      const xb = Math.min(ix1, xa + sx), zb = Math.min(iz1, za + sz);
+      const cxd = Math.hypot((xa + xb) / 2 - b.cx, (za + zb) / 2 - b.cz) / Math.max(1, Math.hypot(w, d) * 0.5);
+      const cap = C.rubbleInnerH - 0.2 * Math.min(1, cxd);
+      const h = Math.max(0.5, Math.min(C.rubbleInnerH, cap * (0.78 + rnd() * 0.22)));
+      addChunk(xa, za, xb, zb, Math.min(C.rubbleInnerH, h), colAt(0.86 + rnd() * 0.3));
+    }
+    // 鉄筋（細い棒）
+    for (let i = 0; i < 5; i++) {
+      const x = ix0 + rnd() * Math.max(0.001, w - 1.7), z = iz0 + rnd() * Math.max(0.001, d - 0.8), len = 0.8 + rnd() * 1.4;
+      rb.boxC(x, 0.25, z, Math.min(ix1, x + 0.07), Math.min(C.rubbleInnerH, 0.78 + rnd() * 0.2), Math.min(iz1, z + len), new THREE.Color(0.14, 0.13, 0.13), 0.5);
+    }
+    if (this.rubbleMesh) {
+      const old = this.rubbleMesh.geometry;
+      this.rubbleMesh.geometry = rb.build();
+      if (old && old !== this.rubbleMesh.geometry) old.dispose();
+      this.rubbleMesh.visible = true;
+    }
+    b.collapse.rubbleTris = rb.idx.length / 3;
+  }
+
+  _clearRubble() {
+    const rb = this.rubbleBatch; if (!rb) return;
+    rb.pos.length = 0; rb.nor.length = 0; rb.uv.length = 0; rb.idx.length = 0; if (rb.col) rb.col.length = 0;
+    if (this.rubbleMesh) {
+      const old = this.rubbleMesh.geometry;
+      this.rubbleMesh.geometry = rb.build();
+      if (old && old !== this.rubbleMesh.geometry) old.dispose();
+      this.rubbleMesh.visible = false;
+    }
+  }
+
+  _removeCollider(c) {
+    c.active = false;
+    const i = this.colliders.indexOf(c); if (i >= 0) this.colliders.splice(i, 1);
+    const cs = this.cell, g0 = this.gmin;
+    const ix0 = Math.max(0, Math.floor((c.minX - g0) / cs)), ix1 = Math.min(this.gn - 1, Math.floor((c.maxX - g0) / cs));
+    const iz0 = Math.max(0, Math.floor((c.minZ - g0) / cs)), iz1 = Math.min(this.gn - 1, Math.floor((c.maxZ - g0) / cs));
+    for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
+      const arr = this.grid[ix * this.gn + iz]; const k = arr.indexOf(c); if (k >= 0) arr.splice(k, 1);
+    }
+  }
+
+  // 崩れた建物の経路点とリンクを使えなくし、がれきの上に新しい点を置く（_applyPlayHalfNodes と食い違わないよう _allLinks も更新）
+  _removeCollapseNodesAndAddRubbleNode(b) {
+    for (const n of b.nodes) n._dead = true;
+    let rn = b.collapse.rubbleNode;
+    if (!rn) {
+      rn = { id: this._nodeSerial++, x: b.cx, y: COLLAPSE.rubbleInnerH, z: b.cz, kind: 'rubble', b: null, links: [], _allLinks: [] };
+      const targets = [];
+      for (const n of this._baseNodes) {
+        if (n._dead || (n.kind !== 'street' && n.kind !== 'plaza')) continue;
+        const d = Math.hypot(n.x - b.cx, n.z - b.cz);
+        if (d <= 40) targets.push([d, n]);
+      }
+      targets.sort((p, q) => p[0] - q[0]);
+      for (let i = 0; i < Math.min(3, targets.length); i++) { const s = targets[i][1]; rn._allLinks.push(s); s._allLinks.push(rn); }
+      if (!rn._allLinks.length) {
+        let best = null, bd = 1e9;
+        for (const n of this._baseNodes) if (!n._dead && n.kind === 'street') { const d = Math.hypot(n.x - b.cx, n.z - b.cz); if (d < bd) { bd = d; best = n; } }
+        if (best) { rn._allLinks.push(best); best._allLinks.push(rn); }
+      }
+      b.collapse.rubbleNode = rn; this._rubbleNodes.push(rn);
+    }
+    this.allNodes = this._baseNodes.filter(n => !n._dead).concat(this._rubbleNodes);
+  }
+
+  // 予告中・沈む途中の建物（中または屋上）にいるか
+  warnBuildingAt(x, y, z) {
+    const b = this._collapseActive; if (!b) return null;
+    const c = b.collapse; if (!c || (c.state !== 'warning' && c.state !== 'sinking')) return null;
+    if (x < b.x0 - 0.35 || x > b.x1 + 0.35 || z < b.z0 - 0.35 || z > b.z1 + 0.35) return null;
+    if (y < -0.6 || y > b.height + 2.6) return null;
+    return b;
+  }
+  _fleeSpotOK(x, z, b) {
+    const H = (this.playHalf != null ? this.playHalf : this.worldHalf) - 0.8;
+    if (Math.abs(x) > H || Math.abs(z) > H) return false;
+    for (const o of this.buildings) {
+      if (o === b) continue;
+      if (o.collapse && o.collapse.state === 'rubble') continue;
+      if (x > o.x0 - 0.45 && x < o.x1 + 0.45 && z > o.z0 - 0.45 && z < o.z1 + 0.45) return false;
+    }
+    if (this.groundHeight(x, z, 0.3, 1.0) > 0.55) return false;
+    let hit = false;
+    this._query(x - 0.42, z - 0.42, x + 0.42, z + 0.42, (c) => {
+      if (!c.active || c.kind === 'bound' || c.rubble) return;
+      if (c.maxY > 0.6 && c.minY < 1.7 && x + 0.42 > c.minX && x - 0.42 < c.maxX && z + 0.42 > c.minZ && z - 0.42 < c.maxZ) hit = true;
+    });
+    return !hit;
+  }
+  _computeFleePoints(b) {
+    const M = COLLAPSE.fleeMargin, pts = [];
+    const add = (x, z) => { if (this._fleeSpotOK(x, z, b)) pts.push(new THREE.Vector3(x, this.groundHeight(x, z, 0.25, 1.0), z)); };
+    const L = b.x0 + 0.5, R = b.x1 - 0.5, T = b.z0 + 0.5, B = b.z1 - 0.5, xm = b.cx, zm = b.cz;
+    add(xm, b.z0 - M); add(xm, b.z1 + M); add(b.x0 - M, zm); add(b.x1 + M, zm);
+    add(L, b.z0 - M); add(R, b.z0 - M); add(L, b.z1 + M); add(R, b.z1 + M);
+    add(b.x0 - M, T); add(b.x0 - M, B); add(b.x1 + M, T); add(b.x1 + M, B);
+    for (const d of [M + 2.5, M + 5]) { add(xm, b.z0 - d); add(xm, b.z1 + d); add(b.x0 - d, zm); add(b.x1 + d, zm); }
+    return pts;
+  }
+  fleePointFor(b, pos) {
+    const pts = b.collapse && b.collapse.fleePoints; if (!pts || !pts.length) return null;
+    let best = null, bd = 1e9;
+    for (const p of pts) { const d = Math.hypot(p.x - pos.x, p.z - pos.z); if (d < bd) { bd = d; best = p; } }
+    return best;
+  }
+  // 崩れた建物の中・屋上・階段・外階段にいた人を、がれきに埋まらない位置（がれきの帯の外側の平地）へ出す
+  findSafeSpotOutside(b, pos) {
+    const M = COLLAPSE.rubbleOuterMargin + 0.9;
+    const ox0 = b.x0 - M, ox1 = b.x1 + M, oz0 = b.z0 - M, oz1 = b.z1 + M;
+    const band = COLLAPSE.rubbleOuterMargin + 0.45;
+    let best = null, bd = 1e9;
+    for (let d = 0; d <= 5.1; d += 1.7) {
+      const cand = [];
+      for (let x = ox0 - d; x <= ox1 + d + 0.01; x += 1.4) { cand.push([x, oz0 - d]); cand.push([x, oz1 + d]); }
+      for (let z = oz0 - d; z <= oz1 + d + 0.01; z += 1.4) { cand.push([ox0 - d, z]); cand.push([ox1 + d, z]); }
+      for (const [x, z] of cand) {
+        const dd = Math.hypot(x - pos.x, z - pos.z); if (dd >= bd) continue;
+        if (x > b.x0 - band && x < b.x1 + band && z > b.z0 - band && z < b.z1 + band) continue;
+        if (!this._fleeSpotOK(x, z, b)) continue;
+        bd = dd; best = { x, z, y: this.groundHeight(x, z, 0.25, 1.0) };
+      }
+      if (best && d >= 1.7) break;
+    }
+    return best;
+  }
+
+  _resetCollapse() {
+    let any = false, hadRubble = false;
+    this._collapseQueue.length = 0;
+    if (this._collapseActive) { this._disposeSinkMesh(); this._collapseActive = null; any = true; }
+    for (const b of this.collapseBuildings) {
+      const c = b.collapse; if (!c || !c.eligible) continue;
+      const st = c.state;
+      if (st !== 'idle') any = true;
+      if (c.hidden) { this._hideRanges(b, false); c.hidden = false; }
+      if (st !== 'idle') {
+        if (st === 'rubble') hadRubble = true;
+        // 崩壊時に消した残りのタイル（壁・窓・ドアなど）も戻す
+        for (const t of (b._tiles || [])) if (!t.alive || t.stage !== 0 || t.hp !== t.maxHp) this._restoreTile(t);
+        if (b._collapseDoors) { for (const d of b._collapseDoors) { d.open = 0; d.broken = false; d._init = false; } b._collapseDoors.clear(); }
+        for (const pp of (b._poolParts || [])) if (pp.h.idx < 0) pp.h = pp.pool.add(pp.m, pp.c ? pp.c.clone() : null, 0);
+        for (const col of (b._bCols || [])) if (!col.rubble) col.active = true;
+        for (const s of this.lightSpots) if (s.b === b) s.off = false;
+        if (b._rubbleCols && b._rubbleCols.length) { for (const col of b._rubbleCols) this._removeCollider(col); b._rubbleCols.length = 0; }
+      }
+      c.state = 'idle'; c.timer = 0; c.sinkT = 0; c.reason = null; c.lastBreaker = null; c.fleePoints = null; c.hidden = false; c.dustAcc = 0; c.warnT = 0; c.rubbleNode = null;
+    }
+    if (this._baseNodes && (any || this._rubbleNodes.length)) {
+      for (const n of this._baseNodes) { if (n._baseLinks) n._allLinks = n._baseLinks.slice(); delete n._dead; }
+      this._rubbleNodes.length = 0;
+      this.allNodes = this._baseNodes.slice();
+    }
+    if (hadRubble || (this.rubbleMesh && this.rubbleMesh.visible)) this._clearRubble();
+    this._clearDust();
+    if (any) this._collapseVersion++;
+    return any;
+  }
+
+  getCollapsedBuildings() {
+    const out = [];
+    for (const b of this.collapseBuildings) if (b.collapse.state === 'rubble') out.push(b);
+    return out;
+  }
+  collapseInfo() {
+    const states = {};
+    for (const b of this.collapseBuildings) states[b.collapse.state] = (states[b.collapse.state] || 0) + 1;
+    return {
+      enabled: this.collapseEnabled, active: this._collapseActive ? this._collapseActive.id : null, activeState: this._collapseActive ? this._collapseActive.collapse.state : null,
+      queue: this._collapseQueue.map(b => b.id), version: this._collapseVersion, states,
+      buildings: this.collapseBuildings.map(b => ({ id: b.id, floors: b.floors, kind: b.kind, state: b.collapse.state, total: b.collapse.total,
+        broken: b.collapse.counted.filter(t => !t.alive).length, pillarsBroken: b.collapse.pillars.filter(t => !t.alive).length,
+        cx: +b.cx.toFixed(1), cz: +b.cz.toFixed(1), h: b.height })),
+    };
   }
 
   // テスト用：最寄りの壁タイルを破壊

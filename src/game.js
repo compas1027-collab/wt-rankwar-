@@ -4,7 +4,7 @@ import { RULES, BODY, WEAPONS, OPTIONS, PRESETS, PRESET_ORDER, clonePreset, STAG
   TEAM_COLORS, teamColorAt, MIN_TEAMS, MAX_TEAMS, MIN_MEMBERS, MAX_MEMBERS, DEFAULT_MEMBERS,
   MAP_SIZES, MAP_SIZE_ORDER, defaultMapSize, narrowestValidMapSize, resolveOpt2 } from './config.js';
 import { audio } from './audio.js';
-import { City, FLOOR_H, WORLD_HALF, CITY_WORLD_HALF } from './city.js';
+import { City, FLOOR_H, WORLD_HALF, CITY_WORLD_HALF, COLLAPSE } from './city.js';
 import { Actor, makeWeaponModel } from './actor.js';
 import { WeaponSystem } from './weapons.js';
 import { AIController } from './ai.js';
@@ -360,6 +360,7 @@ export class Game {
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     this.post.setSize(w, h, this.pixelRatio);
     if (this.weapons) this.weapons.particles.mat.uniforms.uScale.value = h * this.pixelRatio * 0.6;
+    if (this.city && this.city.setDustScale) this.city.setDustScale(h * this.pixelRatio * 0.6);
   }
 
   _setupLights() {
@@ -591,13 +592,20 @@ export class Game {
   // ---------- ステージ・環境 ----------
   _createCity(stage) {
     if (this.city) this.city.dispose();
-    this.city = new City(this.scene, { layout: stage.layout, env: stage.env });
+    this.city = new City(this.scene, { layout: stage.layout, env: stage.env, collapse: this.ui.settings.buildingCollapse !== false });
     this.city.build();
+    if (this.city.warmCollapseShaders) this.city.warmCollapseShaders(this.renderer, this.camera);
     if (this.city.setQualityLook) this.city.setQualityLook(this.qcfg);
     if (this._crowd && this.city.setCrowdMode) this.city.setCrowdMode(true);
     this.city.onTileBreak = (tile, p, attacker) => this._onTileBreak(tile, p, attacker);
     // 広さ（playHalf）が変わったら、開始位置の候補と視線キャッシュを必ず作り直す
     this.city.onPlayHalfChange = () => { this._spawnCand = null; this._spawnLos = null; this._spawnZones = null; };
+    // 建物の崩壊：予告・崩落（ダメージと退避）・完了（実況と候補の作り直し）
+    this.city.onCollapseWarning = (b, reason) => this._onCollapseWarning(b, reason);
+    this.city.onCollapseSink = (b) => this._onCollapseSink(b);
+    this.city.onCollapseDone = (b) => this._onCollapseDone(b);
+    this.city.onCollapseChange = () => { this._spawnCand = null; this._spawnLos = null; this._spawnZones = null; };
+    if (this.city.setDustScale) this.city.setDustScale(window.innerHeight * (this.pixelRatio || 1) * 0.6);
     this._applyEnvironment(stage.env);
     if (this.ui && this.ui.mmBase !== undefined) this.ui._buildMinimapBase();
     return this.city;
@@ -1362,6 +1370,10 @@ export class Game {
     for (const a of this.actors) this.scene.remove(a.model);
     this.actors = []; this.ais = [];
     this.city.reset();
+    // 建物の崩壊：設定（編成画面の「あり／なし」）。「なし」の時は今までの動きのまま
+    this.city.collapseEnabled = this.ui.settings.buildingCollapse !== false;
+    this.collapseStats = { collapsed: 0, kills: 0, damage: 0 };
+    this._creakT = 0;
     this.weapons.reset();
     this.setup = setup;
     this.allyCommand = null; this.commandTime = 0;
@@ -1594,6 +1606,7 @@ export class Game {
   bailout(victim, killer, opts = {}) {
     if (victim.dead) return;
     const voluntary = !!opts.voluntary;
+    const cause = opts.cause || null;
     const before = this.score.slice();
     if (victim.isPlayer) this.clearAimToggle();
     victim.dead = true; victim.stats.deaths++;
@@ -1614,17 +1627,21 @@ export class Game {
     this.weapons.bailoutFx(victim);
     audio.play('bailout', victim.pos);
     const kname = killer ? killer.name : '—';
-    this.ui.killFeed(kname, victim.name, killer ? killer.team : -1, victim.team, voluntary ? '自発的ベイルアウト' : '緊急脱出');
-    this.ui.bailoutNotice(victim, killer, voluntary);
+    this.ui.killFeed(kname, victim.name, killer ? killer.team : -1, victim.team, voluntary ? '自発的ベイルアウト' : cause === 'collapse' ? '崩壊に巻き込まれた' : '緊急脱出');
+    this.ui.bailoutNotice(victim, killer, voluntary, cause);
     // ベイルアウト演出：体がトリオン光へ崩壊して立ち昇る（actor.animate）
     victim.bailT = victim.bailDur || 0.55;
     victim.model.visible = true;
     if (voluntary) this.ui.bigMessage('自発的ベイルアウト', '相手に撃破点は入りません', 2.2);
+    else if (cause === 'collapse' && victim.isPlayer) this.ui.bigMessage('ベイルアウト', '建物の崩壊に巻き込まれた', 2.5);
+    else if (cause === 'collapse' && killer && killer.isPlayer) this.ui.bigMessage('撃破', `${victim.name}隊員 崩壊でベイルアウト！`, 1.9);
+    else if (cause === 'collapse') this.ui.bigMessage('ベイルアウト', `${victim.name}隊員 崩壊に巻き込まれた`, 1.5);
     else if (victim.isPlayer) this.ui.bigMessage('ベイルアウト', '緊急脱出', 2.5);
     else if (killer && killer.isPlayer) this.ui.bigMessage('撃破', `${victim.name}隊員 ベイルアウト！`, 1.8);
     else this.ui.bigMessage('ベイルアウト', `${victim.name}隊員`, 1.2);
     if (this.ruleOptions.respawn) victim.respawnT = BODY.respawnDelay;
     if (!voluntary) this._commentaryOnBailout(victim, killer, before);
+    if (cause === 'collapse') this._say('collapse_kill', { name: String(victim.name).split(' ')[0] });
     this._checkWipe(voluntary);
     this._maybeShowWipeChoice();
   }
@@ -1880,6 +1897,74 @@ export class Game {
     if (!glass) P.burst(tile.center, 10, new THREE.Color(0.55, 0.52, 0.48), 3, 1.4, 1.2, -0.3);
     // 車を壊した人を爆発の攻撃者として扱う
     if (tile.type === 'car') this.weapons.explode(tile.center.clone(), { radius: 4.5, dmg: 25, wallDmg: 90 }, attacker);
+  }
+
+  // ---------- 建物の崩壊（人への影響・表示・実況） ----------
+  _onCollapseWarning(b, reason = null) {
+    if (!this.collapseStats) this.collapseStats = { collapsed: 0, kills: 0, damage: 0 };
+    const pos = { x: b.cx, y: 1.6, z: b.cz };
+    audio.play('creak', pos);
+    this._creakT = 0.55;
+    if (this.phase === 'playing') this._say('collapse');
+    const p = this.player;
+    if (!p || p.dead) return;
+    const inside = p.pos.x >= b.x0 - 0.4 && p.pos.x <= b.x1 + 0.4 && p.pos.z >= b.z0 - 0.4 && p.pos.z <= b.z1 + 0.4 && p.pos.y >= -0.5 && p.pos.y <= b.height + 2.6;
+    const dx = Math.max(b.x0 - p.pos.x, 0, p.pos.x - b.x1), dz = Math.max(b.z0 - p.pos.z, 0, p.pos.z - b.z1);
+    const near = Math.hypot(dx, dz) <= COLLAPSE.nearMsgDist;
+    if (inside || near) this.ui.bigMessage('崩壊する！', inside ? '今すぐ建物の外へ！' : '建物から離れろ！', COLLAPSE.warningSec);
+  }
+
+  // 崩れ始める瞬間：中・屋上にいた人は60ダメージ（シールド中は半分）、生きている人はがれきに埋まらない位置へ出す
+  _onCollapseSink(b) {
+    if (!this.collapseStats) this.collapseStats = { collapsed: 0, kills: 0, damage: 0 };
+    const pos = { x: b.cx, y: 1.6, z: b.cz };
+    audio.play('collapse', pos);
+    this.shake(0.4, pos);
+    const c = b.collapse;
+    const inZone = (a) => a.pos.x >= b.x0 - 0.08 && a.pos.x <= b.x1 + 0.08 && a.pos.z >= b.z0 - 0.08 && a.pos.z <= b.z1 + 0.08 && a.pos.y >= -0.5 && a.pos.y <= b.height + 2.5;
+    for (const a of this.actors.slice()) {
+      if (a.dead) continue;
+      if (this.phase !== 'playing') break;
+      if (!inZone(a)) continue;
+      if (a.invulnT > 0) continue;   // 復活直後の無敵中は被弾しない（通常のダメージと同じ）
+      const shielded = !!a.shieldOn;
+      const dmg = shielded ? COLLAPSE.damage * COLLAPSE.shieldedMul : COLLAPSE.damage;
+      // 倒れた時は「最後に壁を壊した人」の得点。味方・自分の時は得点なし
+      let killer = c.lastBreaker && c.lastBreaker.team !== a.team ? c.lastBreaker : null;
+      const pt = a.center(_v);
+      if (a.isPlayer) { a.lastHitDir.set(b.cx - a.pos.x, 0, b.cz - a.pos.z); if (a.lastHitDir.lengthSq() < 1e-4) a.lastHitDir.set(0, 0, 1); a.lastHitDir.normalize(); }
+      a.hp -= dmg;
+      if (killer) killer.stats.dmg += dmg;
+      this.collapseStats.damage += dmg;
+      this.weapons.particles.burst(pt, 12, new THREE.Color(0.6, 1.5, 2.1), 3.2, 0.45, 0.2);
+      this.onDamage(a, dmg, killer, shielded, false, pt, 0, false);
+      if (a.hp <= 0) {
+        a.hp = 0;
+        this.collapseStats.kills++;
+        if (killer) { a.lastHitT = this.time; a.lastAttacker = killer; }
+        else { a.lastHitT = -99; a.lastAttacker = null; }   // 直前に撃った人に点が入らないようにする
+        this.bailout(a, killer, { cause: 'collapse' });
+      }
+    }
+    // 崩れた建物の中・屋上・階段・外階段にいる人を、がれきや床に埋まらない位置へ必ず出す
+    for (const a of this.actors) {
+      if (a.dead) continue;
+      const withinX = a.pos.x >= b.x0 - 4.2 && a.pos.x <= b.x1 + 4.2 && a.pos.z >= b.z0 - 4.2 && a.pos.z <= b.z1 + 4.2;
+      // がれきの帯（外側1m＋余白）の中にいる人も、埋まらないよう外へ出す
+      const insideEdge = a.pos.x >= b.x0 - 1.45 && a.pos.x <= b.x1 + 1.45 && a.pos.z >= b.z0 - 1.45 && a.pos.z <= b.z1 + 1.45;
+      const tall = a.pos.y <= b.height + 4.5;
+      if (!(tall && (insideEdge || (withinX && a.pos.y > 0.6)))) continue;
+      const sp = this.city.findSafeSpotOutside(b, a.pos);
+      if (!sp) continue;
+      a.pos.set(sp.x, sp.y, sp.z); a.prevPos.copy(a.pos); a.vel.set(0, 0, 0); a.onGround = true;
+      a.blocked = false;
+      if (a.ai) { a.ai._fleeB = null; a.ai._fleeT = 0; a.ai.path = []; a.ai.pi = 0; a.ai.repathT = 0; a.ai._dest = null; }
+    }
+  }
+
+  _onCollapseDone(b) {
+    if (this.collapseStats) this.collapseStats.collapsed++;
+    this._spawnCand = null; this._spawnLos = null; this._spawnZones = null;
   }
 
   _checkWipe(voluntary = false) {
@@ -2356,7 +2441,7 @@ export class Game {
         const spots = this.city.lightSpots, n = spots.length;
         let d = this._spotD;
         if (!d || d.length !== n) d = this._spotD = new Float64Array(n);
-        for (let i = 0; i < n; i++) { const s = spots[i]; d[i] = (s.x - c.x) ** 2 + (s.y - c.y) ** 2 * 4 + (s.z - c.z) ** 2; }
+        for (let i = 0; i < n; i++) { const s = spots[i]; d[i] = s.off ? -1 : (s.x - c.x) ** 2 + (s.y - c.y) ** 2 * 4 + (s.z - c.z) ** 2; }
         for (let k = 0; k < this.roomLights.length; k++) {
           const l = this.roomLights[k];
           let bi = -1, bd = 60 * 60;
@@ -2446,6 +2531,12 @@ export class Game {
     }
     this.weapons.update(h);
     this.city.update(h, this.actors, this.camera.position, this._cityQcfg());
+    // 崩壊の予告中：きしむ音を繰り返し鳴らし、近くの画面も少し揺らす
+    const cb = this.city._collapseActive;
+    if (cb && cb.collapse && cb.collapse.state === 'warning') {
+      this._creakT = (this._creakT || 0) - h;
+      if (this._creakT <= 0) { this._creakT = 0.55; const cp = { x: cb.cx, y: 1.6, z: cb.cz }; audio.play('creak', cp); this.shake(0.05, cp); }
+    }
     if (active) {
       if (!this.commentaryState.thirty && this.matchTime > 30 && this.matchTime - h <= 30) {
         this.commentaryState.thirty = true;
