@@ -305,6 +305,124 @@ class AudioSys {
     this._noise(0.25, 0.9, o, 'bandpass', 3000, 400, 1.5);
     this._osc('sawtooth', 300, 80, 0.2, 0.3, o);
   }
+  // ---- 近接4種の振る音（武器ごとに別々の音色。3段目は Heavy で低く重く） ----
+  // 弧月：澄んだ風切り「シュンッ」
+  _s_slashKogetsu(v) {
+    if (this._throttle('slk', 45)) return;
+    const o = this._out(v * 0.62, 0.3);
+    this._noise(0.16, 0.7, o, 'bandpass', 5200, 1100, 2);
+    this._osc('sine', 2800, 1900, 0.18, 0.22, o);
+  }
+  _s_slashKogetsuHeavy(v) {
+    const o = this._out(v * 0.88, 0.4);
+    this._noise(0.27, 0.85, o, 'bandpass', 4200, 520, 1.4);
+    this._osc('sawtooth', 240, 70, 0.24, 0.3, o);
+    this._osc('sine', 150, 60, 0.26, 0.4, o);
+  }
+  // 旋空弧月：長く伸びる風切り「ヒュンッ」
+  _s_slashSenku(v) {
+    if (this._throttle('sls', 50)) return;
+    const o = this._out(v * 0.66, 0.35);
+    this._noise(0.25, 0.72, o, 'bandpass', 6600, 750, 2.4);
+    this._osc('sine', 3500, 1200, 0.27, 0.24, o);
+    this._osc('triangle', 900, 420, 0.2, 0.16, o, 0.04);
+  }
+  _s_slashSenkuHeavy(v) {
+    const o = this._out(v * 0.9, 0.45);
+    this._noise(0.34, 0.88, o, 'bandpass', 5200, 420, 1.6);
+    this._osc('sawtooth', 420, 90, 0.3, 0.3, o);
+    this._osc('sine', 200, 70, 0.32, 0.42, o, 0.02);
+    this._osc('triangle', 1300, 500, 0.22, 0.2, o, 0.05);
+  }
+  // スコーピオン：短く鋭い「シャッ」
+  _s_slashScorpion(v) {
+    if (this._throttle('slc', 30)) return;
+    const o = this._out(v * 0.5, 0.22);
+    this._noise(0.09, 0.72, o, 'highpass', 6800, 2600);
+    this._osc('square', 3200, 2100, 0.07, 0.16, o);
+  }
+  _s_slashScorpionHeavy(v) {
+    const o = this._out(v * 0.72, 0.34);
+    this._noise(0.16, 0.85, o, 'bandpass', 5200, 1500, 1.2);
+    this._osc('triangle', 1700, 520, 0.14, 0.32, o);
+    this._osc('square', 5200, 3600, 0.05, 0.18, o);
+    this._osc('sawtooth', 1800, 700, 0.12, 0.2, o, 0.02);
+  }
+  // レイガスト：重く低い「ブンッ」
+  _s_slashRaygust(v) {
+    if (this._throttle('slr', 70)) return;
+    const o = this._out(v * 0.85, 0.4);
+    this._noise(0.3, 0.85, o, 'bandpass', 2600, 360, 1.4);
+    this._osc('sawtooth', 260, 70, 0.26, 0.34, o);
+    this._osc('sine', 140, 60, 0.3, 0.4, o);
+  }
+  _s_slashRaygustHeavy(v) {
+    const o = this._out(v * 1.05, 0.5);
+    this._noise(0.42, 0.95, o, 'bandpass', 1900, 180, 1.2);
+    this._osc('sawtooth', 180, 45, 0.36, 0.38, o);
+    this._osc('sine', 95, 38, 0.42, 0.55, o);
+    this._osc('triangle', 420, 110, 0.2, 0.26, o);
+  }
+  // ---- 近接4種の当たった音（武器ごとに別々。3段目は Heavy） ----
+  // 弧月：澄んだ「キンッ」
+  _s_slashHitKogetsu(v) {
+    if (this._throttle('hkg', 25)) return;
+    const o = this._out(v * 0.55, 0.25);
+    this._osc('triangle', 2400, 1200, 0.12, 0.45, o);
+    this._noise(0.08, 0.4, o, 'highpass', 5200, 2400);
+    this._osc('sine', 3600, 2600, 0.08, 0.2, o, 0.01);
+  }
+  _s_slashHitKogetsuHeavy(v) {
+    const o = this._out(v * 0.8, 0.38);
+    this._osc('triangle', 1900, 700, 0.2, 0.5, o);
+    this._osc('sine', 130, 60, 0.22, 0.5, o);
+    this._noise(0.18, 0.55, o, 'bandpass', 3600, 900, 2);
+    this._osc('square', 900, 320, 0.1, 0.22, o);
+  }
+  // 旋空弧月：長刀のやや長い「シャァンッ」
+  _s_slashHitSenku(v) {
+    if (this._throttle('hsn', 30)) return;
+    const o = this._out(v * 0.6, 0.3);
+    this._noise(0.14, 0.55, o, 'bandpass', 4400, 1200, 2.2);
+    this._osc('triangle', 1700, 900, 0.16, 0.35, o);
+  }
+  _s_slashHitSenkuHeavy(v) {
+    const o = this._out(v * 0.85, 0.42);
+    this._noise(0.26, 0.6, o, 'bandpass', 3600, 500, 1.8);
+    this._osc('sine', 120, 48, 0.28, 0.55, o);
+    this._osc('sawtooth', 320, 80, 0.22, 0.3, o);
+    this._osc('triangle', 1300, 420, 0.18, 0.3, o, 0.02);
+  }
+  // スコーピオン：軽く鋭い「チッ」
+  _s_slashHitScorpion(v) {
+    if (this._throttle('hsc', 22)) return;
+    const o = this._out(v * 0.42, 0.16);
+    this._osc('square', 3800, 2700, 0.04, 0.26, o);
+    this._noise(0.05, 0.46, o, 'highpass', 6200, 3600);
+    this._osc('triangle', 2600, 2000, 0.06, 0.22, o);
+  }
+  _s_slashHitScorpionHeavy(v) {
+    const o = this._out(v * 0.68, 0.3);
+    this._noise(0.12, 0.55, o, 'bandpass', 4200, 1400, 1.6);
+    this._osc('triangle', 2200, 800, 0.14, 0.4, o);
+    this._osc('sine', 140, 60, 0.16, 0.45, o);
+    this._osc('square', 1600, 900, 0.05, 0.2, o);
+  }
+  // レイガスト：重い「ガツッ」
+  _s_slashHitRaygust(v) {
+    if (this._throttle('hrg', 45)) return;
+    const o = this._out(v * 0.85, 0.4);
+    this._osc('sine', 120, 50, 0.24, 0.8, o);
+    this._osc('triangle', 360, 110, 0.16, 0.35, o);
+    this._noise(0.2, 0.6, o, 'lowpass', 1500, 240);
+  }
+  _s_slashHitRaygustHeavy(v) {
+    const o = this._out(v * 1.0, 0.5);
+    this._osc('sine', 95, 36, 0.34, 0.95, o);
+    this._osc('sawtooth', 160, 45, 0.28, 0.4, o);
+    this._noise(0.34, 0.75, o, 'lowpass', 1100, 120);
+    this._osc('triangle', 260, 80, 0.2, 0.3, o, 0.02);
+  }
   _s_shieldOn(v) {
     if (this._throttle('sh', 250)) return;
     const o = this._out(v * 0.35, 0.3);

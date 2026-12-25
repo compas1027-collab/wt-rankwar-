@@ -7,6 +7,14 @@ const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vect
 const _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 const _c = new THREE.Color();
+const _front = new THREE.Vector3(0, 0, 1);
+// 近接4種の振る音・当たった音（3段目は Heavy を鳴らして重くする）
+const MELEE_SND = {
+  kogetsu: { swing: 'slashKogetsu', hit: 'slashHitKogetsu' },
+  scorpion: { swing: 'slashScorpion', hit: 'slashHitScorpion' },
+  raygust: { swing: 'slashRaygust', hit: 'slashHitRaygust' },
+  senku: { swing: 'slashSenku', hit: 'slashHitSenku' },
+};
 
 function markRange(attr, count) {
   if (attr.clearUpdateRanges) attr.clearUpdateRanges();
@@ -141,6 +149,16 @@ export class WeaponSystem {
       mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 4; scene.add(mesh);
       this.rings.push({ mesh, t: 0, dur: 0.3, r: 5 });
     }
+    // 旋空弧月：斬撃波が飛ぶ範囲（射程46m）を、光の線と終点の輪で見せる（メッシュのプールのみ、パーティクルは増やさない）
+    this.waveGuides = [];
+    const wgLineGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).translate(0, 0.5, 0);
+    const wgRingGeo = new THREE.RingGeometry(0.78, 1.0, 28);
+    for (let i = 0; i < 3; i++) {
+      const line = new THREE.Mesh(wgLineGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+      const ring = new THREE.Mesh(wgRingGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+      for (const m of [line, ring]) { m.visible = false; m.frustumCulled = false; m.renderOrder = 4; scene.add(m); }
+      this.waveGuides.push({ line, ring, t: 0, dur: 0.6, w: 0.16, r: 1.6, lineOp: 0.6, ringOp: 0.95 });
+    }
     // グラスホッパー踏み台
     this.pads = [];
     for (let i = 0; i < 8; i++) {
@@ -171,6 +189,7 @@ export class WeaponSystem {
     this.slashes.forEach(s => { s.t = 0; s.mesh.visible = false; });
     this.blasts.forEach(b => { b.t = 0; b.mesh.visible = false; });
     this.rings.forEach(g => { g.t = 0; g.mesh.visible = false; });
+    this.waveGuides.forEach(g => { g.t = 0; g.line.visible = false; g.ring.visible = false; });
     this.pads.forEach(p => { p.t = 0; p.g.visible = false; });
     this.particles.n = 0;
   }
@@ -481,7 +500,8 @@ export class WeaponSystem {
       }
       a.yaw = a.aimYaw = Math.atan2(-(tgt.pos.x - a.pos.x), -(tgt.pos.z - a.pos.z));
     }
-    audio.play(step === 2 || w.key === 'raygust' ? 'slashHeavy' : 'slash', a.pos);
+    const ms = MELEE_SND[w.key];
+    audio.play(ms ? ms.swing + (step === 2 ? 'Heavy' : '') : (step === 2 || w.key === 'raygust' ? 'slashHeavy' : 'slash'), a.pos);
     this.pending.push({ t: 0.08, fn: () => this._meleeHit(a, w, step) });
     // 旋空弧月：斬撃波を前方へ飛ばす（トリオン消費）
     // 斬撃（0.08秒後）の解決後に飛ばし、近距離で同じ相手に斬撃と斬撃波が二重に当たらないようにする
@@ -501,11 +521,14 @@ export class WeaponSystem {
       key: 'senkuWave', name: w.name, kind: 'shooter', model: 'wave', color: w.color,
       dmg: w.waveDmg, speed: w.waveSpeed, range: w.waveRange, wallDmg: w.waveWallDmg, size: w.waveSize,
       shieldPierce: w.wavePierce || 0.3, explosive: false, homing: false, curve: false, gravity: 0,
+      impactSound: MELEE_SND[w.key] ? MELEE_SND[w.key].hit : null,
     });
     const cp = Math.cos(a.aimPitch || 0);
     const dir = new THREE.Vector3(-Math.sin(a.aimYaw) * cp, Math.sin(a.aimPitch || 0), -Math.cos(a.aimYaw) * cp).normalize();
     const fpsSelf = a.isPlayer && this.game.viewMode === 'fps' && !this.game.freeCam;
     const o = a.center(new THREE.Vector3()); o.y += 0.25; o.addScaledVector(dir, fpsSelf ? 1.7 : 0.7);
+    // 斬撃波が飛ぶ範囲（射程の終点まで）を光の線と終点の輪で示す
+    this._waveGuideFx(o, dir, w);
     if (this.projs.length >= this.projCap) this.projs.shift();
     // 直前の斬撃で当てた相手には斬撃波を当てない（近距離での二重ヒット防止）
     const preHit = (a._lastSlashHits && this.game.time - a._lastSlashT < 0.25) ? a._lastSlashHits : null;
@@ -525,7 +548,7 @@ export class WeaponSystem {
     const f = new THREE.Vector3(-Math.sin(a.yaw), 0, -Math.cos(a.yaw));
     const cosHalf = Math.cos(THREE.MathUtils.degToRad(w.arc / 2));
     const dmg = w.dmg[step];
-    let hit = false;
+    let hit = false, hitOpen = false, hitPt = null;
     const hitSet = new Set();
     for (const e of this.actors) {
       if (e.dead || e.team === a.team) continue;
@@ -533,27 +556,60 @@ export class WeaponSystem {
       const d = _v1.length();
       if (d > w.range + 0.5 || Math.abs(dy) > 2.2) continue;
       if (d > 0.5 && _v1.dot(f) / d < cosHalf) continue;
-      if (!this.city.lineOfSight(o, e.center(_v2))) continue;
-      this.hitActor(e, dmg, a, _v1.normalize(), { melee: true, point: e.center(new THREE.Vector3()) });
+      const pt = e.center(new THREE.Vector3());
+      if (!this.city.lineOfSight(o, pt)) continue;
+      const blocked = this.hitActor(e, dmg, a, _v1.normalize(), { melee: true, point: pt });
+      if (!blocked) hitOpen = true;
+      if (!hitPt) hitPt = pt;
       hitSet.add(e);
       hit = true;
     }
     if (w.wave) { a._lastSlashHits = hitSet; a._lastSlashT = this.game.time; }
     const broke = this.city.damageArc(o, f, w.range + 0.4, cosHalf, w.wallDmg * (step === 2 ? 1.6 : 1), a);
     this._slashFx(a, w, step);
+    if (hit) {
+      // 当たった音：武器ごとに別の音色、3段目は Heavy
+      const ms = MELEE_SND[w.key];
+      if (ms) audio.play(ms.hit + (step === 2 ? 'Heavy' : ''), hitPt || a.pos);
+      // 自分の刀が敵に当たった時だけ 0.04秒の hitstop（スコーピオンは3段目のみ）。
+      // 既存の onDamage 側の hitstop は近接の命中では止めているので二重にならない（時計も足さず max で重ねる）
+      if (hitOpen && a.isPlayer && (w.key !== 'scorpion' || step === 2)) {
+        this.game.hitstop = Math.max(this.game.hitstop, 0.04);
+      }
+    }
     if (hit || broke) this.game.shake(0.12, a.pos);
+  }
+
+  // 旋空弧月の斬撃波：飛ぶ範囲（射程）を光の線＋終点の輪で示す
+  _waveGuideFx(o, dir, w) {
+    const gd = this.waveGuides.find(x => x.t <= 0) || this.waveGuides[0];
+    const range = w.waveRange || 46;
+    gd.t = gd.dur = Math.max(0.3, range / (w.waveSpeed || 78) + 0.12);
+    _v1.copy(dir).normalize();
+    gd.line.position.copy(o);
+    gd.line.quaternion.setFromUnitVectors(UP, _v1);
+    gd.line.scale.set(gd.w, range, gd.w);
+    gd.line.material.color.set(w.color).multiplyScalar(1.6);
+    gd.line.material.opacity = gd.lineOp;
+    gd.line.visible = true;
+    gd.ring.position.copy(o).addScaledVector(_v1, range);
+    gd.ring.quaternion.setFromUnitVectors(_front, _v1);
+    gd.ring.scale.setScalar(gd.r);
+    gd.ring.material.color.set(w.color).multiplyScalar(2.0);
+    gd.ring.material.opacity = gd.ringOp;
+    gd.ring.visible = true;
   }
 
   // ---------- ダメージ ----------
   hitActor(t, dmg, attacker, dir, opts = {}) {
-    if (!t || t.dead) return;
+    if (!t || t.dead) return false;
     const game = this.game;
     let blocked = false, absorbedAmt = 0;
     const point = opts.point || t.center(new THREE.Vector3());
     // 復活直後の無敵時間中はダメージを受けない（自分が攻撃すると解除される）
     if (t.invulnT > 0) {
       this.particles.burst(point, 4, _c.setRGB(0.6, 1.4, 2.0), 2.4, 0.2, 0.18);
-      return;
+      return false;
     }
     if (!opts.ignoreShield && t.shieldOn && dir) {
       const f = t.aimForward(_v3);
@@ -567,7 +623,7 @@ export class WeaponSystem {
         t.trion = Math.max(0, t.trion - shieldDmg * BODY.shieldCostRatio);
         absorbedAmt = shieldDmg;
         dmg = dmg * pierce;
-        if (rg) dmg *= (1 - t.weapon.shieldGuard);
+        if (rg) { dmg *= (1 - t.weapon.shieldGuard); t.shieldFlashT = 0.28; }
         blocked = true;
         audio.play('shieldHit', point);
         this.particles.burst(point, 8, _c.setRGB(0.6, 1.4, 2.0), 4, 0.25, 0.2);
@@ -580,7 +636,7 @@ export class WeaponSystem {
     }
     if (t.weapon.key === 'raygust' && !blocked) dmg *= (1 - t.weapon.guard);
     if (opts.weight) { t.weightT = 6; }
-    if (dmg <= 0.01) { game.onDamage(t, 0, attacker, true, !!opts.head, point, absorbedAmt); return; }
+    if (dmg <= 0.01) { game.onDamage(t, 0, attacker, true, !!opts.head, point, absorbedAmt, !!opts.melee); return blocked; }
     t.hp -= dmg;
     // 攻撃者がいる時だけ撃破の記録を更新する（車の爆発・自爆など攻撃者なしのダメージで上書きしない）
     if (attacker) { t.lastHitT = game.time; t.lastAttacker = attacker; }
@@ -589,8 +645,9 @@ export class WeaponSystem {
     if (attacker) attacker.stats.dmg += Math.min(dmg, dmg + t.hp);
     // トリオン漏出
     this.particles.burst(point, Math.min(20, 4 + dmg / 4 | 0), _c.setRGB(0.5, 1.6, 2.2), 3.5, 0.5, 0.18, 1);
-    game.onDamage(t, dmg, attacker, blocked, !!opts.head, point, absorbedAmt);
+    game.onDamage(t, dmg, attacker, blocked, !!opts.head, point, absorbedAmt, !!opts.melee);
     if (t.hp <= 0) { t.hp = 0; game.bailout(t, attacker); }
+    return blocked;
   }
 
   explode(p, w, owner) {
@@ -772,22 +829,24 @@ export class WeaponSystem {
   _slashFx(a, w, step) {
     const s = this.slashes.find(x => x.t <= 0) || this.slashes[0];
     s.mesh.geometry = this._slashGeo(w);
-    s.t = s.dur = w.key === 'scorpion' ? 0.14 : 0.24;
+    const big = step === 2; // 3段目は斬撃の光を少し大きく・少し長めに
+    s.t = s.dur = w.key === 'scorpion' ? (big ? 0.17 : 0.14) : (big ? 0.27 : 0.24);
     const fpsSelf = a.isPlayer && this.game.viewMode === 'fps' && !this.game.freeCam;
     if (fpsSelf) {
-      // FPS：カメラの目の前に小さな斬撃アークを出す（体を囲む大きなリングは出さない）
+      // FPS：カメラの目の前、画面中央より下に小さな斬撃アークを出す（体を囲む大きなリングは出さない）。
+      // アークの上端が照準（画面中央）に届かない高さ・大きさに抑えて、視界を隠さない。
       const fx = -Math.sin(a.yaw), fz = -Math.cos(a.yaw);
       const ey = (a.crouch ? 1.08 : 1.62) * ((a.human && a.human.heightScale) || 1);
-      s.mesh.position.set(a.pos.x + fx * 1.25, a.pos.y + ey - 0.42, a.pos.z + fz * 1.25);
+      s.mesh.position.set(a.pos.x + fx * 1.4, a.pos.y + ey - 0.7, a.pos.z + fz * 1.4);
       s.mesh.rotation.set(Math.PI / 2, a.yaw, step === 1 ? 0.7 : step === 2 ? 0 : -0.7);
-      s.baseScale = 0.13;
+      s.baseScale = big ? 0.135 : 0.115;
     } else {
       s.mesh.position.set(a.pos.x, a.pos.y + 1.15, a.pos.z);
       s.mesh.rotation.set(0, a.yaw, step === 2 ? 1.35 : step === 0 ? 0.25 : -0.25);
-      s.baseScale = 1;
+      s.baseScale = big ? 1.28 : 1;
     }
     s.mesh.scale.setScalar(s.baseScale);
-    s.mesh.material.color.set(w.color).multiplyScalar(w.key === 'kogetsu' || w.key === 'senku' ? (fpsSelf ? 1.2 : 2.0) : 1.6);
+    s.mesh.material.color.set(w.color).multiplyScalar((w.key === 'kogetsu' || w.key === 'senku' ? (fpsSelf ? 1.2 : 2.0) : 1.6) * (big ? 1.15 : 1));
     s.mesh.visible = true;
     // 刀身の残光
     const f = a.forward(_v1);
@@ -888,6 +947,14 @@ export class WeaponSystem {
       g.mesh.scale.setScalar(g.r * (0.72 + 0.28 * Math.min(1, k * 6)));
       g.mesh.material.opacity = 0.95 * (k < 0.5 ? 1 : 1 - (k - 0.5) / 0.5);
     }
+    for (const gd of this.waveGuides) if (gd.t > 0) {
+      gd.t -= dt;
+      if (gd.t <= 1e-4) { gd.t = 0; gd.line.visible = false; gd.ring.visible = false; continue; }
+      const k = gd.t / gd.dur;
+      gd.line.material.opacity = gd.lineOp * k;
+      gd.ring.material.opacity = gd.ringOp * k;
+      gd.ring.scale.setScalar(gd.r * (1 + (1 - k) * 0.15));
+    }
     for (const f of this.flashes) if (f.t > 0) { f.t -= dt; f.l.intensity = Math.max(0, f.t / 0.4) * 60; }
     for (const p of this.pads) if (p.t > 0) {
       p.t -= dt; p.g.children[0].material.opacity = Math.max(0, p.t / 1.4) * 0.7; p.g.rotation.y += dt * 2;
@@ -964,7 +1031,7 @@ export class WeaponSystem {
             // 斬撃波は敵を貫通する（同じ相手には1回だけ）
             p.hitSet.add(ah.actor);
             this.hitActor(ah.actor, p.w.dmg, p.owner, dir, { pierce: p.w.shieldPierce || 0, point: pt });
-            this._impactFx(pt, p.w.color, dir, 8);
+            this._impactFx(pt, p.w.color, dir, 8, p.w.impactSound || null);
           } else {
             if (p.w.explosive && !p.lead) this.explode(pt, p.w, p.owner);
             else if (p.lead) { this.hitActor(ah.actor, 3, p.owner, dir, { ignoreShield: true, weight: true, point: pt }); this.particles.burst(pt, 14, _c.setRGB(0.15, 0.15, 0.15), 3, 0.6, 0.3); }

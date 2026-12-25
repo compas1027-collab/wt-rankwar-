@@ -43,21 +43,21 @@ export const WEAPONS = {
     color: 0x9fe4ff, moveMul: 1.0,
     dmg: [32, 32, 50], interval: 0.33, comboWindow: 0.75, range: 3.1, arc: 160,
     wallDmg: 75, lunge: 9.5, cost: 0, aiRange: [0, 4], mag: 0, reload: 0, bladeLen: 1.05,
-    desc: '青白く光る刀。広い斬撃アーク。ガラスや遮蔽物を斬り壊す。',
+    desc: '青白く光る刀。広い斬撃アークを振る。3段目は光と音が大きく重くなる。ガラスや遮蔽物を斬り壊す。',
   },
   scorpion: {
     key: 'scorpion', name: 'スコーピオン', short: 'スコピ', kind: 'melee', model: 'scorpion',
     color: 0xfff1a0, moveMul: 1.2,
     dmg: [14, 14, 22], interval: 0.13, comboWindow: 0.45, range: 2.5, arc: 120,
     wallDmg: 22, lunge: 9.5, cost: 0, aiRange: [0, 3.5], mag: 0, reload: 0, bladeLen: 0.62,
-    desc: '小型軽量ブレード。移動速度アップ・超高速連撃。',
+    desc: '小型軽量ブレード。移動速度アップと超高速連撃。3段目だけ動きを止める重い一撃。',
   },
   raygust: {
     key: 'raygust', name: 'レイガスト', short: 'レイガ', kind: 'melee', model: 'raygust',
     color: 0xd8ffd0, moveMul: 0.86,
     dmg: [42, 42, 64], interval: 0.62, comboWindow: 1.0, range: 2.9, arc: 140,
     wallDmg: 150, lunge: 6.5, cost: 0, guard: 0.25, shieldGuard: 0.82, aiRange: [0, 4], mag: 0, reload: 0, bladeLen: 1.0,
-    desc: '大型の剣盾。一撃が重く、構え/シールド中は被ダメ大幅軽減。',
+    desc: '大型の剣盾。一撃が重く、シールド中は被ダメ大幅軽減（受け止めると盾が光る）。',
   },
   asteroid: {
     key: 'asteroid', name: 'アステロイド', short: 'アステ', kind: 'shooter', model: 'cube',
@@ -118,7 +118,7 @@ export const WEAPONS = {
     wallDmg: 110, lunge: 9.5, cost: 0, aiRange: [0, 24], mag: 0, reload: 0, bladeLen: 1.38,
     wave: true, waveSpeed: 78, waveRange: 46, waveDmg: 33, waveWallDmg: 130, waveSize: 0.34, waveCost: 4, wavePierce: 0.35,
     sound: 'senku',
-    desc: '弧月の長刀。広い斬撃に加え、前方へ高速の斬撃波を飛ばす。中距離にも届く。',
+    desc: '弧月の長刀。広い斬撃に加え、前方46mへ高速の斬撃波を飛ばす（飛ぶ範囲は光の線と終点の輪で表示）。中距離にも届く。',
   },
   tomahawk: {
     key: 'tomahawk', name: 'トマホーク', short: 'トマホ', kind: 'shooter', model: 'launcher',

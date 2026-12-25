@@ -209,6 +209,7 @@ export class Actor {
     this.optCd = 0; this.bagworm = false;
     this.slowT = 0; this.weightT = 0; this.ghT = 0;
     this.shieldOn = false; this.shieldOffT = 9;
+    this.shieldFlashT = 0;       // レイガストの盾で受け止めた瞬間の光（秒）
     this.dead = false; this.bailT = 0; this.bailDur = 0.55; this.respawnT = 0;
     this.invulnT = 0;            // 復活直後の無敵時間（自分が攻撃すると解除）
     this.lastDeathPos = null;    // 直前のベイルアウト位置（復活場所が同じにならないよう避ける）
@@ -370,6 +371,7 @@ export class Actor {
     A.aimT = Math.max(0, A.aimT - dt);
     A.recoil = Math.max(0, A.recoil - dt * 6);
     if (A.landK > 0) A.landK = Math.max(0, A.landK - dt * 4);
+    if (this.shieldFlashT > 0) this.shieldFlashT = Math.max(0, this.shieldFlashT - dt);
     // FPS視点の自分自身：体は描画しない（視界を塞がない）。腕・武器は専用ビューモデルで描く
     if (this.isPlayer && this.game.viewMode === 'fps') { this.model.visible = false; return; }
     // 画面外・遠距離のキャラは姿勢計算（IK）を省く。位置と向きだけ合わせる
@@ -405,9 +407,18 @@ export class Actor {
     this.shieldMesh.visible = this.shieldOn && !far;
     if (this.shieldOn && !far) {
       const pulse = 0.95 + Math.sin(time * 10) * 0.05;
-      this.shieldMesh.scale.setScalar(pulse * (w.key === 'raygust' ? 1.35 : 1));
       this.shieldMesh.position.y = 1.15 - this.aimPitch * 0.4;
-      this.shieldMesh.material.opacity = 0.2 + Math.max(0, this.shieldHP / BODY.shieldHP) * 0.25;
+      if (w.key === 'raygust') {
+        // レイガスト：盾で軽減している間は盾がほんのり明るく光り、受け止めた瞬間（0.28秒）は強く白緑に光る
+        const fl = Math.max(0, Math.min(1, this.shieldFlashT / 0.28));
+        this.shieldMesh.scale.setScalar(pulse * (1.35 + fl * 0.25));
+        this.shieldMesh.material.opacity = Math.min(0.95, 0.3 + Math.max(0, this.shieldHP / BODY.shieldHP) * 0.25 + 0.1 + fl * 0.4);
+        this.shieldMesh.material.color.setRGB(0.95 + fl * 1.5, 1.85 + fl * 1.0, 1.2 + fl * 1.0);
+      } else {
+        this.shieldMesh.scale.setScalar(pulse);
+        this.shieldMesh.material.opacity = 0.2 + Math.max(0, this.shieldHP / BODY.shieldHP) * 0.25;
+        this.shieldMesh.material.color.setRGB(0.4, 0.9, 1.4);
+      }
     }
     if (far) return;
     // キューブの回転

@@ -213,6 +213,9 @@ canvas#game { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 10
 /* FPS中にシールド展開したときの前面シールド */
 #fpsShield { position: absolute; inset: 0; display: none; pointer-events: none; background: radial-gradient(ellipse at 50% 55%, rgba(120, 210, 255, 0.22) 0%, rgba(90, 170, 255, 0.12) 38%, rgba(60, 120, 255, 0.04) 60%, transparent 75%); box-shadow: inset 0 0 120px rgba(120, 210, 255, 0.35); }
 #hud.fps-shield #fpsShield { display: block; }
+/* レイガストの盾：軽減中は緑に光り、受け止めた瞬間は強く白緑に光る */
+#hud.fps-shield-raygust #fpsShield { background: radial-gradient(ellipse at 50% 55%, rgba(170, 255, 190, 0.30) 0%, rgba(110, 235, 150, 0.16) 38%, rgba(70, 190, 110, 0.05) 60%, transparent 75%); box-shadow: inset 0 0 120px rgba(150, 255, 180, 0.5); }
+#hud.fps-shield-glow #fpsShield { background: radial-gradient(ellipse at 50% 55%, rgba(225, 255, 230, 0.5) 0%, rgba(160, 255, 185, 0.28) 40%, rgba(110, 235, 150, 0.1) 62%, transparent 78%); box-shadow: inset 0 0 150px rgba(210, 255, 220, 0.8); }
 
 #status {
   z-index: 5;

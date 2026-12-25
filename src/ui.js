@@ -2019,6 +2019,10 @@ export class UI {
     hud.classList.toggle('fps', !!fpsOn);
     hud.classList.toggle('fps-scope', !!scopeOn);
     hud.classList.toggle('fps-shield', !!(fpsOn && p.shieldOn));
+    // レイガストの盾：軽減中は緑に光り、受け止めた瞬間は強く白緑に光る
+    const rgShield = !!(fpsOn && p.shieldOn && p.weapon.key === 'raygust');
+    hud.classList.toggle('fps-shield-raygust', rgShield);
+    hud.classList.toggle('fps-shield-glow', !!(rgShield && (p.shieldFlashT || 0) > 0));
     // ベイルアウト後：自分のHP・弾数・操作ボタンは隠す（観戦中・復活待機中含む。復活またはリザルトで自動的に戻る）
     const deadNow = !!(p && p.dead);
     hud.classList.toggle('dead', deadNow);
