@@ -192,6 +192,13 @@ export class OnlineController {
     el.otCopyResult.addEventListener('click', () => { this._playUi(); this.copyResult(); });
     el.otLeave.addEventListener('click', () => { this._playUi(); this.leaveToEntry(); });
 
+    // 別のアプリから戻った時は、待たずにすぐつなぎ直す
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || this.role !== 'host' || !this._hostOpened || !this.peer || !this.peer.disconnected) return;
+      if (this._sigTimer) { this.bag.clearTimeout(this._sigTimer); this._sigTimer = null; }
+      this._sigTries = 0; this._retrySignal(this.peer, this.gen);
+    });
+
     // 丸のドラッグ（マウス・指の両方）
     const stage = el.otStage;
     const fromEvent = (e) => {
@@ -339,6 +346,7 @@ export class OnlineController {
   _cleanupSession() {
     this.gen++;
     this.bag.clearAll();
+    this._hostOpened = false; this._sigTimer = null; this._sigTries = 0;
     this.connTimerIds = [];
     this.connectWatch = { timeoutId: null, countdownId: null, deadline: 0 };
     const conns = [];
@@ -410,6 +418,7 @@ export class OnlineController {
     peer.on('open', () => {
       if (gen !== this.gen) return;
       this.myPeerId = peer.id;
+      this._hostOpened = true; this._sigTries = 0;
       this._setRoomStatus('相手の参加を待っています…');
       this.lastAction = { type: 'hostReady', code: this.code };
     });
@@ -423,12 +432,31 @@ export class OnlineController {
     });
     peer.on('disconnected', () => {
       if (gen !== this.gen || this.peer !== peer) return;
-      try { peer.reconnect(); } catch { /* ignore */ }
+      this._scheduleSignalRetry(peer, gen);
     });
+  }
+
+  // 仲介サーバーとの接続だけが切れた時（別のアプリに切り替えた、画面を消した、電波が切れた）：
+  // 部屋もコードも相手との通信も残したまま、間をあけてつなぎ直す
+  _scheduleSignalRetry(peer, gen) {
+    if (this._sigTimer) return;
+    const wait = Math.min(5000, 600 * Math.pow(1.6, this._sigTries || 0));
+    this._sigTries = (this._sigTries || 0) + 1;
+    if (!this.connected) this._setRoomStatus('仲介サーバーにつなぎ直しています…（コードはそのまま使えます）');
+    this._sigTimer = this.bag.setTimeout(() => { this._sigTimer = null; this._retrySignal(peer, gen); }, wait);
+  }
+  _retrySignal(peer, gen) {
+    if (gen !== this.gen || this.peer !== peer || peer.destroyed || !peer.disconnected) return;
+    try { peer.reconnect(); } catch { this._scheduleSignalRetry(peer, gen); }
   }
 
   _onHostPeerError(err, peer, attempt, gen) {
     const type = peerErrorType(err);
+    // 一度部屋ができたあとは、仲介サーバーのエラーで部屋を閉じない（つなぎ直しは disconnected で行う）
+    if (this._hostOpened && type !== 'browser-incompatible' && !peer.destroyed) {
+      this.lastPeerError = { where: 'host-peer', type, message: String((err && err.message) || '').slice(0, 200) };
+      return;
+    }
     if (type === 'unavailable-id' && attempt < 3) {
       // 生成したコードが偶然使われていた → 別のコードで作り直す
       try { if (peer.removeAllListeners) peer.removeAllListeners(); } catch { /* ignore */ }
@@ -581,6 +609,7 @@ export class OnlineController {
       if (gen !== this.gen) return;
       const type = peerErrorType(err);
       this.lastPeerError = { where: 'guest-peer', type, message: String((err && err.message) || '').slice(0, 200) };
+      if (this.connected) return;   // 相手と直接つながったあとは、仲介サーバーが切れても通信を続ける
       if (type === 'peer-unavailable') this._guestFail('unavailable');
       else if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed') this._guestFail('network');
       else if (type === 'browser-incompatible') this._guestFail('incompatible');
@@ -1000,6 +1029,8 @@ export class OnlineController {
     if (t.endTimerId != null) this.bag.clearTimeout(t.endTimerId);
     t.timerId = null; t.endTimerId = null;
     this._sendStat();
+    // 終わる瞬間に飛んでいた分が届いたあと、もう一度だけ集計を送る
+    { const gen = this.gen; this.bag.setTimeout(() => { if (gen === this.gen && this.connected && this.test === t) this._sendStat(); }, 1000); }
     this.lastAction = { type: 'burstDone', sent: t.sent, recv: t.recv };
     this._updateStatsUI();
     if (this.toast) this.toast('60秒テストが完了しました', 2.4);
@@ -1008,9 +1039,10 @@ export class OnlineController {
   computeLoss() {
     const t = this.test;
     const ps = this.peerStat;
-    const inExp = t.recvMax + 1;
+    // 終わったあとは、相手が実際に送った数と比べる（最後に届いた番号までだと、途中で途切れた分が数に入らない）
+    const inExp = Math.max(t.recvMax + 1, t.done && ps ? ps.sent : 0);
     const inLost = Math.max(0, inExp - t.recv);
-    const outExp = ps && ps.max >= 0 ? ps.max + 1 : 0;
+    const outExp = ps ? Math.max(ps.max + 1, t.done ? t.sent : 0) : 0;
     const outLost = ps ? Math.max(0, outExp - ps.recv) : 0;
     const pct = (l, e) => (e > 0 ? +((l / e) * 100).toFixed(1) : null);
     const totE = inExp + outExp;
@@ -1062,7 +1094,7 @@ export class OnlineController {
 
   async shareCode() {
     if (!this.code) return false;
-    const text = `B級ランク戦 オンライン（テスト）の部屋コードです: ${this.code}`;
+    const text = `B級ランク戦 オンライン（テスト）の部屋コードです: ${this.code}\n${location.origin}${location.pathname}`;
     if (typeof navigator.share === 'function') {
       try {
         await navigator.share({ title: 'B級ランク戦 オンライン（テスト）', text });

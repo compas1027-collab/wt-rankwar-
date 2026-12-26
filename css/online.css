@@ -31,7 +31,8 @@
 }
 #online .online-pane { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 #online input[type="text"] {
-  font-family: inherit; font-size: 15px; color: #e8f1ff; background: #16223a;
+  -webkit-user-select: text; user-select: text;   /* 全体の「選択なし」を引き継ぐと、iPhoneで文字を打てないことがある */
+  font-family: inherit; font-size: 16px; color: #e8f1ff; background: #16223a;
   border: 1px solid rgba(140, 200, 255, 0.45); border-radius: 7px; padding: 7px 10px; min-width: 0;
 }
 #online input[type="text"]::placeholder { color: #6f86a8; }
@@ -132,3 +133,10 @@
   #online .ot-stage { height: clamp(130px, calc(100vh - 150px), 300px); }
   #online .online-hint, #online .ot-hint { display: none; }
 }
+
+/* 結果は長押しで選んでコピーできるようにする */
+#online .ot-result { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+
+/* 高さの低い画面（iPhoneでアドレスバーが出ている時など）で、タイトルの一番下のボタンが切れないようにする */
+@media (max-height: 385px) { #title .mbtn { padding-top: 4px; padding-bottom: 4px; } #title .menu-btns { gap: 5px; } }
+@media (max-height: 350px) { #title .mbtn { padding-top: 2px; padding-bottom: 2px; } #title .menu-btns { gap: 4px; } }
