@@ -1469,8 +1469,10 @@ export class Game {
     this._respawnStats = { total: 0, relaxed1: 0, relaxed2: 0 };
     this._matchStartTime = this.time; this._transferDoneTime = -99;
     this.matchTime = this.matchDuration || RULES.matchTime;
-    // 解像度の自動段下げ状態は試合ごとにリセット（試合中ロックも解除して新しい試合で測り直す）
-    this._prStep = 0; this._prHist.length = 0; this._prCool = 0; this._prTest = null; this._prLocked = false;
+    // 前の試合で下げて軽くなった段は、次の試合でも最初から使う（毎試合10秒ほど重い時間が出るのを防ぐ）。
+    // 測っている途中だった時や、下げても効果がなくロックした時は、先頭の段から測り直す
+    if (this._prTest || this._prLocked) this._prStep = 0;
+    this._prHist.length = 0; this._prCool = 0; this._prTest = null; this._prLocked = false;
     if (this.quality === 'mobile') this.applyQuality(this.quality, true);
     this.camYaw = plan ? plan.members[0].yaw : (legacySpawn ? yaw0 : this.actors[0].yaw); this.camPitch = -0.08;
     this.camDist = 3.4; this.camDistCur = 3.4;
@@ -2664,7 +2666,8 @@ export class Game {
         H.length = 0; this._prCool = 6;
         this.applyQuality(this.quality, true);
         this.qualityAutoRes = this._prStep;
-        this._prTest = { fromStep: this._prTest.fromStep, lowAvg: avg };
+        // 比べる相手は「最初に下げる前の fps」のまま。1段ごとの伸びが1割未満でも、合わせて1割伸びれば下げた段を使う
+        this._prTest = { fromStep: this._prTest.fromStep, lowAvg: this._prTest.lowAvg };
       }
       else {
         this._prStep = this._prTest.fromStep; this._prTest = null;
