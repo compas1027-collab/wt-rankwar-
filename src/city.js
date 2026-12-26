@@ -2729,22 +2729,17 @@ export class City {
     g.beginPath(); g.moveTo(32, 0); g.lineTo(32, 64); g.moveTo(0, 32); g.lineTo(64, 32); g.stroke();
     const tex = new THREE.CanvasTexture(c);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.MeshBasicMaterial({ map: tex, color: 0x9fd8ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
+    // 片面（FrontSide）の1面だけにし、見えている辺（いちばん近い辺）の内向きの面だけを描く。
+    // 4面すべてを重ねて描くのをやめて、狭いマップの端での半透明の重なりを減らす
+    const mat = new THREE.MeshBasicMaterial({ map: tex, color: 0x9fd8ff, transparent: true, opacity: 0.55, side: THREE.FrontSide, depthWrite: false, toneMapped: false });
     const grp = new THREE.Group();
     grp.name = 'play-boundary-wall'; grp.visible = false;
-    const geo = new THREE.PlaneGeometry(1, 1);
     const H_WALL = 18;   // 4階建てビル（16m）より少し高い
-    for (let i = 0; i < 4; i++) {
-      const m = new THREE.Mesh(geo, mat);
-      m.renderOrder = 5; m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false;
-      if (i === 0) m.rotation.y = Math.PI / 2;      // 東（x=+H）
-      else if (i === 1) m.rotation.y = -Math.PI / 2; // 西（x=-H）
-      else if (i === 2) m.rotation.y = Math.PI;       // 南（z=+H）
-      else m.rotation.y = 0;                          // 北（z=-H）
-      grp.add(m);
-    }
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+    m.renderOrder = 5; m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false;
+    grp.add(m);
     this.boundaryWall = grp; this.boundaryWallTex = tex; this.boundaryWallMat = mat;
-    this.boundaryWallH = H_WALL; this.boundaryWallMeshes = grp.children;
+    this.boundaryWallH = H_WALL; this.boundaryWallMeshes = [m];
     this.scene.add(grp);
     this._layoutBoundaryWall();
   }
@@ -2753,18 +2748,16 @@ export class City {
     const grp = this.boundaryWall; if (!grp) return;
     const H = this.playHalf, h = this.boundaryWallH || 18;
     const ms = this.boundaryWallMeshes;
-    if (!ms || ms.length !== 4) return;
-    // 東・西・南・北の4面。幅 2H・高さ h、格子は4mごと
-    ms[0].position.set(H, h / 2, 0);  ms[0].scale.set(H * 2, h, 1);
-    ms[1].position.set(-H, h / 2, 0); ms[1].scale.set(H * 2, h, 1);
-    ms[2].position.set(0, h / 2, H);  ms[2].scale.set(H * 2, h, 1);
-    ms[3].position.set(0, h / 2, -H); ms[3].scale.set(H * 2, h, 1);
+    if (!ms || ms.length !== 1) return;
+    // どの辺か・向きは _updateBoundaryWall が決める。ここでは幅 2H・高さ h と格子（4mごと）の繰り返しだけ合わせる
+    ms[0].scale.set(H * 2, h, 1);
     if (this.boundaryWallTex) this.boundaryWallTex.repeat.set((H * 2) / 4, h / 4);
     this._playCullProps = H < this.worldHalf - 0.001;
     if (!this._playCullProps) grp.visible = false;
+    this._boundarySide = -1; this._boundaryFlip = false;
   }
 
-  // プレイヤー（いなければカメラ）が境界から8m以内にいる時だけ壁を出す。遠い時は出さない。
+  // プレイヤー（いなければカメラ）が境界から8m以内にいる時だけ、いちばん近い辺の内向き1面を出す。遠い時は出さない。
   _updateBoundaryWall(actors, camPos) {
     const grp = this.boundaryWall; if (!grp) return;
     const H = this.playHalf;
@@ -2775,11 +2768,33 @@ export class City {
     }
     if (px === null && camPos) { px = camPos.x; pz = camPos.z; }
     if (px === null) { grp.visible = false; return; }
-    const dEdge = H - Math.max(Math.abs(px), Math.abs(pz));
+    const dx = H - Math.abs(px), dz = H - Math.abs(pz);
+    const dEdge = Math.min(dx, dz);
     const show = dEdge <= 8.0;
     if (grp.visible !== show) grp.visible = show;
+    if (!show) return;
+    const m = this.boundaryWallMeshes && this.boundaryWallMeshes[0]; if (!m) return;
+    // いちばん近い辺：0=東(+x) 1=西(-x) 2=南(+z) 3=北(-z)
+    const side = dx <= dz ? (px >= 0 ? 0 : 1) : (pz >= 0 ? 2 : 3);
+    const h = this.boundaryWallH || 18;
+    // プレイヤー側（内向き）が表。カメラが境界の外へ回り込んだ時だけ表裏を返して、壁が抜けないようにする
+    let flip = false;
+    if (camPos) {
+      if (side === 0) flip = camPos.x > H; else if (side === 1) flip = camPos.x < -H;
+      else if (side === 2) flip = camPos.z > H; else flip = camPos.z < -H;
+    }
+    if (side !== this._boundarySide || flip !== this._boundaryFlip) {
+      this._boundarySide = side; this._boundaryFlip = flip;
+      if (side === 0) m.position.set(H, h / 2, 0);
+      else if (side === 1) m.position.set(-H, h / 2, 0);
+      else if (side === 2) m.position.set(0, h / 2, H);
+      else m.position.set(0, h / 2, -H);
+      // PlaneGeometry は +Z が表。内向き（中心側）を向く角度：東=-π/2, 西=+π/2, 南=π, 北=0
+      const inwardY = side === 0 ? -Math.PI / 2 : side === 1 ? Math.PI / 2 : side === 2 ? Math.PI : 0;
+      m.rotation.y = inwardY + (flip ? Math.PI : 0);
+    }
     // 遠いうちは薄く、近づくほど濃く（外周の道路にいる間ずっと濃い壁で景色がさえぎられるのを防ぐ）
-    if (show && this.boundaryWallMat) { const k = 1 - Math.max(0, dEdge) / 8; this.boundaryWallMat.opacity = 0.06 + 0.5 * k * k; }
+    if (this.boundaryWallMat) { const k = 1 - Math.max(0, dEdge) / 8; this.boundaryWallMat.opacity = 0.06 + 0.5 * k * k; }
   }
 
   // 最低画質(off)では細かい装飾を省いて三角形数を抑える。mobile でも細かい装飾（給水塔・街灯アーム・灯器・庇・信号板）は省く
@@ -5151,14 +5166,23 @@ export class City {
         try { this._buildSinkMesh(b0); hadTemp = true; } catch (e1) { this._warmErr = 'sink:' + (e1 && e1.message); }
         try { this._makeRubble(b0); hadRubble = true; } catch (e1) { this._warmErr = (this._warmErr || '') + ' rubble:' + (e1 && e1.message); }
         d.visible = true; r.visible = true; this._collapseGroup.visible = true;
-        renderer.compile(this.scene, camera);
-        // 小さなオフスクリーンへ一度本当に描画して、シェーダー・頂点バッフの初回準備をここで終わらせる
+        // 画面出力（srgb）ではなく、試合中に実際に描画する先（RT=線形）をセットした状態でコンパイルする。
+        // RT未設定で compile すると srgb 変種も全マテリアル分作られ、続くRT描画で線形変種も作られて二重になる
+        const rt = new THREE.WebGLRenderTarget(8, 8);
+        const prevRT = renderer.getRenderTarget();
+        const sm = renderer.shadowMap.needsUpdate;
         try {
-          const rt = new THREE.WebGLRenderTarget(8, 8);
-          const sm = renderer.shadowMap.needsUpdate; renderer.shadowMap.needsUpdate = true;   // 影ありのシェーダーもここで用意
-          renderer.setRenderTarget(rt); renderer.render(this.scene, camera); renderer.setRenderTarget(null);
+          renderer.setRenderTarget(rt);
+          renderer.compile(this.scene, camera);
+          // 小さなオフスクリーンへ一度本当に描画して、シェーダー・頂点バッフの初回準備をここで終わらせる
+          try {
+            renderer.shadowMap.needsUpdate = true;   // 影ありのシェーダーもここで用意
+            renderer.render(this.scene, camera);
+          } catch (e2) { this._warmErr = (this._warmErr || '') + ' rt:' + (e2 && e2.message); }
+        } finally {
+          try { renderer.setRenderTarget(prevRT); } catch (e3) { /* 無視 */ }
           renderer.shadowMap.needsUpdate = sm; rt.dispose(); renderer.info.reset();
-        } catch (e2) { this._warmErr = (this._warmErr || '') + ' rt:' + (e2 && e2.message); try { renderer.setRenderTarget(null); } catch (e3) { /* 無視 */ } }
+        }
       }
     } catch (e) { this._warmErr = (this._warmErr || '') + ' outer:' + (e && e.message); }
     if (hadTemp) this._disposeSinkMesh();
@@ -5171,7 +5195,8 @@ export class City {
   }
 
   _initCollapseDust() {
-    const cap = 480;
+    // 崩壊の砂ぼこり：最大200粒・1粒の最大72px（以前は480粒・150pxで画面の約8倍の半透明オーバードローだった）
+    const cap = 200;
     this._dustPos = new Float32Array(cap * 3); this._dustCol = new Float32Array(cap * 3);
     this._dustSize = new Float32Array(cap); this._dustAlpha = new Float32Array(cap);
     this._dustVel = new Float32Array(cap * 3); this._dustLife = new Float32Array(cap); this._dustMax = new Float32Array(cap);
@@ -5184,9 +5209,9 @@ export class City {
     g.setAttribute('position', aPos); g.setAttribute('pcolor', aCol); g.setAttribute('size', aSize); g.setAttribute('alpha', aAlpha);
     g.setDrawRange(0, 0);
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uScale: { value: (window.innerHeight || 390) * Math.min(2, window.devicePixelRatio || 1) * 0.6 } },
+      uniforms: { uScale: { value: (window.innerHeight || 390) * Math.min(2, window.devicePixelRatio || 1) * 0.4 } },
       vertexShader: `attribute float size; attribute vec3 pcolor; attribute float alpha; varying vec3 vC; varying float vA; uniform float uScale;
-        void main(){ vC=pcolor; vA=alpha; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_PointSize=clamp(size*uScale/max(0.1,-mv.z), 1.0, 150.0); gl_Position=projectionMatrix*mv; }`,
+        void main(){ vC=pcolor; vA=alpha; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_PointSize=clamp(size*uScale/max(0.1,-mv.z), 1.0, 72.0); gl_Position=projectionMatrix*mv; }`,
       fragmentShader: `varying vec3 vC; varying float vA; void main(){ vec2 d=gl_PointCoord-0.5; float r=sqrt(dot(d,d)*4.0); if(r>1.0) discard; gl_FragColor=vec4(vC, vA*(1.0-r*0.82)); }`,
       transparent: true, depthWrite: false, blending: THREE.NormalBlending,
     });
@@ -5443,14 +5468,14 @@ export class City {
       c.timer -= dt;
       if (grp) grp.position.set(Math.sin(c.warnT * 47.0) * 0.035, Math.abs(Math.sin(c.warnT * 63.0)) * 0.012, Math.cos(c.warnT * 53.0) * 0.035);
       c.dustAcc += dt;
-      while (c.dustAcc >= 0.03) { c.dustAcc -= 0.03; this._emitWarnDust(b); }
+      while (c.dustAcc >= 0.05) { c.dustAcc -= 0.05; this._emitWarnDust(b); }
       if (c.timer <= 0) this._beginSink(b);
     } else if (c.state === 'sinking') {
       c.sinkT += dt;
       const p = Math.min(1, c.sinkT / COLLAPSE.sinkSec);
       if (grp) { grp.position.x = 0; grp.position.z = 0; grp.position.y = -(b.height + 0.7) * p * p; }
       c.dustAcc += dt;
-      while (c.dustAcc >= 0.03) { c.dustAcc -= 0.03; this._emitSinkDust(b, p); }
+      while (c.dustAcc >= 0.05) { c.dustAcc -= 0.05; this._emitSinkDust(b, p); }
       this._moveSinkWalls(b, (b.height + 0.7) * p * p);
       if (c.sinkT >= COLLAPSE.sinkSec) this._finishCollapse(b);
     }

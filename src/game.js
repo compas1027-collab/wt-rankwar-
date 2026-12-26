@@ -360,7 +360,7 @@ export class Game {
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     this.post.setSize(w, h, this.pixelRatio);
     if (this.weapons) this.weapons.particles.mat.uniforms.uScale.value = h * this.pixelRatio * 0.6;
-    if (this.city && this.city.setDustScale) this.city.setDustScale(h * this.pixelRatio * 0.6);
+    if (this.city && this.city.setDustScale) this.city.setDustScale(h * this.pixelRatio * 0.4);   // 崩壊の砂ぼこりは小さめ（city.js の上限72pxに合わせ軽量化）
   }
 
   _setupLights() {
@@ -605,7 +605,7 @@ export class Game {
     this.city.onCollapseSink = (b) => this._onCollapseSink(b);
     this.city.onCollapseDone = (b) => this._onCollapseDone(b);
     this.city.onCollapseChange = () => { this._spawnCand = null; this._spawnLos = null; this._spawnZones = null; };
-    if (this.city.setDustScale) this.city.setDustScale(window.innerHeight * (this.pixelRatio || 1) * 0.6);
+    if (this.city.setDustScale) this.city.setDustScale(window.innerHeight * (this.pixelRatio || 1) * 0.4);
     this._applyEnvironment(stage.env);
     if (this.ui && this.ui.mmBase !== undefined) this.ui._buildMinimapBase();
     return this.city;
@@ -2641,9 +2641,9 @@ export class Game {
 
   // モバイル：fps が 53 を下回る状態が何秒も続いたら、実効 pixelRatio 上限を 2 → 1.5 → 1.25 へ下げる。
   // 0.5秒ごとの fps を 8 区間（4秒）平均し、一時的なスパイク1回では下げない。
-  // iPhone低電力モード等の30fps固定端末では解像度を下げてもfpsが伸びない（30fpsで頭打ちのため）。
-  // そこで段を下げたあと一定区間（クールダウン6秒のあと8区間）測り直し、
-  // 改善がなければ元の段へ戻して、その試合中は二度と下げない（ロック）。改善した場合だけその段を維持する。
+  // 1段下げても伸びない時は、まだ下の段（1.25）がある限り続けて試す（2.0→1.5では足りず1.25で60fpsに戻る端末がある）。
+  // 一番下の段（1.25）まで試しても改善しない（30Hz固定・iPhone低電力モード等）と判定できた時だけ、
+  // 元の段へ戻して、その試合中は二度と下げない（ロック）。改善した場合だけその段を維持する。
   _autoPixelRatio() {
     if (this.quality !== 'mobile') return;
     if (this.phase !== 'playing' || this.paused) return;
@@ -2655,9 +2655,17 @@ export class Game {
     let sum = 0; for (let i = 0; i < H.length; i++) sum += H[i];
     const avg = sum / H.length;
     if (this._prTest) {
-      // 段下げ後の再計測：fps が伸びていれば維持、伸びなければ元の段へ戻して試合中はロック
+      // 段下げ後の再計測：fps が伸びていれば維持。伸びなくても下の段が残っていれば続けて試す
+      // （fromStep は最初に下げる前の段のまま持ち越し、最後に失敗した時は元の段へ戻す）
       const improved = avg >= this._prTest.lowAvg * 1.1 || avg >= 55;
       if (improved) { this._prTest = null; H.length = 0; }
+      else if (this._prStep < MOBILE_PR_STEPS.length - 1) {
+        this._prStep++;
+        H.length = 0; this._prCool = 6;
+        this.applyQuality(this.quality, true);
+        this.qualityAutoRes = this._prStep;
+        this._prTest = { fromStep: this._prTest.fromStep, lowAvg: avg };
+      }
       else {
         this._prStep = this._prTest.fromStep; this._prTest = null;
         this._prLocked = true; H.length = 0;
@@ -2690,6 +2698,13 @@ export class Game {
     // FPSビューモデル：MAIN/SUB のモデルを先に作ってコンパイルしておく（切替時の引っかかり対策）
     if (this.vmRoot && p) { this._ensureVMWeapon(p.loadout.main); this._ensureVMWeapon(p.loadout.sub); this._vmShown = null; }
     // 全マテリアルのプログラムを先にコンパイル（初回描画のカクつき対策）
-    try { this.renderer.compile(this.scene, this.camera); } catch (e) { console.warn('prewarm compile skipped', e); }
+    // 実際の描画先（ポストプロセスのRT=線形）をセットしてコンパイルする。
+    // RT未設定（画面出力=srgb）でコンパイルすると、試合中に使う線形の変種と二重にプログラムが作られる
+    try {
+      const rtScene = this.post && this.post.enabled ? this.post.rtScene : null;
+      if (rtScene) this.renderer.setRenderTarget(rtScene);
+      try { this.renderer.compile(this.scene, this.camera); }
+      finally { if (rtScene) this.renderer.setRenderTarget(null); }
+    } catch (e) { console.warn('prewarm compile skipped', e); }
   }
 }
