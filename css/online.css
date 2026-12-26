@@ -1,0 +1,134 @@
+/* ===== オンライン（テスト）画面のスタイル ===== */
+/* 既存の画面・HUDには影響させない（#online 配下とタイトルの短い画面向け調整だけ） */
+
+/* タイトルに「オンライン（テスト）」を1つ足した分、低い横画面（776x331など）で収まるよう詰める */
+@media (max-height: 370px) and (orientation: landscape) {
+  .title-wrap .menu-btns { gap: 4px; }
+  .title-wrap .mbtn { padding: 5px 14px; font-size: 12.5px; }
+}
+
+#online .hide { display: none !important; }
+#online .online-wrap {
+  width: min(1040px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 14px 10px;
+  background: rgba(8, 12, 24, 0.9);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: #e8f6ff;
+  text-align: left;
+  box-sizing: border-box;
+}
+#online .online-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#online .online-head h2 { margin: 0; font-size: 17px; letter-spacing: 2px; text-align: left; color: #e8f6ff; }
+#online .lbtn { padding: 7px 12px; font-size: 13px; border-radius: 7px; }
+#online .online-warn {
+  margin: 0; padding: 4px 8px; font-size: 12px; line-height: 1.4; color: #ffe0a0;
+  background: rgba(255, 190, 60, 0.12); border: 1px solid rgba(255, 200, 90, 0.4); border-radius: 6px; text-align: center;
+}
+#online .online-pane { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+#online input[type="text"] {
+  font-family: inherit; font-size: 15px; color: #e8f1ff; background: #16223a;
+  border: 1px solid rgba(140, 200, 255, 0.45); border-radius: 7px; padding: 7px 10px; min-width: 0;
+}
+#online input[type="text"]::placeholder { color: #6f86a8; }
+#online .online-name-row { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: #9fc4e8; }
+#online .online-name-row input { width: 150px; }
+#online .online-entry-btns { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+#online .online-entry-btns .mbtn { min-width: 190px; }
+#online .online-join { display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap; }
+#online #onlineCodeInput {
+  width: 170px; text-align: center; font-size: 22px; font-weight: 800; letter-spacing: 6px; text-transform: uppercase;
+}
+#online .online-join .mbtn { min-width: 130px; }
+#online .online-hint { margin: 0; font-size: 11px; color: #8fa0ba; text-align: center; }
+#online .online-msg {
+  display: none; padding: 7px 10px; font-size: 13px; line-height: 1.5; text-align: center;
+  color: #d9ecff; background: rgba(60, 110, 200, 0.18); border: 1px solid rgba(140, 200, 255, 0.4); border-radius: 8px;
+}
+#online .online-msg.show { display: block; }
+#online .online-msg.err { color: #ffd6d6; background: rgba(200, 50, 50, 0.2); border-color: rgba(255, 130, 130, 0.55); }
+
+/* 部屋（コード表示・待ち受け） */
+#online .online-code-label { text-align: center; font-size: 12px; letter-spacing: 2px; color: #8fe0ff; }
+#online .online-code-row { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+#online .online-code {
+  font-size: 40px; font-weight: 900; letter-spacing: 10px; padding-left: 10px; color: #fff;
+  text-shadow: 0 0 18px rgba(90, 170, 255, 0.85), 0 2px 0 #0a1830; font-variant-numeric: tabular-nums; line-height: 1.1;
+}
+#online .online-status-row { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+#online .online-pill {
+  display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap;
+  color: #cfeaff; background: rgba(50, 120, 220, 0.35); border: 1px solid rgba(140, 200, 255, 0.5);
+}
+#online .online-pill.direct { color: #b9ffd0; background: rgba(40, 140, 90, 0.35); border-color: rgba(120, 255, 170, 0.6); }
+#online .online-pill.relay { color: #ffe0b0; background: rgba(190, 110, 30, 0.35); border-color: rgba(255, 180, 90, 0.6); }
+#online .online-status { font-size: 13px; color: #cfe0f6; }
+#online .online-room-btns { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+
+/* 接続後のテスト画面 */
+#online .ot-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#online .ot-code-wrap { font-size: 12px; color: #9fc4e8; white-space: nowrap; }
+#online .ot-code-wrap b { color: #fff; letter-spacing: 2px; font-size: 14px; }
+#online .ot-spacer { flex: 1 1 auto; }
+#online .ot-body { display: flex; gap: 10px; min-height: 0; }
+#online .ot-stage-wrap { flex: 1 1 auto; min-width: 0; display: flex; }
+#online .ot-stage {
+  position: relative; flex: 1 1 auto; height: clamp(150px, calc(100vh - 175px), 440px);
+  border-radius: 10px; border: 1px solid rgba(140, 200, 255, 0.35); overflow: hidden;
+  background: radial-gradient(circle at 50% 50%, rgba(30, 50, 90, 0.55), rgba(8, 14, 28, 0.92));
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair;
+}
+#online .ot-dot {
+  position: absolute; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%;
+  pointer-events: none; will-change: left, top; left: 25%; top: 50%;
+}
+#online .ot-dot.self {
+  background: radial-gradient(circle at 35% 35%, #c8ecff, #2e9bff 55%, #0b3f8a);
+  box-shadow: 0 0 18px rgba(70, 170, 255, 0.8); border: 2px solid #cdeeff; z-index: 2;
+}
+#online .ot-dot.peer {
+  background: radial-gradient(circle at 35% 35%, #ffd6e6, #ff4f9a 55%, #8a0b45);
+  box-shadow: 0 0 18px rgba(255, 80, 150, 0.8); border: 2px solid #ffd0e2; z-index: 1;
+}
+#online .ot-tag {
+  position: absolute; top: 6px; max-width: 46%; padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 1.4;
+  background: rgba(8, 14, 28, 0.78); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
+}
+#online .ot-tag.self { left: 8px; color: #bfe9ff; border: 1px solid rgba(120, 200, 255, 0.6); }
+#online .ot-tag.peer { right: 8px; color: #ffd0e2; border: 1px solid rgba(255, 120, 170, 0.6); }
+#online .ot-hint { position: absolute; left: 0; right: 0; bottom: 4px; text-align: center; font-size: 10.5px; color: #7f93b3; pointer-events: none; }
+#online .ot-stats { flex: 0 0 clamp(230px, 40%, 340px); display: flex; flex-direction: column; gap: 6px; overflow-y: auto; min-height: 0; }
+#online .ot-stat { padding: 5px 8px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(140, 200, 255, 0.22); border-radius: 8px; }
+#online .ot-stat label { display: block; font-size: 10.5px; color: #8fb8e0; letter-spacing: 0.5px; }
+#online .ot-stat b { display: block; font-size: 14px; color: #fff; font-variant-numeric: tabular-nums; }
+#online .ot-stat small { display: block; font-size: 10.5px; color: #9fb6d8; }
+#online .ot-result {
+  margin: 0; padding: 6px 8px; font-size: 10.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all;
+  color: #cfe0f6; background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(140, 200, 255, 0.2); border-radius: 6px;
+  max-height: 120px; overflow-y: auto; font-family: ui-monospace, Menlo, Consolas, monospace;
+}
+#online .ot-result:empty { display: none; }
+
+/* 低い横画面（844x390・776x331）は詰めて重なりを防ぐ */
+@media (max-height: 460px) {
+  #online .online-wrap { padding: 6px 10px 8px; gap: 5px; }
+  #online .online-head h2 { font-size: 15px; }
+  #online .online-warn { font-size: 11px; padding: 3px 6px; }
+  #online .lbtn { padding: 6px 10px; font-size: 12px; }
+  #online .online-code { font-size: 34px; letter-spacing: 8px; }
+  #online .online-pane { gap: 6px; }
+  #online .ot-body { gap: 8px; }
+  #online .ot-stats { flex-basis: clamp(210px, 38%, 300px); gap: 4px; }
+  #online .ot-stat { padding: 3px 7px; }
+  #online .ot-stat b { font-size: 12.5px; }
+  #online .ot-stat label, #online .ot-stat small { font-size: 9.5px; }
+  #online .ot-dot { width: 46px; height: 46px; margin: -23px 0 0 -23px; }
+}
+@media (max-height: 345px) and (orientation: landscape) {
+  #online .ot-stage { height: clamp(130px, calc(100vh - 150px), 300px); }
+  #online .online-hint, #online .ot-hint { display: none; }
+}

@@ -12,6 +12,55 @@
 - 視点: TPS（三人称）⇄ FPS（一人称）を **T キー／HUDの「視点」ボタン**でいつでも切替
 - スマホ: PWA（ホーム画面追加）・全画面切替・タッチUI・味方への指示ボタン（タッチ端末は初回からモバイル軽量画質）
 
+## 2026-12-26 feature/online-test（オンライン（テスト）— 2台の接続確認）
+
+**目的と範囲**
+- スマホ2台が部屋コードでつながるか、遅れがどのくらいかを確かめるための **接続テスト**。試合の同期はまだ作らない
+- 試合・AI・武器・マップ・保存済みの設定（`wt3on3_settings_v2` など）は未変更
+
+**1. 入口**
+- タイトルに「**オンライン（テスト）**」ボタン（`#btnOnline`）を追加（クイック対戦の下）
+- 押した時だけ `src/online/online.js` を **動的 import** し、その中で初めて `vendor/peerjs.min.js`（PeerJS 1.5.5・同梱）を `<script>` で読み込む。オンラインを開かない人には通信も読込も発生しない
+- 入口は「**部屋を作る**」「**コードで入る**」の2つ（名前は任意・16文字まで。相手の画面に `textContent` でそのまま表示）
+
+**2. 部屋**
+- コードは6文字。使う文字は `ABCDEFGHJKMNPQRSTUVWXYZ23456789`（`0`・`O`・`1`・`I`・`L` などまぎらわしい文字を除く31文字）。部屋IDは `wtrw1` + コード
+- 「コピー」「共有」ボタン（共有API非対応の端末はコピーで代用）
+- **2人まで**（自分＋相手1人）。3人目が入ろうとすると「**満員です。この部屋は2人までです。…**」と断って入口に戻る（2回目以降も同じ）
+- 理由を日本語で出してやり直せる: 形式違い／部屋が見つからない（コード間違い）／20秒つながらない（タイムアウト）／相手の退出（同じコードで入り直し可）／通信サーバーにつながらない
+- 待っている側（ホスト）は相手が抜けても同じコードのまま待ち続け、「新しいコードで部屋を作り直す」も選べる
+
+**3. 通信**
+- 仲介は **PeerJS の無料クラウド**（`0.peerjs.com`）。中継（TURN）はまだ使わない（`turnServers: []`）。STUN は Google の公開 STUN
+- 接続設定は **`src/online/config.js` の1ファイル**に集約。あとで TURN を足すときは `ONLINE_CONFIG.turnServers` に追記するか、実行時に `window.__WT_ONLINE_TURN = [{urls, username, credential}]` で渡す（**認証情報はリポジトリに書かない**）
+- データは2本の DataChannel に分ける:
+  - `ctl`（**reliable**: `ordered: true`・再送あり）— hello/welcome、ping/pong、テスト開始合図、統計、満員の通知
+  - `fast`（**unreliable**: `ordered: false`・`maxRetransmits: 0`）— 丸の位置、1KBテストパケット、その返事
+  - PeerJS の `connect({reliable:false})` は `ordered:false` しか設定できないため、`fast` を作る一瞬だけ `RTCPeerConnection.prototype.createDataChannel` を包んで `{ordered:false, maxRetransmits:0}` を渡している
+- 送受信は JSON 文字列（serialization `raw`）。受け取ったら **長さ上限（ctl 2048 / fast 1024）→ JSON → 形・型・数値範囲**の順に確かめ、おかしければ理由を数えて捨てる（例外を出さない）
+
+**4. テスト画面（接続後）**
+- 自分の丸を指でドラッグ（マウスも可）すると、相手の画面の丸が動く（位置は 0〜1 に正規化して送信）
+- 表示: **往復の遅れ（平均・最大、ping/pong 500ms間隔＋1KBテストの返事）／届かなかった割合（全体・自分→相手・相手→自分）／接続方式（直接接続（P2P）か中継（TURN）経由かを `RTCPeerConnection.getStats()` の選択ペアで判定）**
+- **60秒テスト**: 毎秒20回（50ms間隔）× 1回1024バイト × 60秒 = **1200件**を両方向で送り合う（1KBちょうどのJSON文字列を `buildBurstPacket` で生成、順番なし・再送なしの `fast` で送信。受信側は ASCII の連番でロスを計算し、同じパケットを `fast` で返事して往復遅れも測る）
+- 「**結果をコピー**」ボタン: 日時・部屋コード・役割・相手の名前・接続方式・往復遅れ・ロス率・1KBテストの件数/バイト数・破棄した不正データ数・画面サイズ・ブラウザ情報。**IPアドレス・トークン・WebSocket URL は含めない**
+- 「部屋を閉じる／退出する」で通信・タイマーを全部片付けて入口に戻る（`peer.destroy()`・全 DataChannel を close・モジュール内タイマーは TimerBag で全解除）
+
+**5. 安全**
+- 相手から届いたデータは必ず `parseMessage` を通す（文字列以外・空・上限超過・JSONでない・配列/プリミティブ・未知のバージョン/種別・範囲外の数値・不正な名前や長すぎるパディングは破棄）。テストでは17種類の不正データを送って全部破棄され、通信と丸同期が続くことを確認済み
+- 名前などの文字は必ず `textContent` で表示（`<img src=x>` のような名前もタグにならず文字として表示）
+- 画面に「**知っている人とだけコードを共有してください。**」を表示
+
+**ファイル**
+- 追加: `src/online/config.js`（接続設定）・`src/online/protocol.js`（コード生成/検証）・`src/online/online.js`（画面・接続・テスト）・`css/online.css`・`vendor/peerjs.min.js`（PeerJS 1.5.5・末尾のソースマップ行だけ削除）
+- 変更: `index.html`（オンライン画面のDOMと「オンライン（テスト）」ボタン、`css/online.css` の読込）・`src/ui.js`（`showScreen` に `online` を追加・`btnOnline` で動的 import）・`CREDITS.md`（PeerJS の MIT ライセンスを追記）・`README.md`
+- 低い横画面向けに `css/online.css` でタイトルのボタン間隔・余白だけ詰めている（`max-height:370px` 以下）
+
+**検証**
+- `work/screenshots/wt-rankwar-online-test/` にスクリーンショット（タイトル・入口/コード入力・部屋作成・テスト画面 844×390 / 1024×768 / 776×331・60秒テスト実行中）と `verify_summary.json`・`verify_timeout.json`、スクリプトは `work/tmp/online-test/`（`verify_online.py`・`verify_timeout.py`・`turn_server.py`）
+- この検証環境は外部IFのUDPが使えないため、WebRTCのデータ経路だけは実行時フック `window.__WT_ONLINE_TURN` で loopback の最小TURN（検証専用）を経由して確認した（画面の接続方式も「中継（TURN）経由」になる）。**実機では TURN 設定なしの直接接続（P2P）**になる。仲介（PeerJS クラウド）は本物に接続して確認済み
+- 実機2台で試すとき: feature ブランチを push したあと、`https://cdn.jsdelivr.net/gh/compas1027-collab/wt-rankwar-@feature/online-test/index.html` か `https://raw.githack.com/compas1027-collab/wt-rankwar-/feature/online-test/index.html` を両方のスマホで開く（GitHub Pages は現在 `main` を配信している。feature ブランチを Pages で見るにはリポジトリ設定の変更が必要で、今回は行っていない）
+
 ## 2026-12-26 feature/option-2slot（オプション2枠）
 
 **1. 仕組み**
@@ -394,7 +443,7 @@ python3 -m http.server 8080
 
 - 人物は手続き生成のため、写真のようなフォトリアルにはなりません（質感・筋肉のシワ・顔の細部は限界があります）
 - 本物のアンビエントオクルージョン（SSAO）やスクリーンスペース反射は未実装（重いため）
-- マルチプレイヤー・外部サーバー接続は対象外（オフラインのCPU戦のみ）
+- マルチプレイヤー・外部サーバー接続は対象外（オフラインのCPU戦のみ）。ただし2台の接続確認用の「オンライン（テスト）」がある（部屋コードでつながり、遅れ・ロスを測るだけで、**試合の同期はまだない**）
 - `file://` 直開き不可（ES Modules）。必ずHTTPサーバ経由で
 - スマートフォンでも動作します（タッチ端末の既定画質はモバイル軽量）。最高画質（高プリセット）はGPU負荷が高めなので、重い場合は設定の画質プリセット／解像度スケールを下げてください（設定で選んだ画質は自動では下がりません）
 - iOS Safariは Fullscreen API 非対応のため、全画面は「ホーム画面に追加」で代替します
@@ -420,6 +469,11 @@ src/ui.js           … HUD更新・設定・入力バインド・編成・ミ�
 src/audio.js        … Web Audio 合成音
 src/postfx.js       … ブルーム／ビネット／粒子のポストプロセス
 vendor/three.module.js … three.js r160
+vendor/peerjs.min.js … PeerJS 1.5.5（オンライン（テスト）を押した時だけ読む）
+css/online.css      … オンライン（テスト）画面のスタイル
+src/online/config.js    … オンラインの接続設定（PeerJSクラウド・STUN・TURN差し込み口）
+src/online/protocol.js  … 部屋コードの生成・検証、受け取るデータの形と大きさの検証
+src/online/online.js    … オンライン（テスト）の画面・部屋・テスト計測（動的 import）
 ```
 
 ## 動作確認（自動テスト）

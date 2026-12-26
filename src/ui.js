@@ -693,11 +693,39 @@ export class UI {
 
   // ---------- 画面 ----------
   showScreen(name) {
-    for (const id of ['title', 'formation', 'result']) $(id).classList.toggle('show', id === name);
+    for (const id of ['title', 'formation', 'result', 'online']) $(id).classList.toggle('show', id === name);
     document.body.classList.toggle('in-menu', name !== null);
     $('hud').classList.toggle('show', name === null);
     if (name === null) this._applyLayout();   // HUD表示後にサイズを測って保存位置を画面内に収める
     if (name !== null) this._exitLock();
+  }
+
+  // オンライン（テスト）: 押した時だけ通信モジュール（と PeerJS）を動的 import する
+  async openOnline() {
+    this.showScreen('online');
+    if (this._onlineOpening) return;
+    this._onlineOpening = true;
+    try {
+      if (!this._onlineMod) this._onlineMod = await import('./online/online.js');
+      if (!this._online) {
+        this._online = this._onlineMod.createOnline({
+          toast: (text, dur) => this.toast(text, dur),
+          onClose: () => this.showScreen('title'),
+        });
+        this._online.setUiSound(() => audio.play('ui'));
+        audio.unlock();
+      }
+      await this._online.open();
+    } catch (err) {
+      console.warn('online load failed:', err);
+      const msg = $('onlineEntryMsg');
+      if (msg) {
+        msg.textContent = '通信機能を読み込めませんでした。通信環境を確認して、もう一度お試しください。';
+        msg.classList.add('show');
+      }
+    } finally {
+      this._onlineOpening = false;
+    }
   }
 
   _requestFullscreen() {
@@ -758,6 +786,7 @@ export class UI {
     const click = (id, fn) => $(id).addEventListener('click', (e) => { e.preventDefault(); audio.unlock(); audio.play('ui'); fn(); });
     click('btnToFormation', () => { this._requestFullscreen(); this.buildFormation(); this.showScreen('formation'); });
     click('btnQuick', () => { this._requestFullscreen(); this.setup = this.game.defaultSetup('hakuyo'); this.setup.stage = this.setup.stage || 'city_day'; this.setup.rule = 'none'; this.setup.matchTime = 300; this.setup.mapSize = 'narrow'; this.setup.mapSizeManual = false; this._startOrGuide(); });
+    click('btnOnline', () => { this.openOnline(); });
     click('bView', () => { if (this.game) this.game.toggleView(); });
     click('btnBackTitle', () => this.showScreen('title'));
     click('btnStart', () => { this._requestFullscreen(); this._startOrGuide(); });    click('btnAgain', () => this.startGame());

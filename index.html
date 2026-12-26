@@ -14,6 +14,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/online.css">
 <style>
   /* 起動直後に必要な最小限のスタイル */
   html, body { margin: 0; height: 100%; background: #0b0e16; overflow: hidden; }
@@ -176,6 +177,7 @@
     <div class="menu-btns">
       <button id="btnToFormation" class="mbtn primary">部隊編成して開始</button>
       <button id="btnQuick" class="mbtn">クイック対戦（白鷹隊 vs 二宮隊・市街地昼・狭い）</button>
+      <button id="btnOnline" class="mbtn">オンライン（テスト）</button>
       <button id="btnGuide" class="mbtn">操作説明</button>
       <button id="btnFullTitle" class="mbtn">全画面に切り替え</button>
       <button id="btnSettingsTitle" class="mbtn">設定</button>
@@ -220,6 +222,84 @@
     <div class="menu-btns row">
       <button id="btnToForm" class="mbtn">編成に戻る</button>
       <button id="btnAgain" class="mbtn primary">もう一度</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== オンライン（テスト） ===== -->
+<div id="online" class="screen">
+  <div class="online-wrap scrollable">
+    <div class="online-head">
+      <h2>オンライン（テスト）</h2>
+      <button id="onlineClose" class="lbtn">タイトルへ</button>
+    </div>
+    <p class="online-warn">知っている人とだけコードを共有してください。</p>
+
+    <!-- 入口: 部屋を作る／コードで入る -->
+    <div id="onlineEntry" class="online-pane">
+      <div class="online-name-row">
+        <label for="onlineName">名前（相手の画面に表示されます）</label>
+        <input id="onlineName" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="プレイヤー">
+      </div>
+      <div class="online-entry-btns">
+        <button id="onlineCreate" class="mbtn primary">部屋を作る</button>
+        <button id="onlineJoinOpen" class="mbtn">コードで入る</button>
+      </div>
+      <div id="onlineJoinBox" class="online-join hide">
+        <input id="onlineCodeInput" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="6" placeholder="6文字のコード" aria-label="部屋コード">
+        <button id="onlineJoinGo" class="mbtn primary">参加する</button>
+      </div>
+      <div id="onlineEntryMsg" class="online-msg" role="alert"></div>
+      <p class="online-hint">コードは6文字の英数字です。0・O・1・I・L など、まぎらわしい文字は使いません。</p>
+    </div>
+
+    <!-- 部屋: コード表示・接続待ち -->
+    <div id="onlineRoom" class="online-pane hide">
+      <div class="online-code-label">部屋コード</div>
+      <div class="online-code-row">
+        <span id="onlineCode" class="online-code" aria-live="polite"></span>
+        <button id="onlineCopy" class="lbtn">コピー</button>
+        <button id="onlineShare" class="lbtn">共有</button>
+      </div>
+      <div class="online-status-row">
+        <span id="onlineRole" class="online-pill">ホスト</span>
+        <span id="onlineStatus" class="online-status">…</span>
+      </div>
+      <div id="onlineRoomMsg" class="online-msg" role="alert"></div>
+      <div class="online-room-btns">
+        <button id="onlineRetry" class="lbtn primary hide">やり直す</button>
+        <button id="onlineCancel" class="lbtn">やめる（タイトルへ）</button>
+      </div>
+    </div>
+
+    <!-- 接続後のテスト画面 -->
+    <div id="onlineTest" class="online-pane hide">
+      <div class="ot-top">
+        <span id="otRole" class="online-pill">ホスト</span>
+        <span class="ot-code-wrap">部屋コード <b id="otCode"></b></span>
+        <span id="otConnType" class="online-pill">確認中…</span>
+        <span class="ot-spacer"></span>
+        <button id="otBurstBtn" class="lbtn primary">60秒テスト開始</button>
+        <button id="otCopyResult" class="lbtn">結果をコピー</button>
+        <button id="otLeave" class="lbtn danger">部屋を閉じる</button>
+      </div>
+      <div class="ot-body">
+        <div class="ot-stage-wrap">
+          <div id="otStage" class="ot-stage" aria-label="丸を指で動かせるテストエリア">
+            <span id="otSelfLabel" class="ot-tag self">自分</span>
+            <span id="otPeerLabel" class="ot-tag peer">相手</span>
+            <div id="otSelf" class="ot-dot self"></div>
+            <div id="otPeer" class="ot-dot peer"></div>
+            <div class="ot-hint">丸を指でドラッグすると、相手の画面の丸が動きます</div>
+          </div>
+        </div>
+        <div class="ot-stats">
+          <div class="ot-stat"><label>往復の遅れ（平均 ／ 最大）</label><b id="otRtt">計測中…</b></div>
+          <div class="ot-stat"><label>届かなかった割合</label><b id="otLoss">—</b><small id="otLossSub">自分→相手 — ／ 相手→自分 —</small></div>
+          <div class="ot-stat"><label>1KBテスト（毎秒20回 × 60秒）</label><b id="otBurst">待機中</b><small id="otBurstSub">送信 0 件（0 バイト） ／ 受信 0 件</small></div>
+          <pre id="otResultText" class="ot-result" aria-live="polite"></pre>
+        </div>
+      </div>
     </div>
   </div>
 </div>
