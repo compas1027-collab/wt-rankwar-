@@ -59,7 +59,10 @@
 **検証**
 - `work/screenshots/wt-rankwar-online-test/` にスクリーンショット（タイトル・入口/コード入力・部屋作成・テスト画面 844×390 / 1024×768 / 776×331・60秒テスト実行中）と `verify_summary.json`・`verify_timeout.json`、スクリプトは `work/tmp/online-test/`（`verify_online.py`・`verify_timeout.py`・`turn_server.py`）
 - この検証環境は外部IFのUDPが使えないため、WebRTCのデータ経路だけは実行時フック `window.__WT_ONLINE_TURN` で loopback の最小TURN（検証専用）を経由して確認した（画面の接続方式も「中継（TURN）経由」になる）。**実機では TURN 設定なしの直接接続（P2P）**になる。仲介（PeerJS クラウド）は本物に接続して確認済み
-- 実機2台で試すとき: feature ブランチを push したあと、`https://cdn.jsdelivr.net/gh/compas1027-collab/wt-rankwar-@feature/online-test/index.html` か `https://raw.githack.com/compas1027-collab/wt-rankwar-/feature/online-test/index.html` を両方のスマホで開く（GitHub Pages は現在 `main` を配信している。feature ブランチを Pages で見るにはリポジトリ設定の変更が必要で、今回は行っていない）
+- 実機2台で試すとき（main を触らない方法）:
+  - `https://raw.githack.com/compas1027-collab/wt-rankwar-/feature/online-test/index.html` を両方のスマホで開く。初回は raw.githack の案内ページ（「One more step … Open the page」）が出るので **「Open the page」を押す**と、feature ブランチのページがそのまま開く（モジュール・PeerJS とも `application/javascript` で配信されることを確認済み。スイフトシェーダーの検証環境で27.8秒で起動）
+  - `https://cdn.jsdelivr.net/gh/compas1027-collab/wt-rankwar-@feature/online-test/index.html` は JS/CSS は配信できるが、`index.html` が `text/plain` で返るためブラウザでページとして開けない（ファイル単体の確認用）
+  - GitHub Pages は1リポジトリ1サイトで、現在 `main` を配信している。feature ブランチを Pages で見るには Settings→Pages の Branch を一時的に `feature/online-test` に変える必要があり、その間は公開ページも feature 版に入れ替わる（今回は設定を触っていない）
 
 ## 2026-12-26 feature/option-2slot（オプション2枠）
 
